@@ -643,8 +643,9 @@ def why_different(diff: Comparison, merged: Project, real: Project) -> str | Non
     return STALE
 
 
-def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]:
+def why_rejected(checks: list, projects: list[Project], seen: list, settled: list[dict] = ()) -> list[str]:
     """复验不通过的原因，按每一条问题归类。projects 和 seen 依次是提交前、ours、theirs、合并结果，以及真实提交。
+    settled 是已经按裁决放行的，不算原因。
 
     前提是编辑器打开合并结果和打开真实提交，看到的完全相同；不同就要人来查。"""
     *four, real = seen
@@ -655,6 +656,7 @@ def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]
     if all(c.ok for c in checks if c.name == "逐网络引脚比较"):
         return out
     old = set()         # 提交前就有的引脚
+    allowed = {r["what"] for r in settled if r["kind"] == "net-join"}
     rekeyed = [_rekeyed(project, one) for project, one in zip(projects, four)]
 
     def findings(ignore: set[str]) -> list:
@@ -666,7 +668,7 @@ def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]
                 nets = [pick(getattr(one, kind)) for one in four]
                 found += compare_nets(*nets) + compare_props(*(pick(one.props) for one in four))
                 old.update((comp, pin) for comp, pins in nets[0].items() for pin in pins)
-        return [f for f in found if f.fatal]
+        return [f for f in found if f.fatal and not (f.kind == "net-join" and f"网络 {f.net}" in allowed)]
 
     every, own = findings(set()), findings(rekeyed[3])
     rest = findings(set().union(*rekeyed))
@@ -724,7 +726,7 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
             row["editor_differences"] = editor_differences(observer(result.project, ()), observer(y, ()))
             row["verified"] = seen.ok
             row["reasons"] = [] if seen.ok else why_rejected(
-                seen.checks, [x, ours, theirs, result.project], [observer(p, ()) for p in (x, ours, theirs, result.project, y)])
+                seen.checks, [x, ours, theirs, result.project], [observer(p, ()) for p in (x, ours, theirs, result.project, y)], result.resolved)
             row["problems"] = {c.name: c.problems for c in seen.checks if not c.ok}
             row["retries"] = seen.retries
             if {FOLLOW, JOINED} & set(row["reasons"]):
