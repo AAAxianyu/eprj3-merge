@@ -307,9 +307,14 @@ def main() -> int:
         for name, case in CASES.items():
             print(f"  {name:16} {case.title}")
         return 0 if len(sys.argv) == 1 else 2
+    root = Path(sys.argv[2])
+    used = [root / name for name in ("base", "ours", "theirs") if (root / name).exists()]
+    if used or root.is_file():
+        print(f"{'、'.join(map(str, used)) or root} 已经存在，没有写出任何文件。换一个目录，或者先把它删掉再运行。", file=sys.stderr)
+        return 2
     for name, project in zip(("base", "ours", "theirs"), CASES[sys.argv[1]].build()):
-        project.save(Path(sys.argv[2]) / name)
-        print(Path(sys.argv[2]) / name)
+        project.save(root / name)
+        print(root / name)
     return 0
 
 
