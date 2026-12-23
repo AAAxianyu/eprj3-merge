@@ -13,12 +13,15 @@ jobs:
   offline:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180        # 排队的时间也算在内，macOS 的机器有时要等很久；测试本身的时限在下面
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.12", "3.13", "3.14"]
+        include:        # arm64 的 macOS 机器常常排不上，15 分钟没有机器接手，GitHub 就取消任务；用 Intel 的，只跑一个版本
+          - os: macos-15-intel
+            python: "3.13"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +30,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: 离线测试
-        timeout-minutes: 15
         run: python -m unittest discover -s tests
       - name: 照 README 从命令行走一遍（不复验）
         run: |
