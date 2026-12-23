@@ -87,6 +87,20 @@ class Edit:
                 self.delete(PCB, rec)
         self.add(PCB, "NET", net.body, json.dumps(["NET", new], separators=(",", ":")))
 
+    def place_resistor(self, x: int, y: int, name="R5", uid="gge10", channel="$1I5", nets=("MID", "GND")) -> None:
+        """照着 PCB 上的 R3 再放一个，相当于从原理图同步过来的新器件。"""
+        live = self.doc(PCB).live()
+        old = self.part(PCB, "R3")
+        comp = self.add(PCB, "COMPONENT", {**old.body, "x": x, "y": y, "attrs": {
+            **old.body["attrs"], "Name": "10k" if channel.startswith("$1") else "1k", "Unique ID": uid, "Channel ID": channel}})
+        for key, rec in attributes(live)[old.id].items():
+            at = {"x": x - 30, "y": y + 40} if key == "Designator" else {}
+            self.add(PCB, "ATTR", {**rec.body, **at, "parentId": comp, "value": name if key == "Designator" else rec.body["value"]})
+        for number, net in zip("12", nets):
+            pad, = [r for r in live.values() if r.type == "PAD_NET" and json.loads(r.id)[1:3] == [old.id, number]]
+            self.add(PCB, "PAD_NET", {**pad.body, "padNet": net},
+                     json.dumps(["PAD_NET", comp, number, json.loads(pad.id)[3]], separators=(",", ":")))
+
     # 原理图
 
     def value(self, rel: str, name: str, text: str) -> None:
@@ -191,6 +205,9 @@ CASES = {
                      lambda e: e.set(PCB, e.find(PCB, "LINE", startX=630, startY=450)[0], endY=330), _slanted, "rejected"),
     "same-designator": Case("甲在第 1 页、乙在第 2 页各放一个电阻，都得到 R5",
                             lambda e: e.add_resistor(P1, 600, 450), lambda e: e.add_resistor(P2, 600, 450), "conflict"),
+    "same-designator-pcb": Case("同上，但两边都已经把新电阻同步到了 PCB",
+                                lambda e: (e.add_resistor(P1, 600, 450), e.place_resistor(350, 850)),
+                                lambda e: (e.add_resistor(P2, 600, 450), e.place_resistor(1250, 850, channel="$2I6")), "conflict"),
     "renamed-label": Case("甲在原理图上把 MID 改名为 SENSE，乙把 R4 的 1 脚从 VIN 改接到 MID",
                           _rename_in_schematic, lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="MID"), "rejected"),
     "delete-modify": Case("甲删掉一段走线，乙改了它的线宽",

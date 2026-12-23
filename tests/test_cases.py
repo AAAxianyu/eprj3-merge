@@ -65,6 +65,14 @@ class Offline(unittest.TestCase):
         self.assertEqual(ours["R5"]["Unique ID"].fields["value"], "gge10")
         self.assertEqual(theirs["R6"]["Unique ID"].fields["value"], "gge11")
 
+    def test_renumber_keeps_schematic_and_pcb_in_step(self):
+        project = merge("same-designator-pcb", renumber=True).project
+        uid = lambda name: project.sources[cases.PCB].documents[-1].live()[
+            tags(project, cases.PCB)[name]["Designator"].fields["parentId"]].fields["attrs"]["Unique ID"]
+        self.assertEqual((uid("R5"), uid("R6")), ("gge10", "gge11"))
+        self.assertEqual(tags(project, cases.P1)["R5"]["Unique ID"].fields["value"], "gge10")
+        self.assertEqual(tags(project, cases.P2)["R6"]["Unique ID"].fields["value"], "gge11")
+
 
 class CommandLine(CommandCase):
     def test_conflict_leaves_the_output_directory_as_it_was(self):

@@ -70,6 +70,11 @@ class Editor(CommandCase):
         self.assertEqual((code, self.failed(report)), (0, []))
         self.assertIn("R6", tags(Project.load(self.root / "out"), cases.P2))
 
+    def test_renumber_on_schematic_and_pcb(self):
+        code, text, report = self.merge("same-designator-pcb", "--renumber")
+        self.assertEqual((code, self.failed(report)), (0, []))
+        self.assertIn("合并后共 0 条", text)        # 原理图与 PCB 对不上时，DRC 会有一条网表不一致
+
     def rejected(self, name, check, *words):
         out = self.root / "work"
         cases.CASES[name].build()[0].save(out)
