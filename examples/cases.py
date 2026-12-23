@@ -246,6 +246,16 @@ def _same_id(y: int):
     return change
 
 
+def _track_rule(**limits):
+    """改正在生效的那条导线规则。"""
+    def change(e: Edit):
+        rule, = [r for r in e.find(PCB, "RULE", ruleState="DEFAULT") if json.loads(r.id)[1] == "TRACK"]
+        context = copy.deepcopy(rule.body["ruleContext"])
+        context["track"]["content"][0].update(limits)
+        e.set(PCB, rule, ruleContext=context)
+    return change
+
+
 def _hide_value(e: Edit):
     e.set(P1, e.attr(P1, "J1", "Name"), valueVisible=False)
 
@@ -294,6 +304,9 @@ CASES = {
     "deleted-widened": Case("甲删掉 R2，乙把原来接在 R2 上的走线加宽",
                             lambda e: e.delete_part("R2"),
                             lambda e: e.set(PCB, e.find(PCB, "LINE", endX=570, endY=450)[0], width=15), "merged"),
+    "rule-limits": Case("同一条导线规则，甲把最小线宽改成 6，乙把最大线宽改成 60", _track_rule(stroMin=6), _track_rule(stroMax=60), "merged"),
+    "rule-crossed": Case("同一条导线规则，甲把最小和默认线宽改成 20，乙把最大线宽改成 15",
+                         _track_rule(stroMin=20, stroDef=20), _track_rule(stroMax=15), "conflict"),
     "delete-modify": Case("甲删掉一段走线，乙改了它的线宽",
                           lambda e: e.delete(PCB, e.find(PCB, "LINE", netName="LED_A")[0]),
                           lambda e: e.set(PCB, e.find(PCB, "LINE", netName="LED_A")[0], width=15), "conflict"),

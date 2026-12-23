@@ -5,6 +5,7 @@ import unittest
 from eprj3_merge.merge import merge_projects
 from eprj3_merge.project import Index, Project
 from eprj3_merge.records import FormatError, SourceFile
+from eprj3_merge.resolve import settle
 
 REL = "pcb/PCB1.epcb2"
 
@@ -40,6 +41,86 @@ def track(rid="t1", **changes):
 
 def live(result, rel=REL):
     return result.project.sources[rel].documents[-1].live()
+
+
+def rule(kind, context, state="DEFAULT"):
+    return pcb(line("RULE", ["RULE", kind, "r"], {"ruleState": state, "ruleContext": context}))
+
+
+class Rules(unittest.TestCase):
+    """设计规则的内容逐层合并：按键、按层、按间距表的格子。"""
+
+    def merge(self, kind, base, ours, theirs):
+        r = merge_projects(*(rule(kind, c) for c in (base, ours, theirs)))
+        body, = (x.body for x in live(r).values())
+        return body["ruleContext"], r.conflicts
+
+    @staticmethod
+    def width(low=5, usual=10, high=100, layers=(1,), **more):
+        return {"unit": "mm", "track": {"isOpen": True, "content": [{"layerId": n, "stroMin": low, "stroDef": usual, "stroMax": high} for n in layers], **more}}
+
+    @staticmethod
+    def gaps(*cells, mode="ALL"):
+        table = [[6], [6, 6], [6, 6, 6]]
+        for row, column, value in cells:
+            table[row][column] = value
+        return {"unit": "mm", "isForAll": mode, "safeSpacing": [{"layerId": 1, "isOpen": True, "content": table, "columnNames": []}]}
+
+    def test_two_keys_of_one_rule(self):
+        merged, conflicts = self.merge("TRACK", self.width(), self.width(low=6), self.width(high=60))
+        self.assertEqual((merged, conflicts), (self.width(low=6, high=60), []))
+
+    def test_same_key_conflicts_and_can_be_decided(self):
+        copies = [rule("TRACK", c) for c in (self.width(), self.width(low=6, high=60), self.width(low=7))]
+        c, = merge_projects(*copies).conflicts
+        self.assertEqual((c.what, c.field, c.base, c.ours, c.theirs), ("设计规则 TRACK r", "ruleContext.track.content[0].stroMin", 5, 6, 7))
+        for take, low in (("ours", 6), ("theirs", 7), ("base", 5)):
+            result, _ = settle(*copies, {c.id: take})
+            self.assertEqual(result.conflicts, [])
+            self.assertEqual(next(iter(live(result).values())).body["ruleContext"], self.width(low=low, high=60))
+
+    def test_cells_of_the_spacing_table(self):
+        merged, conflicts = self.merge("SAFE", self.gaps(), self.gaps((0, 0, 8)), self.gaps((2, 1, 9)))
+        self.assertEqual((merged, conflicts), (self.gaps((0, 0, 8), (2, 1, 9)), []))
+        copies = [rule("SAFE", c) for c in (self.gaps(), self.gaps((2, 1, 8)), self.gaps((2, 1, 9)))]
+        c, = merge_projects(*copies).conflicts
+        self.assertEqual((c.field, c.ours, c.theirs), ("ruleContext.safeSpacing[0].content[2][1]", 8, 9))
+        result, _ = settle(*copies, {c.id: "theirs"})
+        self.assertEqual(next(iter(live(result).values())).body["ruleContext"], self.gaps((2, 1, 9)))
+
+    def test_limits_that_cross_only_after_merging(self):
+        copies = [rule("TRACK", c) for c in (self.width(), self.width(20, 20), self.width(high=15))]
+        c, = merge_projects(*copies).conflicts
+        self.assertEqual((c.field, c.ours, c.theirs), ("ruleContext.track.content[0].stroMin,stroDef,stroMax", [20, 20, 100], [5, 10, 15]))
+        self.assertIn("下限会超过上限", c.detail)
+        result, _ = settle(*copies, {c.id: "theirs"})
+        self.assertEqual(result.conflicts, [])
+        self.assertEqual(next(iter(live(result).values())).body["ruleContext"], self.width(high=15))
+
+    def test_unlimited_length_is_not_a_crossing(self):
+        length = lambda low, high, unit="mm": {"unit": unit, "netLenMin": low, "netLenMax": high}
+        _, conflicts = self.merge("NET_LENGTH", length(5, 50), length(9, 50), length(5, 0))
+        self.assertEqual(conflicts, [])
+        c, = self.merge("NET_LENGTH", length(5, 50), length(9, 50), length(5, 50, "ps"))[1]     # 单位从长度换成时间，数值的意思变了
+        self.assertEqual(c.field, "ruleContext")
+
+    def test_settings_that_cannot_be_paired_are_taken_whole(self):
+        for name, kind, base, ours, theirs in (
+                ("一边改成分层", "SAFE", self.gaps(), self.gaps((0, 0, 8)), self.gaps(mode="LAYERED")),
+                ("层数不同", "TRACK", self.width(), self.width(low=6), self.width(high=60, layers=(1, 2))),
+                ("层的清单", "AUTO_ROUTER", {"layers": [1, 2]}, {"layers": [1, 3]}, {"layers": [4, 2]})):
+            with self.subTest(name):
+                self.assertEqual(len(self.merge(kind, base, ours, theirs)[1]), 1)
+
+    def test_both_sides_add_the_same_rule(self):
+        c, = merge_projects(pcb(track()), *(project(doc("PCB", "p1", track(), line("RULE", ["RULE", "TRACK", "r"], {"ruleContext": self.width(low=n)}))) for n in (6, 7))).conflicts
+        self.assertEqual(c.kind, "both-added")
+
+    def test_rules_chosen_for_a_net(self):
+        pick = lambda **chosen: pcb(line("RULE_SELECTOR", ["RULE_SELECTOR", ["NET", "A"]], {"ruleOrder": 4, "ruleKeyValue": chosen}))
+        r = merge_projects(pick(), pick(TRACK="宽"), pick(SAFE="远"))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual(next(iter(live(r).values())).body["ruleKeyValue"], {"TRACK": "宽", "SAFE": "远"})
 
 
 class Records(unittest.TestCase):

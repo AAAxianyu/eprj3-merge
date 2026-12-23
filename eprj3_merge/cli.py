@@ -135,11 +135,34 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
 
 def show(report: dict, args) -> None:
     print(output.as_text(report))
+    write_report(report, args)
+
+
+def write_report(report: dict, args) -> None:
     if args.json:
         try:
             Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        except OSError as exc:          # 合并已经有了结果，退出码照旧
-            print(f"报告没有写成：{exc}", file=sys.stderr)
+        except OSError as exc:          # 结果已经有了，退出码照旧
+            print(f"报告没有写成：{reason(exc)}", file=sys.stderr)
+
+
+def reason(exc: Exception) -> str:
+    """给人看的错误说明；系统给的文件错误换成中文。"""
+    for kind, text in ((FileNotFoundError, "找不到 {}"), (PermissionError, "没有权限读写 {}"),
+                       (IsADirectoryError, "{} 是目录，应该是文件"), (NotADirectoryError, "{} 不是目录")):
+        if isinstance(exc, kind) and exc.filename:
+            return text.format(exc.filename)
+    return str(exc)
+
+
+def failed(exc: Exception) -> int:
+    """输入有误时说一句话；没料到的错误留下调用栈。都返回 2：解释器自己的 1 会被当成「有冲突」。"""
+    if isinstance(exc, (FormatError, BadDecision, OSError)):
+        print(f"错误：{reason(exc)}", file=sys.stderr)
+    else:
+        traceback.print_exc()
+        print("错误：没有完成。输入里有读不懂的内容，或者是工具自己的缺陷；这不是冲突，请带上面的信息反馈。", file=sys.stderr)
+    return BAD_INPUT
 
 
 def cmd_merge(args) -> int:
@@ -217,7 +240,7 @@ def cmd_scope(args) -> int:
     if args.json:
         report = {"status": "越界" if found else "没有越界", "exit_code": CONFLICT if found else OK, "base": start, "copy": str(args.copy), "person": args.name,
                   "findings": [{"kind": c.kind, "where": c.where, "what": c.what, "detail": c.detail, **c.data} for c in found], "notes": notes}
-        Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_report(report, args)
     for n, c in enumerate(found, 1):
         print(f"  {n}. {c.what}\n     {c.where}\n     {c.detail}")
     for note in notes:
@@ -296,11 +319,8 @@ def strategy(argv: list[str] | None = None) -> int:
         report["renumber_command"] = report["renumber_command"] and "git merge -s eprj3 -X renumber <分支>"
         show(report, args)
         return 0 if code == OK else 2
-    except (FormatError, BadDecision, OSError) as exc:
-        print(f"错误：{exc}", file=sys.stderr)
-    except Exception:       # 不能让解释器以 1 退出，git 会当成有冲突，停在合并到一半
-        traceback.print_exc()
-    return 2
+    except Exception as exc:        # 不能以 1 退出，git 会停在合并到一半
+        return failed(exc)
 
 
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:
@@ -317,7 +337,7 @@ def add_merge_options(cmd: argparse.ArgumentParser) -> None:
 EXIT_CODES = """退出码：
   0  已写出合并结果
   1  有冲突，没有写出
-  2  参数或输入有误
+  2  参数或输入有误，或者程序出错，没有写出
   3  复验不通过，没有写出
   4  客户端不可用或复验中断，没有写出"""
 
@@ -361,9 +381,8 @@ def main(argv: list[str] | None = None) -> int:
     args.argv = sys.argv[1:] if argv is None else list(argv)
     try:
         return args.func(args)
-    except (FormatError, BadDecision, OSError) as exc:
-        print(f"错误：{exc}", file=sys.stderr)
-        return 2
+    except Exception as exc:
+        return failed(exc)
 
 
 if __name__ == "__main__":

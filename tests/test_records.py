@@ -25,7 +25,12 @@ class RoundTrip(unittest.TestCase):
     def test_tail_variants(self):
         for tail in ("", "|", "\n", "|\n", "|\n\n"):
             with self.subTest(tail=tail):
-                self.assert_same(source(HEAD, LINE, tail=tail))
+                gone = '{"type":"LINE","ticket":6,"id":"a2"}||'
+                for last in (LINE, gone) if tail[:1] != "\n" else (LINE,):       # 删除标记后面直接换行，和分隔符分不开，会报错
+                    self.assert_same(source(HEAD, last, tail=tail))
+                    rec, = SourceFile.parse(source(HEAD, last, tail=tail)).documents[0].records
+                    self.assertEqual(rec.deleted, last is not LINE)
+                    rec.body
 
     def test_crlf_and_bom(self):
         self.assert_same(source(HEAD, LINE).replace(b"\n", b"\r\n"))
@@ -95,8 +100,13 @@ class Errors(unittest.TestCase):
             with self.subTest(message), self.assertRaisesRegex(FormatError, message):
                 SourceFile.parse(data)
 
+    def test_file_cut_short(self):
+        """断在最后一条记录中间：后面的内容不见了，不能当成有意删除。"""
+        with self.assertRaisesRegex(FormatError, "第 2 行.*没有写完整"):
+            SourceFile.parse(source(HEAD, LINE[:-9]))
+
     def test_bad_payload_reports_line_when_read(self):
-        doc = only_doc('{"type":"LINE","ticket":1,"id":"a"}||{"x":')
+        doc = only_doc('{"type":"LINE","ticket":1,"id":"a"}||{"x":', LINE)
         with self.assertRaisesRegex(FormatError, "第 2 行：载荷"):
             doc.records[0].body
 

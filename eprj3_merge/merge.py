@@ -25,7 +25,19 @@ SIDES = (OURS, THEIRS, "base")          # 冲突裁决时可以取的三份
 COUPLED = [("x", "y"), ("startX", "startY"), ("endX", "endY"), ("centerX", "centerY")]
 GROUP_OF = {name: group for group in COUPLED for name in group}
 # 载荷里可以继续按键合并的子对象，键与键之间互不相关
-NESTED = {"attrs", "attrsMap", "pinSwapInfo"}
+NESTED = {"attrs", "attrsMap", "pinSwapInfo", "ruleKeyValue", "copperValue", "innerPlaneValue"}
+# 设计规则里决定其余数值怎么读的键（全部层还是分层、长度还是时间），有人改了它，同一级就整个取舍
+RULE_MODES = {"isForAll", "isOpen", "columnNames", "toleranceUnit"}
+RULE_TIMED = {"netLenMin", "netLenMax", "netLengthTolerance"}       # 这几种规则的单位可以是时间，unit 也算
+# 设计规则里有大小关系的数值：(一起取舍的键, [(不大于, 不小于)])
+RULE_RANGES = [
+    (("stroMin", "stroDef", "stroMax"), [("stroMin", "stroDef"), ("stroDef", "stroMax")]),
+    (("spacMin", "spacDef"), [("spacMin", "spacDef")]),
+    (("netLenMin", "netLenMax"), [("netLenMin", "netLenMax")]),
+    (("minRadius", "defRadius", "maxRadius", "minInner", "defInner", "maxInner"),
+     [("minRadius", "defRadius"), ("defRadius", "maxRadius"), ("minInner", "defInner"), ("defInner", "maxInner"),
+      ("minInner", "minRadius"), ("defInner", "defRadius"), ("maxInner", "maxRadius")]),
+]
 # 只影响显示的内容，两边都改时取 ours，不算冲突
 VIEW_FIELDS = {"zIndex"}
 VIEW_TYPES = {"ACTIVE_LAYER", "PREFERENCE", "PRIMITIVE"}
@@ -117,6 +129,10 @@ def close(a, b) -> bool:
     return a == b
 
 
+def _number(value) -> float:
+    return value if isinstance(value, (int, float)) else 0
+
+
 def same(a: Record | None, b: Record | None) -> bool:
     """两条生效记录的内容是否相同；写法（转义、645.0 与 645）不同不算改动。"""
     if a is None or b is None:
@@ -169,6 +185,10 @@ def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False):
         group = [k for k in GROUP_OF.get(key, (key,)) if k in ours or k in theirs]
         done.update(group)
         b, o, t = ([d.get(k, MISSING) for k in group] for d in (base, ours, theirs))
+        if key == "ruleContext":
+            out[key], inner = merge_rule(b[0], o[0], t[0])
+            clashes += [(((key,), *path), *values) for path, *values in inner]
+            continue
         if key in NESTED and isinstance(o[0], dict) and isinstance(t[0], dict):
             value, inner = merge_body(b[0] if isinstance(b[0], dict) else {}, o[0], t[0], view)
             out[key] = value
@@ -183,8 +203,49 @@ def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False):
     return out, clashes
 
 
+def merge_rule(base, ours, theirs, row: bool = False):
+    """合并设计规则的内容，返回值同 merge_body。逐层往里走：对象按键，分层的设置按层，间距表按格子（row 是其中一行）。
+    三份的层或格子对不上、或者有人改了数值的读法，就整个取舍。合出来的下限超过上限也算冲突：两边都没有这样设过。"""
+    parts = base, ours, theirs
+    if all(isinstance(p, dict) for p in parts) and _same_modes(*parts):
+        keys = [*ours, *(k for k in theirs if k not in ours)]
+        merged = {k: merge_rule(*(p.get(k, MISSING) for p in parts)) for k in keys}
+        value = {k: v for k, (v, _) in merged.items() if v is not MISSING}
+    elif all(isinstance(p, list) for p in parts) and (row and len(base) == len(ours) == len(theirs) or _aligned(*parts)):
+        rows = all(isinstance(item, list) for item in ours)
+        merged = {n: merge_rule(*items, row=rows) for n, items in enumerate(zip(*parts))}
+        value = [v for v, _ in merged.values()]
+    else:
+        value, clash = pick(*parts)
+        return value, [((), *parts)] if clash else []
+    clashes = [(((key,), *path), *values) for key, (_, inner) in merged.items() for path, *values in inner]
+    if isinstance(value, dict):
+        clashed = {path[0][0] for path, *_ in clashes}
+        for names, pairs in RULE_RANGES:
+            if not clashed & set(names) and any(_over(value, *p) and not _over(ours, *p) and not _over(theirs, *p) for p in pairs):
+                clashes.append(((names,), *([p.get(k, MISSING) for k in names] for p in parts)))
+    return value, clashes
+
+
+def _same_modes(base: dict, ours: dict, theirs: dict) -> bool:
+    modes = RULE_MODES | ({"unit"} if RULE_TIMED & ours.keys() else set())
+    return all(base.get(k) == ours.get(k) == theirs.get(k) for k in modes)
+
+
+def _aligned(*parts: list) -> bool:
+    """三份列表是不是一一对应：层号依次相同的分层设置，或者行数和每行长度都相同的间距表。其他列表（层、网络的清单）不拆。"""
+    shapes = [[i.get("layerId") if isinstance(i, dict) else [len(i)] if isinstance(i, list) else None for i in p] for p in parts]
+    return bool(shapes[0]) and None not in shapes[0] and shapes[0] == shapes[1] == shapes[2]
+
+
+def _over(rule: dict, low: str, high: str) -> bool:
+    if not all(type(rule.get(k)) in (int, float) for k in (low, high)) or high == "netLenMax" and rule[high] == 0:     # 0 是不限制
+        return False
+    return rule[low] > rule[high] + ROUNDING
+
+
 def path_name(path: tuple) -> str:
-    return ".".join(",".join(group) for group in path)
+    return "".join(f"[{group[0]}]" if isinstance(group[0], int) else "." + ",".join(group) for group in path).lstrip(".")
 
 
 def owner_id(rec: Record) -> str:
@@ -237,6 +298,8 @@ def label(rec: Record, *lives: dict[str, Record]) -> str:
         return f"过孔 {body.get('netName') or '无网络'} ({body.get('centerX'):g},{body.get('centerY'):g})"
     if rec.type == "NET":
         return f"网络 {json.loads(rec.id)[1]}"
+    if rec.type == "RULE":
+        return "设计规则 " + " ".join(map(str, json.loads(rec.id)[1:]))
     if rec.type == "POUR":
         return f"铺铜 {body.get('name') or rec.id}"
     return f"{rec.type} {rec.id}"
@@ -274,6 +337,11 @@ class Merger:
         mains = [{d.key for s in p.sources.values() for d in s.documents if d.doc_type in MAIN_DOCS} for p in self.sides]
         if not (mains[0] & mains[1] and mains[0] & mains[2]):
             raise FormatError("三份输入不是同一个工程的副本：没有共同的图页或 PCB")
+        for who, side, held in zip((OURS, THEIRS), self.sides[1:], mains[1:]):
+            listed = {u for section in ("sheets", "pcbs") for u in ((side.index.data.get("profile") or {}).get(section) or {})}
+            for kind, uuid in sorted(mains[0] - held):
+                if uuid in listed:      # 真的删掉一页，编辑器会把索引里的条目一起删掉
+                    raise FormatError(f"{who} 的工程索引里还有 {kind} {uuid}，文件里却找不到它，这份副本可能不完整")
         self.merge_index()
         out = self.result.project
         for rel in sorted({*base.sources, *ours.sources, *theirs.sources}):
@@ -312,11 +380,11 @@ class Merger:
             return ours
         if ours == base:
             return theirs
-        return max(ours, theirs) if key in ("ticket", "g_ticket") else newer.get(key, ours)
+        return max(ours, theirs, key=_number) if key in ("ticket", "g_ticket") else newer.get(key, ours)
 
     def _merge_tree(self, path: tuple, base, ours, theirs):
         base = base if isinstance(base, dict) else {}
-        newer = max((ours, theirs), key=lambda d: (d.get("updateTime") or 0, str(d.get("updated_at") or "")))
+        newer = max((ours, theirs), key=lambda d: (_number(d.get("updateTime")), str(d.get("updated_at") or "")))
         out = {}
         for key in [*ours, *(k for k in theirs if k not in ours)]:
             b, o, t = (d.get(key, MISSING) for d in (base, ours, theirs))
@@ -502,7 +570,7 @@ class Merger:
             return ours
         if same(ours, base):
             return theirs
-        return max((ours, theirs), key=lambda h: h.body.get("updateTime") or 0)
+        return max((ours, theirs), key=lambda h: _number(h.body.get("updateTime")))
 
     def _merge_record(self, rel, key, b, o, t, lives):
         if (o or t).type == "POURED":
@@ -531,7 +599,8 @@ class Merger:
             self.conflict("both-added", rel, name, "两边新增了标识相同、内容不同的记录：" + "、".join(path_name(c[0]) for c in clashes),
                           None, *({path_name(c[0]): c[n] for c in clashes} for n in (2, 3)), **whole)
         for path, *values in clashes if b is not None else ():
-            self.conflict("field", rel, name, "两边改成了不同的值", *values, record=o.id, field=path_name(path),
+            bounds = path[0] == ("ruleContext",) and len(path[-1]) > 1
+            self.conflict("field", rel, name, "两边各改了一头，合起来下限会超过上限" if bounds else "两边改成了不同的值", *values, record=o.id, field=path_name(path),
                           choices=SIDES, target=("field", rel, key, o.id, path))
         if body == o.body:
             return o

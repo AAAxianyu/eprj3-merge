@@ -1,4 +1,6 @@
 """案例工程上的并行改动用例：离线部分。需要编辑器的部分在 tests/editor/。"""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -97,7 +99,7 @@ class SemanticConflicts(unittest.TestCase):
             with self.subTest(name):
                 first = merge(name).conflicts[0]
                 self.assertEqual((first.kind, first.what, first.field), expected)
-        self.assertEqual(set(self.MERGE_STAGE), {n for n, c in cases.CASES.items() if c.expect == "conflict"})
+        self.assertEqual({*self.MERGE_STAGE, "rule-crossed"}, {n for n, c in cases.CASES.items() if c.expect == "conflict"})
 
     def rename(self, count=None, start="VIN", new="VIN_SW"):
         """甲在第 1 页上把 start 的若干个标签改名，乙在同一页上把 R2 的 1 脚从 MID 改接到 start。"""
@@ -437,6 +439,98 @@ class Rewrites(unittest.TestCase):
         self.assertTrue(check.ok)
         self.assertIn("时间戳", check.notes[0])
         self.assertFalse(self.check({}, {}, {}, {("a.eprj3", "文件"): 1}).ok)
+
+
+class BadInput(CommandCase):
+    """输入有误时：退出码 2、一句说明、没有调用栈，也不写任何文件。退出码 1 只留给「有冲突」。"""
+
+    def setUp(self):
+        super().setUp()
+        for side, project in zip(("base", "ours", "theirs"), cases.CASES["both-add"].build()):
+            project.save(self.root / side)
+        self.index = self.root / "theirs" / "sensor-node.eprj3"
+        self.page = self.root / "theirs" / cases.P1
+
+    def run_main(self, *args):
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+            code = cli.main([str(a) for a in args])
+        return code, text.getvalue()
+
+    def refused(self, *words, theirs=None, out=None):
+        before = snapshot(self.root)
+        theirs = theirs or self.root / "theirs"
+        for args in (["merge", "--base", self.root / "base", "--ours", self.root / "ours", "--theirs", theirs,
+                      "--out", out or self.root / "out", "--no-verify"], *([] if out else [["inspect", theirs], ["roundtrip", theirs]])):
+            code, said = self.run_main(*args)
+            self.assertEqual(code, 2, said)
+            self.assertTrue(said.startswith("错误："), said)
+            self.assertEqual(said.count("\n"), 1, said)
+            for word in words:
+                self.assertIn(word, said)
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_missing_path(self):
+        self.refused("找不到", "没有这个", theirs=self.root / "没有这个")
+        self.refused("找不到", theirs=self.root / "theirs" / "写错了.eprj3")
+
+    def test_not_a_project(self):
+        self.refused("不是工程目录", theirs=self.page)
+        self.refused("顶层没有 .eprj3 索引", theirs=self.root / "theirs" / "pcb")
+
+    def test_two_indexes(self):
+        shutil.copy(self.index, self.index.with_name("另一个.eprj3"))
+        self.refused("2 个 .eprj3 索引", "另一个.eprj3")
+
+    def test_broken_index(self):
+        for text, word in (("", "不是合法 JSON"), ('{"name": "x"', "不是合法 JSON"), ("[]", "不是 JSON 对象"), ('{"profile": 3}', "profile"),
+                           ('{"profile": {"sheets": {"a": 1}}}', "profile.sheets")):
+            with self.subTest(text):
+                self.index.write_text(text, encoding="utf-8")
+                self.refused("theirs", "sensor-node.eprj3", word)
+
+    def test_broken_source_file(self):
+        raw = self.page.read_bytes()
+        half = raw.rindex(b"||{") + 8           # 断在最后一条记录的载荷中间，前面的行都是好的
+        for data, word in ((b"", "没有任何文档"), (raw[:half], "没有写完整"), (b"\xff\xfe", "不是 UTF-8")):
+            with self.subTest(word):
+                self.page.write_bytes(data)
+                self.refused("theirs", "01_输入.esch2", word)
+
+    def test_page_lost_but_still_listed(self):
+        """文件丢了、索引里还列着：是副本不完整，不是有意删掉这一页。"""
+        self.page.unlink()
+        code, said = self.run_main("merge", *(a for s in ("base", "ours", "theirs") for a in (f"--{s}", self.root / s)), "--out", self.root / "out", "--no-verify")
+        self.assertEqual(code, 2, said)
+        self.assertIn("可能不完整", said)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_different_project(self):
+        for file in (self.root / "theirs").rglob("*"):
+            if file.is_file():
+                for uuid in ("1eb8455b4e6adf5d", "561dc09690a8110a", "515df0f17566b6c0"):
+                    file.write_bytes(file.read_bytes().replace(uuid.encode(), uuid[::-1].encode()))
+        code, said = self.run_main("merge", *(a for s in ("base", "ours", "theirs") for a in (f"--{s}", self.root / s)), "--out", self.root / "out", "--no-verify")
+        self.assertEqual((code, "不是同一个工程的副本" in said), (2, True), said)
+
+    def test_output_in_use(self):
+        (self.root / "用过的").mkdir()
+        (self.root / "用过的" / "笔记.txt").write_text("x", encoding="utf-8")
+        self.refused("用过的", "不为空", out=self.root / "用过的")
+        self.refused("是一个文件", out=self.root / "用过的" / "笔记.txt")
+
+    def test_missing_decision_and_claims_files(self):
+        sides = [a for s in ("base", "ours", "theirs") for a in (f"--{s}", self.root / s)]
+        for option in ("--resolve", "--claims"):
+            code, said = self.run_main("merge", *sides, "--out", self.root / "out", "--no-verify", option, self.root / "没有.json")
+            self.assertEqual((code, "找不到" in said, "Traceback" in said), (2, True, False), said)
+
+    def test_unexpected_failure_is_not_a_conflict(self):
+        with mock.patch.object(cli, "combine", side_effect=KeyError("x")):
+            code, said = self.run_main("merge", *(a for s in ("base", "ours", "theirs") for a in (f"--{s}", self.root / s)), "--out", self.root / "out")
+        self.assertEqual(code, 2)
+        self.assertIn("KeyError", said)
+        self.assertIn("这不是冲突", said)
 
 
 @unittest.skipUnless(shutil.which("git"), "没有 git")

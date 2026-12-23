@@ -10,6 +10,7 @@ from .records import FormatError, SourceFile
 # 按记录流解析的后缀；其余文件按字节保留
 SOURCE_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".ecfg"}
 IGNORED_DIRS = {".git"}
+SECTIONS = ("boards", "schematics", "sheets", "pcbs", "panels")      # 工程索引里列出各类文档的部分
 
 
 @dataclass
@@ -27,6 +28,13 @@ class Index:
             raise FormatError(f"工程索引不是合法 JSON（{exc}）") from None
         if not isinstance(data, dict):
             raise FormatError("工程索引不是 JSON 对象")
+        profile = data.get("profile") or {}
+        if not isinstance(profile, dict):
+            raise FormatError("工程索引的 profile 不是 JSON 对象")
+        for name in SECTIONS:
+            section = profile.get(name) or {}
+            if not isinstance(section, dict) or not all(isinstance(v, dict) for v in section.values()):
+                raise FormatError(f"工程索引的 profile.{name} 应该是「标识: 条目」的对象")
         return cls(raw, data)
 
     def dump(self) -> bytes:
@@ -52,6 +60,10 @@ class Project:
     def load(cls, path: str | Path) -> "Project":
         """path 可以是工程目录，也可以是其中的 .eprj3 索引文件。"""
         path = Path(path)
+        if not path.exists():
+            raise FormatError(f"找不到 {path}")
+        if not path.is_dir() and path.suffix != ".eprj3":
+            raise FormatError(f"{path} 不是工程目录，也不是 .eprj3 索引文件")
         root = path if path.is_dir() else path.parent
         files = {}
         for file in sorted(root.rglob("*")):
@@ -69,10 +81,15 @@ class Project:
         """files 是相对路径 -> 内容。没有指明索引时，顶层应有且只有一个 .eprj3。"""
         if index_name is None:
             found = [rel for rel in files if rel.endswith(".eprj3") and "/" not in rel]
-            if len(found) != 1:
-                raise FormatError(f"{where} 下应有且只有一个 .eprj3 索引，实际 {len(found)} 个")
+            if not found:
+                raise FormatError(f"{where} 不是 .eprj3 工程：顶层没有 .eprj3 索引文件")
+            if len(found) > 1:
+                raise FormatError(f"{where} 里有 {len(found)} 个 .eprj3 索引，分不清用哪一个：{'、'.join(sorted(found))}")
             index_name = found[0]
-        project = cls(index_name, Index.parse(files[index_name]))
+        try:
+            project = cls(index_name, Index.parse(files[index_name]))
+        except FormatError as exc:
+            raise FormatError(f"{where} 的 {index_name}：{exc}") from None
         for rel, data in files.items():
             if rel == index_name:
                 continue
@@ -80,7 +97,9 @@ class Project:
                 try:
                     project.sources[rel] = SourceFile.parse(data)
                 except FormatError as exc:
-                    raise FormatError(f"{rel}：{exc}") from None
+                    raise FormatError(f"{where} 的 {rel}：{exc}") from None
+                if not project.sources[rel].documents:
+                    raise FormatError(f"{where} 的 {rel}：文件里没有任何文档，可能没有写完整")
             else:
                 project.others[rel] = data
         return project

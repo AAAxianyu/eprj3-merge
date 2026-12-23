@@ -37,6 +37,9 @@ def _split(text: str, line: int) -> tuple[dict, str | None]:
         raise FormatError(f"第 {line} 行：外壳不是合法 JSON（{exc}）") from None
     if not isinstance(head, dict) or "type" not in head:
         raise FormatError(f"第 {line} 行：外壳缺少 type")
+    if not isinstance(head["type"], str) or not isinstance(head.get("id", ""), (str, type(None))) \
+            or not isinstance(head.get("ticket", 0), (int, float, type(None))):
+        raise FormatError(f"第 {line} 行：外壳里 type、id、ticket 的类型不对")
     if end == len(text):
         return head, None       # 公开工程里出现过只有外壳的行，编辑器按删除标记处理
     if not text.startswith(SEP, end):
@@ -188,6 +191,8 @@ class SourceFile:
         # 有些文件（多为脚本生成）最后一条记录后面还有分隔符或换行
         last = chunks.pop()
         body = last.rstrip("\r\n")
+        if body.endswith("|") and (body.endswith("|||") or not body.endswith("||")):       # 有分隔符但没有换行；|| 是删除标记自己的
+            body = body[:-1]
         tail = last[len(body):]
         if body:
             chunks.append(body)
@@ -198,11 +203,19 @@ class SourceFile:
             if rec.type == "DOCHEAD":
                 if not isinstance(rec.body, dict):
                     raise FormatError(f"第 {number} 行：DOCHEAD 没有载荷")
+                if not all(isinstance(rec.body.get(k, ""), str) for k in ("docType", "uuid")):
+                    raise FormatError(f"第 {number} 行：DOCHEAD 里 docType、uuid 的类型不对")
                 docs.append(Document(rec))
             elif not docs:
                 raise FormatError(f"第 {number} 行：第一个 DOCHEAD 之前出现了 {rec.type}")
             else:
                 docs[-1].records.append(rec)
+        # 中间的坏行原样保留；最后一条读不出来，多半是文件只写了一半，后面的内容会被误当成删掉了
+        if chunks:
+            try:
+                rec.body
+            except FormatError as exc:
+                raise FormatError(f"{exc}；这是文件的最后一条记录，文件可能没有写完整") from None
         return cls(docs, tail, bom, end)
 
     def lines(self):

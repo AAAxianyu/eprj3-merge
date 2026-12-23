@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .merge import Conflict, Result
 from .project import Project
+from .records import FormatError
 from .verify import Verification
 
 
@@ -32,11 +33,18 @@ def _command(argv: list[str]) -> str:
 
 def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
     """输出目录必须不存在、为空，或者内容与某一份输入完全一致。返回目录里现有的文件。"""
-    if not out.exists() or not any(p for p in out.iterdir() if p.name != ".git"):
+    if not out.exists():
         return {}
-    current = Project.load(out).files()
+    if not out.is_dir():
+        raise FormatError(f"输出位置 {out} 是一个文件，应该是目录")
+    if not any(p for p in out.iterdir() if p.name != ".git"):
+        return {}
+    try:
+        current = Project.load(out).files()
+    except FormatError:
+        current = None          # 不是工程，或者读不出来：都不能覆盖
     if not any(current == p.files() for p in inputs):
-        raise FileExistsError(f"输出目录 {out} 里有别的内容；请换一个空目录，或者用与 base/ours/theirs 之一完全相同的工程目录")
+        raise FormatError(f"输出目录 {out} 不为空，没有覆盖；请换一个空目录，或者用与 base/ours/theirs 之一完全相同的工程目录")
     return current
 
 

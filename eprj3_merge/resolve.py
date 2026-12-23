@@ -227,8 +227,13 @@ def _adopt_field(new: Project, chosen: Project, rel: str, key: tuple, rid: str, 
     body = copy.deepcopy(rec.body)
     node, source = body, _live(chosen, rel, key)[rid].body
     for (name,) in path[:-1]:
-        node, source = node[name], source.get(name) if isinstance(source.get(name), dict) else {}
+        node = node[name]
+        source = source[name] if isinstance(source, list) else source.get(name)
+        source = source if isinstance(source, (dict, list)) else {}
     for name in path[-1]:
+        if isinstance(node, list):          # 设计规则里逐层、逐格比较的列表，三份一样长
+            node[name] = source[name]
+            continue
         node.pop(name, None)
         if name in source:
             node[name] = source[name]
