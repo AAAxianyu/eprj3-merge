@@ -97,10 +97,22 @@ def check_placement(result: Result, ours: Project, theirs: Project) -> None:
             # 和这份副本里摆得不一样的器件，也就是由另一边带来的
             news = [{i for i, p in now.items() if i not in side or side[i].look != p.look or p.look[-1] in changed}
                     for side, changed in zip(copies, edited)]
+            _say_unchecked(result, rel, doc, [s.by_key()[doc.key] for s in old], now)
             hits = [(a, b, found) for a, b in _candidates(now, news) if (found := meeting(a, b))
                     and not any(a.rid in side and b.rid in side and meeting(side[a.rid], side[b.rid]) for side in copies)]
             for group in _grouped(hits, lambda p: _whose(p.rid, news)):
                 _report(result, rel, doc, *group)
+
+
+def _say_unchecked(result: Result, rel: str, doc: Document, copies: list[Document], known: dict[str, Placed]) -> None:
+    """挪动过或新放的器件里，读不出形状的没有查，要说出来。"""
+    live, attrs = doc.live(), attributes(doc.live())
+    pose = lambda rec: rec and [rec.fields.get(k) for k in POSE]
+    names = sorted((attrs.get(rid, {}).get("Designator") or rec).fields.get("value") or rid for rid, rec in live.items()
+                   if rec.type == "COMPONENT" and rid not in known and any(pose(d.live().get(rid)) != pose(rec) for d in copies))
+    if names:
+        result.notes.append(f"{rel}：读不出器件 {'、'.join(names[:8])}" + (f" 等 {len(names)} 个" if len(names) > 8 else "")
+                            + " 的封装形状，没有检查它们有没有和别的器件叠在一起")
 
 
 def _candidates(now: dict[str, Placed], news: list[set[str]]) -> list[tuple[Placed, Placed]]:

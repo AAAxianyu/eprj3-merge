@@ -144,6 +144,18 @@ class Stacking(unittest.TestCase):
         self.assertEqual(c.data["touching"], "outlines")
         self.assertIn("没有画元件外形", c.detail)
 
+    def test_part_without_a_footprint_is_mentioned(self):
+        """真实工程里有这样的器件：没有封装属性，查不了，要说出来，不能当作查过了。"""
+        def lose_footprint(e):
+            doc = next(d for d in e.project.sources[PCB].documents if d.doc_type == "PCB")
+            mine = next(a for a in attributes(doc.live()).values() if a["Designator"].fields["value"] == "R3")
+            doc.records = [r for r in doc.records if r.id != mine["Footprint"].id]
+        moved = merge(lambda e: e.move("R3", 950, 600), lambda e: e.move("D1", 1010, 600), lose_footprint)
+        self.assertEqual(moved.conflicts, [])
+        self.assertTrue(any("读不出器件 R3 的封装形状" in n for n in moved.notes), moved.notes)
+        still = merge(lambda e: e.move("R4", 950, 600), lambda e: None, lose_footprint)
+        self.assertFalse(any("读不出" in n for n in still.notes))
+
     def test_one_large_part_over_several_is_reported_once(self):
         body = outline_on_every_footprint(50, 60)
         c = self.one(lambda e: e.move("R3", 300, 850), lambda e: (e.move("R4", 230, 780), e.move("D1", 370, 780)), body)
