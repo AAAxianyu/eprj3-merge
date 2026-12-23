@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import re
 import unicodedata
@@ -17,6 +19,7 @@ MAIN_DOCS = {"SCH_PAGE", "PCB"}             # 图页和 PCB
 RECORD_DOCS = MAIN_DOCS | {"SCH"}           # 按记录合并的文档；其余内嵌文档整份比较
 MERGED_SUFFIXES = (".esch2", ".epcb2", ".ecfg")     # 其余文件整份比较
 OURS, THEIRS = "ours", "theirs"
+SIDES = (OURS, THEIRS, "base")          # 冲突裁决时可以取的三份
 
 # 必须一起取舍的字段：一边改 x、另一边改 y，合出来的位置谁都没想要过
 COUPLED = [("x", "y"), ("startX", "startY"), ("endX", "endY"), ("centerX", "centerY")]
@@ -33,9 +36,17 @@ ROUNDING = 5.1e-5
 MISSING = type("Missing", (), {"__repr__": lambda self: "（无）", "__bool__": lambda self: False})()
 
 
+class BadDecision(ValueError):
+    """裁决文件写得不对，或者和这次的冲突对不上。"""
+
+
+def digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
 @dataclass
 class Conflict:
-    kind: str           # field / delete-modify / both-added / file / library / designator / reference / same-new-net
+    kind: str           # field / delete-modify / both-added / file / library / designator / reference / same-new-net / net-split / overlap
     where: str          # 文件相对路径
     what: str           # 人能看懂的对象名
     detail: str
@@ -45,6 +56,15 @@ class Conflict:
     record: str | None = None
     field: str | None = None
     hint: str | None = None
+    choices: tuple = ()             # 裁决文件里可以写什么，含义见 docs/merge-rules.md；空的只能改输入
+    data: dict = dataclasses.field(default_factory=dict)    # 这一类特有的内容，原样写进 JSON 报告
+    target: tuple = ()              # 裁决要改的地方，见 resolve.py
+    evidence: object = None         # 三份的值之外，还有哪些内容变了就算另一处冲突
+
+    @property
+    def id(self) -> str:
+        """同样的输入得到同样的标识；冲突的内容变了标识就变，旧裁决不会套到新冲突上。"""
+        return f"{self.kind}-" + digest([self.target or (self.where, self.what), self.base, self.ours, self.theirs, self.evidence])[:10]
 
 
 @dataclass
@@ -60,7 +80,28 @@ class Result:
     renames: list[dict] = field(default_factory=list)       # 位号、唯一 ID 的改动
     stale_pours: list[str] = field(default_factory=list)    # 需要重铺铜的 PCB 文件
     swept: dict[str, list[str]] = field(default_factory=dict)   # 合并后没人再用、已清理的网络和库文档
-    confirm: list[dict] = field(default_factory=list)       # 没有拦下、但需要人确认的事
+    confirm: list[Conflict] = field(default_factory=list)   # 没有拦下、但需要人确认的事
+    # 冲突裁决，由 resolve.settle 填写
+    decisions: dict[str, str] = field(default_factory=dict)     # 标识 -> 怎么裁决
+    matched: set[str] = field(default_factory=set)              # 已经对上的标识
+    resolved: list[dict] = field(default_factory=list)          # 按裁决处理了什么
+    originals: tuple = ()           # 裁决之前的三份输入
+
+    def take(self, conflict: Conflict) -> str | None:
+        """裁决文件对这一处写了什么；没写返回 None。"""
+        take = self.decisions.get(conflict.id)
+        if take is None:
+            return None
+        self.matched.add(conflict.id)
+        if take not in conflict.choices:
+            allowed = "可以写 " + "、".join(conflict.choices) if conflict.choices else "它不能靠裁决解决，要改其中一份输入"
+            raise BadDecision(f"裁决 {conflict.id} 写的是 {take}，不适用于「{conflict.what}」这处冲突；{allowed}")
+        return take
+
+    def settle(self, conflict: Conflict, take: str, dropped: list[str] = ()) -> None:
+        values = {side: getattr(conflict, side) for side in ("base", OURS, THEIRS)} if conflict.kind == "field" else {}
+        self.resolved.append({"id": conflict.id, "take": take, "kind": conflict.kind, "where": conflict.where, "what": conflict.what,
+                              "detail": conflict.detail, **values, **conflict.data, "dropped": list(dropped)})
 
 
 # ---------- 值的比较 ----------
@@ -119,7 +160,8 @@ def pick(base, ours, theirs):
 
 
 def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False):
-    """按字段合并三个对象，返回 (结果, [(字段名, 基线值, ours 值, theirs 值)])。"""
+    """按字段合并三个对象，返回 (结果, [(字段路径, 基线值, ours 值, theirs 值)])。
+    路径的每一级是一组必须一起取舍的键，例如 (("attrs",), ("Name",)) 或 (("x", "y"),)。"""
     out, clashes, done = {}, [], set()
     for key in [*ours, *(k for k in theirs if k not in ours)]:
         if key in done:
@@ -130,15 +172,28 @@ def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False):
         if key in NESTED and isinstance(o[0], dict) and isinstance(t[0], dict):
             value, inner = merge_body(b[0] if isinstance(b[0], dict) else {}, o[0], t[0], view)
             out[key] = value
-            clashes += [(f"{key}.{name}", *values) for name, *values in inner]
+            clashes += [(((key,), *path), *values) for path, *values in inner]
             continue
         value, clash = pick(b, o, t)
         if clash and not view and key not in VIEW_FIELDS:
-            clashes.append((",".join(group), *(v if len(group) > 1 else v[0] for v in (b, o, t))))
+            clashes.append(((tuple(group),), *(v if len(group) > 1 else v[0] for v in (b, o, t))))
         for k, v in zip(group, value):
             if v is not MISSING:
                 out[k] = v
     return out, clashes
+
+
+def path_name(path: tuple) -> str:
+    return ".".join(",".join(group) for group in path)
+
+
+def owner_id(rec: Record) -> str:
+    """记录属于哪个对象：属性和焊盘网络属于器件，线段和网络名属于导线，填充属于铺铜。"""
+    if rec.type == "ATTR":
+        return rec.fields.get("parentId") or rec.id
+    if rec.type in ("PAD_NET", "POURED"):
+        return str(json.loads(rec.id)[1])
+    return rec.fields.get("lineGroup") or rec.id
 
 
 # ---------- 给人看的名字 ----------
@@ -228,7 +283,7 @@ class Merger:
         for rel in sorted({*base.others, *ours.others, *theirs.others}):
             value, clash = pick(*(p.others.get(rel, MISSING) for p in self.sides))
             if clash:
-                self.conflict("file", rel, rel, "两边都改了这个文件，内容不同；它不是图页或 PCB，不做内部合并")
+                self.conflict("file", rel, rel, "两边都改了这个文件，内容不同；它不是图页或 PCB，不做内部合并", **self._whole_file(rel))
             if value is not MISSING:
                 out.others[rel] = value
         self.check_unique_documents()
@@ -241,7 +296,7 @@ class Merger:
         name, clash = pick(base.index_name, ours.index_name, theirs.index_name)
         if clash:
             self.conflict("field", ours.index_name, "工程文件名", "两边改成了不同的名字",
-                          base.index_name, ours.index_name, theirs.index_name)
+                          base.index_name, ours.index_name, theirs.index_name, choices=SIDES, target=("name",))
         self.result.project.index_name = name
         data = self._merge_tree((), *(p.index.data for p in self.sides))
         for side in (ours, theirs):
@@ -279,12 +334,17 @@ class Merger:
             value, clash = pick(b, o, t)
             if clash:
                 self.conflict("field", self.result.project.index_name, "工程索引 " + ".".join(path + (key,)),
-                              "两边改成了不同的值", b, o, t, field=key)
+                              "两边改成了不同的值", b, o, t, field=key, choices=SIDES, target=("index", path + (key,)))
             if value is not MISSING:
                 out[key] = value
         return out
 
     # 源文件
+
+    def _whole_file(self, rel: str) -> dict:
+        """整份取舍的文件：裁决时可以取任意一份，标识随内容变。"""
+        return {"choices": SIDES, "target": ("file", rel),
+                "evidence": [hashlib.sha256(p.files().get(rel, b"")).hexdigest() for p in self.sides]}
 
     def merge_file(self, rel: str, base, ours, theirs) -> SourceFile | None:
         raws = [None if s is None else s.dump() for s in (base, ours, theirs)]
@@ -302,10 +362,10 @@ class Merger:
             gone, kept = ("ours", "theirs") if ours is None else ("theirs", "ours")
             if self._untouched_file(base, ours or theirs):
                 return None
-            self.conflict("delete-modify", rel, rel, f"{gone} 删除了这个文件，{kept} 修改了它")
+            self.conflict("delete-modify", rel, rel, f"{gone} 删除了这个文件，{kept} 修改了它", **self._whole_file(rel))
             return ours or theirs
         if not rel.endswith(MERGED_SUFFIXES):
-            self.conflict("file", rel, rel, "两边都改了这个文件，内容不同；面板文件不做内部合并")
+            self.conflict("file", rel, rel, "两边都改了这个文件，内容不同；面板文件不做内部合并", **self._whole_file(rel))
             return ours
         maps = [s.by_key() if s else {} for s in (base, ours, theirs)]
         merged: dict[tuple, Document] = {}
@@ -410,7 +470,9 @@ class Merger:
             return theirs, False
         titles = {r.fields.get("title") for d in (ours, theirs) for r in d.live().values() if r.type == "META"}
         self.conflict("library", rel, f"{key[0]} {'/'.join(sorted(map(str, titles)))}",
-                      "两边改了同一个内嵌库文档，内容不同；库文档不做内部合并", record=key[1])
+                      "两边改了同一个内嵌库文档，内容不同；库文档不做内部合并", record=key[1], choices=SIDES,
+                      target=("document", rel, key),
+                      evidence=[d and [(r.id, r.payload) for r in d.live().values()] for d in (base, ours, theirs)])
         return ours, False
 
     def merge_document(self, rel: str, base: Document, ours: Document, theirs: Document) -> Document:
@@ -429,7 +491,7 @@ class Merger:
             if same(o, b):
                 changed[rid] = t
                 continue
-            changed[rid] = self._merge_record(rel, b, o, t, (lo, lt, lb))
+            changed[rid] = self._merge_record(rel, ours.key, b, o, t, (lo, lt, lb))
             stats["字段级合并"] += all(touched)
         doc = Document(self._pick_head(base.head, ours.head, theirs.head), self._write(ours, theirs, changed))
         return self._sweep_nets(rel, doc, lo, lt) if doc.doc_type == "PCB" else doc
@@ -442,31 +504,35 @@ class Merger:
             return theirs
         return max((ours, theirs), key=lambda h: h.body.get("updateTime") or 0)
 
-    def _merge_record(self, rel, b, o, t, lives):
+    def _merge_record(self, rel, key, b, o, t, lives):
         if (o or t).type == "POURED":
             return o if t is not None else None     # 填充是算出来的，之后由编辑器重铺，见 stale_pours
         name = label(o or t, *lives)
+        whole = {"record": (o or t).id, "choices": SIDES, "target": ("records", ((rel, key, (o or t).id),))}
         if o is None or t is None:
             gone, kept, rec = ("ours", "theirs", t) if o is None else ("theirs", "ours", o)
             if b is not None and change(b, rec) != "user":
                 return None         # 另一边只有保存时的舍入，按删除处理
             self.conflict("delete-modify", rel, name, f"{gone} 删除了它，{kept} 修改了它",
-                          _short(b), _short(o), _short(t), record=rec.id)
+                          _short(b), _short(o), _short(t), **whole)
             return rec
         try:
             bodies = [r.body if r is not None else {} for r in (b, o, t)]
         except FormatError as exc:
-            self.conflict("field", rel, name, f"两边都改了一条读不出内容的记录：{exc}", record=o.id)
+            self.conflict("field", rel, name, f"两边都改了一条读不出内容的记录：{exc}", evidence=[o.payload, t.payload], **whole)
             return o
         if o.type != t.type or not all(isinstance(x, dict) for x in bodies):
             value, clash = pick(bodies[0], bodies[1], bodies[2])
             if clash or o.type != t.type:
-                self.conflict("field", rel, name, "两边改成了不同的内容", _short(b), o.body, t.body, record=o.id)
+                self.conflict("field", rel, name, "两边改成了不同的内容", _short(b), o.body, t.body, **whole)
             return o if value == o.body else t
         body, clashes = merge_body(*bodies, view=o.type in VIEW_TYPES)
-        for name_, *values in clashes:
-            kind, text = ("field", "两边改成了不同的值") if b is not None else ("both-added", "两边新增了标识相同、内容不同的记录")
-            self.conflict(kind, rel, name, text, *values, record=o.id, field=name_)
+        if clashes and b is None:
+            self.conflict("both-added", rel, name, "两边新增了标识相同、内容不同的记录：" + "、".join(path_name(c[0]) for c in clashes),
+                          None, *({path_name(c[0]): c[n] for c in clashes} for n in (2, 3)), **whole)
+        for path, *values in clashes if b is not None else ():
+            self.conflict("field", rel, name, "两边改成了不同的值", *values, record=o.id, field=path_name(path),
+                          choices=SIDES, target=("field", rel, key, o.id, path))
         if body == o.body:
             return o
         if body == t.body:

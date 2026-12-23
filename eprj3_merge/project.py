@@ -33,10 +33,11 @@ class Index:
         return self.raw
 
     def with_data(self, data: dict) -> "Index":
-        """换一份内容，缩进和结尾照原文件的写法。"""
+        """换一份内容，缩进、换行和结尾照原文件的写法。"""
         text = self.raw.decode("utf-8-sig")
         indent = None if "\n" not in text.strip() else len(text.split("\n")[1]) - len(text.split("\n")[1].lstrip(" "))
-        raw = json.dumps(data, ensure_ascii=False, indent=indent) + text[len(text.rstrip()):]
+        raw = json.dumps(data, ensure_ascii=False, indent=indent)
+        raw = (raw.replace("\n", "\r\n") if "\r\n" in text else raw) + text[len(text.rstrip()):]
         return Index(raw.encode("utf-8"), data)
 
 

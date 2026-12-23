@@ -65,8 +65,20 @@ class Passes(unittest.TestCase):
         base = net(X="A.1", Y="K.1 L.1", NC="Q.1")
         ours = net(X2="A.1", Y="K.1 L.1", NC="Q.1")
         theirs = net(X="A.1 K.1 Q.1", Y="L.1")
-        found = {f.kind for f in compare(base, ours, theirs, net(X2="A.1", X="K.1 Q.1", Y="L.1")) if f.fatal}
-        self.assertIn("broken", found)
+        f, = compare(base, ours, theirs, net(X2="A.1", X="K.1 Q.1", Y="L.1"))
+        self.assertEqual((f.kind, f.fatal, f.net, f.new_net, f.pins, f.attached), ("net-split", True, "X", "X2", [("A", "1")], [("K", "1"), ("Q", "1")]))
+
+    def test_last_pin_leaves_while_others_join(self):
+        """真实历史里的例子：X 上原来的引脚各被一边挪走，两边又都往 X 上接新引脚。X 上没有留下老引脚，新接的该跟谁要人来定。"""
+        base = net(X="A.1 B.1", Y="K.1 L.1", NC="Q.1 S.1")
+        ours, theirs = net(X="A.1 Q.1", V="B.1", Y="K.1 L.1", NC="S.1"), net(X="B.1 S.1", R="A.1", Y="K.1 L.1", NC="Q.1")
+        found = [f for f in compare(base, ours, theirs, net(X="Q.1 S.1", V="B.1", R="A.1", Y="K.1 L.1")) if f.kind == "net-split"]
+        self.assertEqual([(f.new_net, f.side, f.attached) for f in found], [("R", "theirs", [("Q", "1")]), ("V", "ours", [("S", "1")])])
+
+    def test_last_pin_cut_off_while_others_join_is_broken(self):
+        """A 只是断开、没有接到别处：Q 接过来就悬空了，不给裁决放行的机会。"""
+        base, ours, theirs = net(X="A.1", NC="Q.1"), net(NC="A.1 Q.1"), net(X="A.1 Q.1")
+        self.assertEqual([f.kind for f in compare(base, ours, theirs, net(X="Q.1", NC="A.1"))], ["broken"])
 
     def test_pin_moved_alone_to_a_new_net_counts_as_detached(self):
         """真实历史里的例子：C 单独挪到一个还没有别的引脚的新网络，另一边往原网络上接了 Q。"""
@@ -98,19 +110,37 @@ class Failures(unittest.TestCase):
         ours = net(X2="A.1 B.1 C.1", Y="D.1 E.1", NC="Q.1 S.1")
         theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
         merged = net(X2="A.1 B.1 C.1", X="Q.1", Y="D.1 E.1", NC="S.1")
-        self.assertIn("broken", kinds(ours, theirs, merged))
+        self.assertEqual(kinds(ours, theirs, merged), ["net-split"])
 
     def test_partial_rename_versus_new_connection(self):
         ours = net(X2="A.1 B.1", X="C.1", Y="D.1 E.1", NC="Q.1 S.1")
         theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
         merged = net(X2="A.1 B.1", X="C.1 Q.1", Y="D.1 E.1", NC="S.1")
-        self.assertIn("broken", kinds(ours, theirs, merged))
+        self.assertEqual(kinds(ours, theirs, merged), ["net-split"])
+        f, = compare(BASE, ours, theirs, merged)
+        self.assertEqual((f.net, f.new_net, f.side, f.pins, f.attached), ("X", "X2", "ours", [("A", "1"), ("B", "1")], [("Q", "1")]))
+        g, = compare(BASE, theirs, ours, merged)
+        self.assertEqual((g.side, g.pins, g.attached), ("theirs", f.pins, f.attached))
+
+    def test_split_net_with_the_new_pin_in_neither_place(self):
+        """新接的引脚没有和留下的老引脚连着：不是「该跟谁」的问题，是断开了。"""
+        ours = net(X2="A.1 B.1", X="C.1", Y="D.1 E.1", NC="Q.1 S.1")
+        theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
+        for merged in (net(X2="A.1 B.1", X="C.1", Y="D.1 E.1", NC="S.1 Q.1"), net(X2="A.1 B.1 Q.1", X="C.1", Y="D.1 E.1", NC="S.1")):
+            self.assertIn("broken", kinds(ours, theirs, merged))
+
+    def test_moved_pin_left_on_an_auto_named_net(self):
+        """ours 把 C 从自动命名的网络上断开，合并结果却没断；theirs 同时接了 Q，不能让它掩盖过去。"""
+        base = net(AUTO1="A.1 B.1 C.1", NC="Q.1")
+        ours, theirs = net(AUTO1="A.1 B.1", NC="C.1 Q.1"), net(AUTO1="A.1 B.1 C.1 Q.1")
+        self.assertEqual(kinds(ours, theirs, net(AUTO1="A.1 B.1 Q.1", NC="C.1"), base), [])
+        self.assertIn("reconnected", kinds(ours, theirs, theirs, base))
 
     def test_whole_net_merged_into_existing_one(self):
         ours = net(Y="D.1 E.1 A.1 B.1 C.1", NC="Q.1 S.1")
         theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
         merged = net(Y="D.1 E.1 A.1 B.1 C.1", X="Q.1", NC="S.1")
-        self.assertIn("broken", kinds(ours, theirs, merged))
+        self.assertEqual(kinds(ours, theirs, merged), ["net-split"])
 
     def test_short(self):
         merged = net(X="A.1 B.1 C.1 D.1 E.1", NC="Q.1 S.1")

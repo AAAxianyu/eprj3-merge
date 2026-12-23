@@ -1,9 +1,6 @@
 """案例工程上的并行改动用例：离线部分。需要编辑器的部分在 tests/editor/。"""
-import contextlib
-import io
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -15,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import CommandCase, cases, snapshot, tags          # noqa: E402
+from support import ROOT, CommandCase, cases, snapshot, tags          # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites, _without_id   # noqa: E402
@@ -91,7 +88,8 @@ class SemanticConflicts(unittest.TestCase):
         "pin-two-nets": ("field", "导线 (740,600)-(780,600) 的网络名", "value"),
         "renamed-net": ("reference", "网络 MID", "net"),
         "renamed-label": ("reference", "网络 MID", "net"),
-        "same-id": ("both-added", "走线 GND 层1 (100,850)-(200,850)", "startX,startY"),
+        "same-id": ("both-added", "走线 GND 层1 (100,850)-(200,850)", None),
+        "crossing": ("overlap", "顶层 (630, 360)", None),
     }
 
     def test_stopped_while_merging(self):
@@ -115,21 +113,20 @@ class SemanticConflicts(unittest.TestCase):
     def test_renamed_on_one_page_only(self):
         """阶段 0 的真实工程用例 s3：第 1 页全部改名，第 2 页还叫旧名字，另一边在第 1 页上接到旧名字。"""
         c, = self.rename().conflicts
-        self.assertEqual((c.kind, c.what, c.field), ("reference", "网络 VIN", "net"))
-        self.assertIn("VIN_SW", c.detail)
-        self.assertIn("别的图页还叫 VIN", c.detail)
+        self.assertEqual((c.kind, c.what, c.data["new_net"], c.data["listed"]), ("net-split", "网络 VIN", "VIN_SW", "labels"))
+        self.assertEqual((len(c.data["moved"]), len(c.data["attached"])), (3, 1))
 
     def test_moving_one_label_away_is_not_a_rename(self):
         self.assertEqual(self.rename(1).conflicts, [])
 
     def test_left_to_the_editor(self):
-        self.assertEqual({n for n, c in cases.CASES.items() if c.expect == "rejected"}, {"pin-two-wires", "crossing"})
+        self.assertEqual({n for n, c in cases.CASES.items() if c.expect == "rejected"}, {"pin-two-wires", "too-close", "split-net"})
 
     def test_same_new_net_asks_for_confirmation(self):
         result = merge("same-new-net")
         self.assertEqual(result.conflicts, [])
         item, = result.confirm
-        self.assertEqual((item["kind"], item["net"], item["where"]), ("same-new-net", "SCL", "原理图"))
+        self.assertEqual((item.kind, item.data["net"], item.where), ("same-new-net", "SCL", "原理图"))
 
     def test_same_new_net_is_a_conflict_when_strict(self):
         result = merge("same-new-net", strict=True)
@@ -262,7 +259,9 @@ class CommandLine(CommandCase):
         self.assertEqual(code, 0)
         self.assertIn("需要确认 1 处", text)
         item, = json.loads(self.report.read_text(encoding="utf-8"))["confirm"]
-        self.assertEqual((item["kind"], item["net"]), ("same-new-net", "SCL"))
+        self.assertEqual((item["kind"], item["net"], item["pins"]), ("same-new-net", "SCL", None))
+        self.assertEqual([(p["side"], p["file"]) for p in item["places"]], [("ours", cases.P1), ("theirs", cases.P2)])
+        self.assertIn("要复验后才知道", text)
 
     def test_conflict_leaves_the_output_directory_as_it_was(self):
         out = self.root / "work"
@@ -290,9 +289,21 @@ class CommandLine(CommandCase):
         self.assertEqual(code, 1)
         command = json.loads(self.report.read_text(encoding="utf-8"))["renumber_command"]
         self.assertIn(command, text)
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(shlex.split(command)[1:]), 0)
+        # 测试里的 sys.argv[0] 是 unittest，所以打印的是 python3 -m eprj3_merge；换成同一个解释器，交给系统的命令行执行
+        name, rest = command.split(" ", 1)
+        self.assertTrue(rest.startswith("-m eprj3_merge merge"), command)
+        done = subprocess.run(f'"{sys.executable}" {rest}', shell=True, cwd=ROOT, capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("R6", tags(Project.load(self.root / "out"), cases.P2))
+
+    def test_output_on_consoles_with_other_encodings(self):
+        """中文 Windows 的 GBK 照原样输出；写不出中文的编码（英文 Windows 的管道）改用 UTF-8，不能报错退出。"""
+        for encoding, expected in (("gbk", "gbk"), ("cp1252", "utf-8"), ("utf-8", "utf-8")):
+            with self.subTest(encoding):
+                done = subprocess.run([sys.executable, "-m", "eprj3_merge", "merge", "--help"], cwd=ROOT, capture_output=True,
+                                      env={**os.environ, "PYTHONIOENCODING": encoding, "PYTHONUTF8": "0"})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("复验不通过，没有写出", done.stdout.decode(expected))
 
     def test_no_verify_writes_and_says_so(self):
         code, text = self.run_case("both-add", "--no-verify")
@@ -328,7 +339,7 @@ class CrashedSession(CommandCase):
                     raise eda.EdaError("render-process-gone", code)
             return Observation()
 
-        fake = lambda *copies: verify(*copies, observer=observer)
+        fake = lambda *copies, **more: verify(*copies, observer=observer, **more)
         with mock.patch.object(cli, "verify", fake):
             return self.run_case("separate")
 
@@ -349,6 +360,16 @@ class CrashedSession(CommandCase):
         self.assertIn("重试一次后仍然失败", text)
         self.assertFalse((self.root / "out").exists())
 
+    def test_broken_reply_is_retried_like_a_crash(self):
+        """命令行偶尔返回不完整的 JSON：重做一次，报告里照实写；报错要带总长度和结尾，好判断是不是被截断。"""
+        code, text = self.run_with(1, eda.BROKEN_REPLY)
+        self.assertEqual(code, 0)
+        self.assertIn("客户端的输出不完整，已重试一次", text)
+        with mock.patch.object(eda, "locate", lambda: sys.executable), self.assertRaises(eda.EdaError) as caught:
+            eda.call("-c", "print('{\"ok\": true, ' + 'x' * 900 + 'END')")
+        self.assertEqual(caught.exception.code, eda.BROKEN_REPLY)
+        self.assertRegex(str(caught.exception), r"(?s)退出码 0，共 91\d 个字符.*END")
+
     def test_other_errors_are_not_retried(self):
         code, text = self.run_with(1, "REQUEST_TIMEOUT")
         self.assertEqual(code, 4)
@@ -359,8 +380,9 @@ class AutomaticNames(unittest.TestCase):
     def test_renumbered_name_in_a_schematic_violation_is_not_new(self):
         """编辑器给没有位号的器件自动编号（$4I2），同一条违例在每份副本里号都不同。"""
         entry = lambda n: Observation(sch_drc={"s": Counter([f'{{"primitives": [{{"name": "$4I{n}", "primitiveId": "e69"}}]}}'])})
-        self.assertTrue(check_drc([entry(1), entry(2), entry(3), entry(4)]).ok)
-        self.assertFalse(check_drc([Observation(), Observation(), Observation(), entry(4)]).ok)
+        result = merge("separate")
+        self.assertTrue(check_drc([entry(1), entry(2), entry(3), entry(4)], result).ok)
+        self.assertFalse(check_drc([Observation(), Observation(), Observation(), entry(4)], result).ok)
 
 
 class MissingUniqueId(unittest.TestCase):
@@ -426,7 +448,7 @@ class PlainGit(unittest.TestCase):
             repo = Path(tmp)
             git = lambda *a, ok=True: subprocess.run(
                 ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", *a],
-                cwd=repo, capture_output=True, text=True, check=ok)
+                cwd=repo, capture_output=True, check=ok)
             git("init", "-q", "-b", "base")
             for branch, project in zip(("base", "ours", "theirs"), cases.CASES[name].build()):
                 if branch != "base":
@@ -440,7 +462,8 @@ class PlainGit(unittest.TestCase):
             return git("merge", "--no-edit", "theirs", ok=False).returncode
 
     def test_outcomes_match_the_readme_table(self):
-        clean = {"separate", "deleted-pad", "deleted-widened", "same-designator", "same-new-net", "renamed-label", "crossing"}
+        clean = {"separate", "deleted-pad", "deleted-widened", "same-designator", "same-new-net", "renamed-label", "crossing",
+                 "split-net"}
         for name in cases.CASES:
             with self.subTest(name):
                 self.assertEqual(self.git_merge(name), 0 if name in clean else 1)

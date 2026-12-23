@@ -16,6 +16,10 @@ from pathlib import Path
 MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 
+BROKEN_REPLY = "BROKEN_REPLY"       # 输出不是完整的 JSON，这个代码是我们自己定的
+RETRY = {"SESSION_DEAD": "客户端会话崩溃", BROKEN_REPLY: "客户端的输出不完整"}
+
+
 class EdaError(RuntimeError):
     def __init__(self, message: str, code: str | None = None):
         super().__init__(message)
@@ -39,7 +43,9 @@ def call(*args: str, stdin: str | None = None, timeout: float = 180):
     try:
         reply = json.loads(proc.stdout)
     except ValueError:
-        raise EdaError(f"CLI 没有返回 JSON：{(proc.stdout or proc.stderr)[:300]}") from None
+        said = proc.stdout or proc.stderr
+        raise EdaError(f"CLI 没有返回完整的 JSON（退出码 {proc.returncode}，共 {len(said)} 个字符）："
+                       + (said if len(said) <= 400 else f"{said[:200]} …… {said[-200:]}"), BROKEN_REPLY) from None
     if not reply.get("ok"):
         error = reply.get("error")
         raise EdaError(json.dumps(error, ensure_ascii=False), error.get("code") if isinstance(error, dict) else None)
@@ -100,14 +106,14 @@ def session(index_file: str | Path):
 
 
 def retry_crashed(work, what: str, log: list[str]):
-    """客户端的会话进程崩溃时换新会话重做一次；再崩就报错。work 必须每次都从全新的副本开始。"""
+    """客户端的会话进程崩溃，或者输出不完整时，重做一次；再失败就报错。work 必须每次都从全新的副本开始。"""
     try:
         return work()
     except EdaError as exc:
-        if exc.code != "SESSION_DEAD":
+        if exc.code not in RETRY:
             raise
-        log.append(f"{what}时客户端会话崩溃，已重试一次")
+        log.append(f"{what}时{RETRY[exc.code]}，已重试一次")
         try:
             return work()
         except EdaError as again:
-            raise EdaError(f"{what}时客户端会话崩溃，重试一次后仍然失败：{again}", again.code) from None
+            raise EdaError(f"{what}时{RETRY[exc.code]}，重试一次后仍然失败：{again}", again.code) from None

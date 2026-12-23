@@ -18,6 +18,7 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from eprj3_merge.merge import MAIN_DOCS, attributes         # noqa: E402
+from eprj3_merge.output import fix_console                  # noqa: E402
 from eprj3_merge.project import Project                     # noqa: E402
 from eprj3_merge.records import Document, Record, SourceFile    # noqa: E402
 
@@ -200,8 +201,8 @@ def _three_tracks(e: Edit):
 def _slanted(e: Edit):
     down, = e.find(PCB, "LINE", startX=250, startY=550, endX=250, endY=300)
     right, = e.find(PCB, "LINE", startX=250, startY=300, endX=820, endY=300)
-    e.set(PCB, down, endY=380)
-    e.set(PCB, right, startY=380)
+    e.set(PCB, down, endY=480)
+    e.set(PCB, right, startY=480)
 
 
 def _ground_pair(x: int):
@@ -217,6 +218,11 @@ def _rename_in_schematic(e: Edit):
         for tag in e.find(rel, "ATTR", key="NET", value="MID"):
             e.set(rel, tag, value="SENSE")
 
+
+
+def _move_two_pins(e: Edit):
+    for name in ("C1", "R1"):
+        e.set(P1, e.wire_of(P1, name, 1), value="VIN_SW")
 
 
 def _rewire(net: str, dy: int):
@@ -256,7 +262,10 @@ CASES = {
     "renamed-net": Case("甲在 PCB 上把 MID 改名为 SENSE，乙在 MID 上加了一段走线",
                         lambda e: e.rename_net("MID", "SENSE"), lambda e: e.track("MID", 730, 700, 730, 800), "conflict"),
     "crossing": Case("甲把一段 GND 走线加长，乙把一段 VIN 走线改成斜的，两段在同一层交叉",
-                     lambda e: e.set(PCB, e.find(PCB, "LINE", startX=630, startY=450)[0], endY=330), _slanted, "rejected"),
+                     lambda e: e.set(PCB, e.find(PCB, "LINE", startX=630, startY=450)[0], endY=330), _slanted, "conflict"),
+    "too-close": Case("甲从过孔引出一段 GND 走线，乙引出一段 OUT 走线，两段平行，间距只有 3 mil",
+                      lambda e: e.track("GND", 1080, 640, 1250, 640),
+                      lambda e: (e.track("OUT", 1350, 550, 1350, 627), e.track("OUT", 1350, 627, 1200, 627)), "rejected"),
     "same-designator": Case("甲在第 1 页、乙在第 2 页各放一个电阻，都得到 R5",
                             lambda e: e.add_resistor(P1, 600, 450), lambda e: e.add_resistor(P2, 600, 450), "conflict"),
     "same-designator-pcb": Case("同上，但两边都已经把新电阻同步到了 PCB",
@@ -280,6 +289,8 @@ CASES = {
     "same-new-net": Case("甲把 C1 的 1 脚接到新网络 SCL，乙把 R4 的 1 脚也接到新网络 SCL",
                          lambda e: e.set(P1, e.wire_of(P1, "C1", 1), value="SCL"),
                          lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="SCL"), "merged"),
+    "split-net": Case("甲把 VIN 上的 C1、R1 挪到新网络 VIN_SW，J1、R4 留下；乙把 R2 的 1 脚改接到 VIN",
+                      _move_two_pins, lambda e: e.set(P1, e.wire_of(P1, "R2", 1), value="VIN"), "rejected"),
     "deleted-widened": Case("甲删掉 R2，乙把原来接在 R2 上的走线加宽",
                             lambda e: e.delete_part("R2"),
                             lambda e: e.set(PCB, e.find(PCB, "LINE", endX=570, endY=450)[0], width=15), "merged"),
@@ -290,6 +301,7 @@ CASES = {
 
 
 def main() -> int:
+    fix_console()
     if len(sys.argv) != 3 or sys.argv[1] not in CASES:
         print("用法：python3 examples/cases.py <用例> <目录>\n")
         for name, case in CASES.items():

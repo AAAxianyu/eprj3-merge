@@ -11,7 +11,8 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .merge import COUPLED, MAIN_DOCS, OURS, THEIRS, VIEW_TYPES, Conflict, Result, attributes, label
+from . import space
+from .merge import COUPLED, MAIN_DOCS, OURS, THEIRS, VIEW_TYPES, Conflict, Result, attributes, change, label
 from .project import Project
 from .records import Document, Record, SourceFile
 
@@ -153,19 +154,24 @@ def resolve_identity(result: Result, base: Project, ours: Project, theirs: Proje
         while f"{prefix}{n}" in taken[scope]:
             n += 1
         new = f"{prefix}{n}"
-        if renumber:
+        places = lambda ps: "、".join(sorted({p.rel for p in ps}))
+        conflict = Conflict(
+            "designator", other[0].rel, f"位号 {name}",
+            f"两边各有一个 {name}：ours 在 {places(mine)}，theirs 在 {places(other)}",
+            ours=name, theirs=name, record=other[0].rid,
+            hint=f"加 --renumber 后保留 ours 的 {name}，把 theirs 的改成 {new}，原理图和 PCB 同步",
+            choices=(OURS,), target=("designator", scope, name), evidence=sorted(p.place for p in (*mine, *other)))
+        take = result.take(conflict)
+        if take:
+            result.settle(conflict, take)
+        if renumber or take:
             taken[scope].add(new)
             for part in other:
                 _set(part, "designator", new, edits)
             result.renames.append({"kind": "位号", "scope": scope, "side": THEIRS, "from": name, "to": new,
                                    "designator": name, "places": sorted({p.rel for p in other})})
             continue
-        places = lambda ps: "、".join(sorted({p.rel for p in ps}))
-        result.conflicts.append(Conflict(
-            "designator", other[0].rel, f"位号 {name}",
-            f"两边各有一个 {name}：ours 在 {places(mine)}，theirs 在 {places(other)}",
-            ours=name, theirs=name, record=other[0].rid,
-            hint=f"加 --renumber 后保留 ours 的 {name}，把 theirs 的改成 {new}，原理图和 PCB 同步"))
+        result.conflicts.append(conflict)
     if edits:
         replace_records(result.project, edits)
 
@@ -297,7 +303,9 @@ def check_references(result: Result, base: Project, ours: Project, theirs: Proje
                     old = next((x[target] for x in lives if target in x), None)
                     what = label(old, *lives) if old else target
                     why = f"{user} 改动的 {names} 依附于 {what}，{other} 已经把它删除"
-                result.conflicts.append(Conflict("reference", rel, what, why, record=rids[0], field=kind, hint=hint))
+                result.conflicts.append(Conflict(
+                    "reference", rel, what, why, record=rids[0], field=kind, hint=hint, choices=(other,) if other in (OURS, THEIRS) else (),
+                    target=("records", tuple((rel, doc.key, r) for r in rids)), evidence=[live[r].payload for r in rids]))
 
 
 def _renamed_to(net: str, lives: list, side: int) -> str | None:
@@ -340,11 +348,60 @@ def net_labels(project: Project) -> dict[tuple, dict[tuple, str]]:
     return out
 
 
+def net_split(result: Result, uuid: str, where: str, net: str, new: str, mover: str, moved: list[str], attached: list[str],
+              pins: bool) -> Conflict:
+    """一边把网络上的几处一起挪到新网络，或者把原来的引脚全挪走了，另一边同时往原网络上接了新的：分不清新接的该跟谁。
+
+    离线检查和复验都会发现它，同一处要得到同一个标识，所以标识取决于这张原理图或 PCB 上两边的全部改动，
+    不取决于各自看到的引脚或标签；改动变了，旧裁决就不再适用。
+    """
+    other = THEIRS if mover == OURS else OURS
+    unit = "引脚" if pins else "标签"
+    listing = lambda names: "、".join(names[:8]) + (f" 等 {len(names)} 个" if len(names) > 8 else "")
+    edits = []
+    for side in result.originals[1:]:
+        for rel, src in side.sources.items():
+            for doc in src.documents:
+                sheet = _sheets(side).get(doc.uuid) or {}
+                if doc.doc_type in MAIN_DOCS and uuid in (doc.uuid, sheet.get("schematic_uuid"), rel.rsplit("/", 1)[0]):
+                    old, now = _live_in(result.originals[0], rel, doc.key), doc.live()
+                    edits.append([(rel, i, now[i].payload if i in now else None) for i in {**old, **now}
+                                  if change(old.get(i), now.get(i)) == "user" and (now.get(i) or old[i]).type != "POURED"])
+    return Conflict(
+        "net-split", where, f"网络 {net}",
+        f"{mover} 把 {net} 上的 {len(moved)} 个{unit}（{listing(moved)}）挪到 {new}，{other} 同时把 {listing(attached)} 接到 {net}；"
+        f"分不清 {other} 新接的该留在 {net} 还是跟去 {new}",
+        hint=f"该留在 {net}：在裁决文件里写 stay；该跟去 {new}：在 {other} 里把它改接到 {new} 后重新合并",
+        choices=("stay", "follow"), target=("net", uuid, net, new, mover), evidence=edits,
+        data={"net": net, "new_net": new, "moved_by": mover, "moved": moved, "attached_by": other, "attached": attached,
+              "listed": "pins" if pins else "labels"})
+
+
+def _live_in(project: Project, rel: str, key: tuple) -> dict[str, Record]:
+    src = project.sources.get(rel)
+    doc = src.by_key().get(key) if src else None
+    return doc.live() if doc else {}
+
+
+def judge_split(result: Result, conflict: Conflict) -> bool:
+    """按裁决文件处理一处 net-split，返回是否放行。stay 放行；follow 说的和文件里接的不一样，仍不放行。"""
+    take = result.take(conflict)
+    if take == "stay":
+        result.resolved = [r for r in result.resolved if r["id"] != conflict.id]     # 离线时记过一次，复验时换成带引脚的
+        result.settle(conflict, take)
+        return True
+    if take == "follow":
+        d = conflict.data
+        conflict.detail += f"。裁决写的是跟去 {d['new_net']}，但文件里接的还是 {d['net']}"
+    result.conflicts.append(conflict)
+    return False
+
+
 def check_renamed_labels(result: Result, base: Project, ours: Project, theirs: Project) -> None:
     """原理图上一边把网络改名或删掉，另一边又新接到旧名字上：接上去的引脚会和原来的网络分家。
 
     整个网络都改了名或删掉了，一定报。只在某一页上改名、别的页还叫旧名字时，这一页上至少有两处一起改成
-    同一个新名字才报；只改一处更像是把一个引脚挪走，不是改名。
+    同一个新名字才报（net-split）；只改一处更像是把一个引脚挪走，不是改名。
     """
     everyone = [net_labels(p) for p in (base, ours, theirs, result.project)]
     for sch, before in everyone[0].items():
@@ -363,13 +420,22 @@ def check_renamed_labels(result: Result, base: Project, ours: Project, theirs: P
                 new, count = renamed.most_common(1)[0] if renamed else (None, 0)
                 if page and (count < 2 or new in names):
                     continue
+                if page:
+                    name = lambda at: _label_name(result.project, at) or _label_name(base, at)
+                    judge_split(result, net_split(result, sch, page, net, new, who, [name(at) for at in on_page(before) if mover.get(at) == new],
+                                                  [name(at) for at in fresh], pins=False))
+                    continue
                 pages = "、".join(sorted({at[0] for at in fresh}))
                 result.conflicts.append(Conflict(
                     "reference", fresh[0][0], f"网络 {net}",
-                    f"{other} 在 {pages} 上新接到网络 {net}（{len(fresh)} 处），{who} 已经把{'这一页上的' if page else ''}它"
-                    + (f"改名为 {new}" if new else "删除") + (f"，别的图页还叫 {net}" if page else ""),
-                    record=fresh[0][2], field="net",
-                    hint=f"确认新接的该属于 {net} 还是 {new}，让两边一致后重新合并" if page else f"让 {other} 改用 {new or '现有网络'} 后重新合并"))
+                    f"{other} 在 {pages} 上新接到网络 {net}（{len(fresh)} 处），{who} 已经把它" + (f"改名为 {new}" if new else "删除"),
+                    record=fresh[0][2], field="net", hint=f"让 {other} 改用 {new or '现有网络'} 后重新合并",
+                    choices=(who,), target=("records", tuple(fresh)), evidence=[who, net, new]))
+
+
+def _label_name(project: Project, at: tuple) -> str | None:
+    live = _live_in(project, *at[:2])
+    return label(live[at[2]], live).removesuffix(" 的网络名") if at[2] in live else None
 
 
 def find_same_new_nets(result: Result, base: Project, ours: Project, theirs: Project, strict: bool) -> None:
@@ -392,11 +458,21 @@ def find_same_new_nets(result: Result, base: Project, ours: Project, theirs: Pro
             if not (a - b and b - a):
                 continue        # 两边做的是同一处改动
             text = f"两边各自新建了同名网络 {net}，合并后按名字相连（{scope[0]}：ours {len(a)} 处，theirs {len(b)} 处）"
-            if strict:
-                result.conflicts.append(Conflict("same-new-net", min(b - a)[0], f"网络 {net}", text, record=min(b - a)[2], field="net",
-                                                 hint="确实是同一个网络就去掉 --strict；不是就让一边换个名字"))
-            else:
-                result.confirm.append({"kind": "same-new-net", "net": net, "where": scope[0], "scope": scope[1], "text": text, "pins": []})
+            places = [{"side": who, "file": rel, "record": rid, "what": _label_name(project, (rel, key, rid))}
+                      for who, project, only in ((OURS, ours, a - b), (THEIRS, theirs, b - a)) for rel, key, rid in sorted(only)]
+            same_new_net(result, scope[0], scope[1], net, text, strict, places, None)
+
+
+def same_new_net(result: Result, title: str, uuid: str, net: str, text: str, strict: bool, places: list[dict], pins: list[str] | None) -> None:
+    """默认列为「需要确认」，strict 时报冲突；裁决文件里写了 accept 就算确认过。pins 要等编辑器给出网表才有。"""
+    conflict = Conflict("same-new-net", title, f"网络 {net}", text, field="net", choices=("accept",), target=("net", uuid, net),
+                        hint="确实是同一个网络就在裁决文件里写 accept；不是就让一边换个名字", evidence=places or pins,
+                        data={"net": net, "scope": uuid, "places": places, "pins": pins})
+    take = result.take(conflict)
+    if take:
+        result.settle(conflict, take)
+    else:
+        (result.conflicts if strict else result.confirm).append(conflict)
 
 
 def pads(doc: Document, footprints: dict[str, dict[str, Record]], component: str) -> list[tuple]:
@@ -469,7 +545,8 @@ def check_deleted_pads(result: Result, base: Project) -> None:
                             continue
                         result.conflicts.append(Conflict(
                             "reference", rel, name, f"{side} 删除了{name}，{who} 又把 {label(rec, live)} 接到了它的 {hit} 脚",
-                            record=rid, field="pad", hint=f"确认要不要保留{name}；要删的话，在 {who} 里去掉这段连接"))
+                            record=rid, field="pad", hint=f"确认要不要保留{name}；要删的话，在 {who} 里去掉这段连接",
+                            choices=(side,) if side in (OURS, THEIRS) else (), target=("records", ((rel, doc.key, rid),)), evidence=[side, rec.payload]))
 
 
 def find_stale_pours(result: Result) -> None:
@@ -490,12 +567,14 @@ def find_stale_pours(result: Result) -> None:
 
 
 def check(result: Result, base: Project, ours: Project, theirs: Project, renumber: bool = False, strict: bool = False) -> Result:
+    result.originals = result.originals or (base, ours, theirs)
     resolve_identity(result, base, ours, theirs, renumber)
     order_new_pages(result, base, ours, theirs)
     update_channels(result, ours, theirs)
     check_references(result, base, ours, theirs)
     check_renamed_labels(result, base, ours, theirs)
     check_deleted_pads(result, base)
+    space.check_overlaps(result, ours, theirs)
     find_same_new_nets(result, base, ours, theirs, strict)
     find_stale_pours(result)
     return result

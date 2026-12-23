@@ -2,9 +2,10 @@
 
     python3 -m unittest discover -s tests/editor -v
 
-客户端不在时整个文件跳过。每个用例要开几个无界面会话，全部跑完约 5 分钟。
+客户端不在时整个文件跳过。每个用例要开几个无界面会话，全部跑完约 15 分钟。
 """
 import json
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import observe                         # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
+from eprj3_merge.resolve import settle                          # noqa: E402
 from eprj3_merge.verify import verify                           # noqa: E402
 
 
@@ -96,8 +98,87 @@ class Editor(CommandCase):
         for word in words:
             self.assertIn(word, problems)
 
-    def test_crossing_tracks_fail_drc(self):
-        self.rejected("crossing", "DRC 只看新增", "Safe Spacing", "间距 0.000 mm")
+    def drc(self, *copies):
+        """跳过合并阶段的检查，直接复验，返回新增的 DRC 违例。"""
+        seen = verify(*copies, merge_projects(*copies))
+        self.assertEqual([c.name for c in seen.checks if not c.ok], ["DRC 只看新增"])
+        return next(c.violations for c in seen.checks if not c.ok)
+
+    def test_crossing_point_agrees_with_the_editor(self):
+        """合并阶段离线算出的交点、层和两段走线，与原生 DRC 报的一致。"""
+        copies = cases.CASES["crossing"].build()
+        c, = settle(*copies)[0].conflicts
+        v, = self.drc(*copies)
+        self.assertEqual((v["rule"], v["gap_mm"], v["layers"]), ("Safe Spacing", 0, c.data["layers"]))
+        self.assertAlmostEqual(v["x"], c.data["x"], 3)
+        self.assertAlmostEqual(v["y"], c.data["y"], 3)
+        self.assertEqual({(o["record"], o["from"]) for o in v["objects"]}, set(zip(c.data["records"], c.data["from"])))
+
+    def test_crossing_shapes_agree_with_the_editor(self):
+        """过孔压线、圆弧、没有网络的走线：离线找到的碰撞和 DRC 报的一一对应。"""
+        shape = {"partitionId": "", "groupId": 0, "layerId": 1, "width": 10, "locked": False, "zIndex": -1}
+        def ours(e):
+            e.via("GND", 300, 850)
+            e.track("", 100, 850, 200, 850)
+            for x, angle in ((600, 90), (1100, -90)):
+                e.add(cases.PCB, "ARC", {**shape, "netName": "GND", "startX": x, "startY": 830, "endX": x + 100, "endY": 830,
+                                         "angle": angle, "arcType": "DOT"})
+        def theirs(e):
+            for x, y in ((310, 850), (150, 850), (650, 810), (1150, 850)):
+                e.track("VIN", x, y - 15, x, y + 15)
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        ours(edits[1]), theirs(edits[2])
+        copies = [e.project for e in edits]
+        mine = {frozenset(c.data["records"]): (c.data["x"], c.data["y"]) for c in settle(*copies)[0].conflicts}
+        self.assertEqual(len(mine), 4)
+        native = {}
+        for v in self.drc(*copies):
+            if v["rule"] == "Safe Spacing" and v["layers"] == [1]:
+                native[frozenset(o["record"] for o in v["objects"])] = (v["x"], v["y"])
+        self.assertEqual(mine.keys(), native.keys())
+        for pair, (x, y) in native.items():
+            self.assertAlmostEqual(mine[pair][0], x, 0)
+            self.assertAlmostEqual(mine[pair][1], y, 0)
+
+    def test_tracks_too_close_are_traced_to_both_sides(self):
+        """间距不足但没有相交：合并阶段不报，DRC 拦下，并指出两段走线各来自哪一边。"""
+        self.rejected("too-close", "DRC 只看新增", "Safe Spacing", "间距 0.076 mm", "ours 改过的 走线 GND", "theirs 改过的 走线 OUT", "顶层")
+
+    def test_split_net_needs_a_decision(self):
+        """一边拆网络、另一边往原网络上接新引脚：默认不通过；写明留在原网络后通过；写成跟去新网络时仍不通过。"""
+        code, text, report = self.merge("split-net")
+        self.assertEqual((code, self.failed(report)), (3, ["逐网络引脚比较"]))
+        item, = report["conflicts"]
+        self.assertEqual((item["kind"], item["net"], item["new_net"], item["moved_by"], item["attached_by"]), ("net-split", "VIN", "VIN_SW", "ours", "theirs"))
+        self.assertEqual((item["moved"], item["attached"], item["listed"]), (["C1.1", "R1.1"], ["R2.1"], "pins"))
+        file = self.root / "裁决.json"
+        for take, expected in (("follow", 3), ("stay", 0)):
+            file.write_text(json.dumps({item["id"]: take}), encoding="utf-8")
+            code, text, report = self.merge("split-net", "--resolve", str(file))
+            self.assertEqual((code, (self.root / "out").exists()), (expected, expected == 0), text)
+        self.assertEqual([(r["id"], r["take"], r["attached"]) for r in report["resolved"]], [(item["id"], "stay", ["R2.1"])])
+
+    def test_decision_for_another_input_is_refused_after_verification(self):
+        file = self.root / "裁决.json"
+        file.write_text(json.dumps({"net-split-0000000000": "stay"}), encoding="utf-8")
+        self.assertEqual(self.run_case("split-net", "--resolve", str(file))[0], 2)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_decided_conflicts_are_still_verified(self):
+        """裁决之后其余检查照常。crossing 取 ours 只放弃了乙的那一段斜线，和它相邻的一段还是改过的，网络断开，照样拦下。"""
+        decided = {("crossing", "ours"): ["DRC 只看新增"], ("crossing", "theirs"): [], ("same-field", "theirs"): [], ("same-field", "base"): [],
+                   ("renamed-label", "ours"): [], ("deleted-pad", "ours"): [], ("same-designator", "ours"): []}
+        for (name, take), bad in decided.items():
+            with self.subTest(name=name, take=take):
+                self.root = self.root.parent / f"{self.root.name}-{name}-{take}"
+                self.root.mkdir()
+                self.addCleanup(shutil.rmtree, self.root)
+                self.run_case(name, "--no-verify")
+                found = json.loads(self.report.read_text(encoding="utf-8"))["conflicts"]
+                file = self.root / "裁决.json"
+                file.write_text(json.dumps({c["id"]: take for c in found}), encoding="utf-8")
+                code, text, report = self.merge(name, "--resolve", str(file))
+                self.assertEqual((code, self.failed(report)), (3 if bad else 0, bad), text)
 
     def test_one_pin_wired_to_two_nets(self):
         """两边各画一根导线把同一个引脚接到不同网络：记录之间没有重叠，靠网表比较拦下。"""

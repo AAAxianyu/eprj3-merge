@@ -3,12 +3,31 @@ from __future__ import annotations
 
 import os
 import shlex
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
-from .merge import Result
+from .merge import Conflict, Result
 from .project import Project
 from .verify import Verification
+
+
+def fix_console() -> None:
+    """Windows 上输出被重定向时，编码可能写不出中文（英文系统是 cp1252），这时改用 UTF-8；写得出中文的编码不动。"""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                "冲突".encode(stream.encoding)
+                stream.reconfigure(errors="backslashreplace")
+            except UnicodeError:
+                stream.reconfigure(encoding="utf-8")
+
+
+def _command(argv: list[str]) -> str:
+    """可以原样粘贴运行的命令：程序名照这次运行的方式写，引号按系统的习惯加。"""
+    program = ["eprj3-merge"] if Path(sys.argv[0]).stem == "eprj3-merge" else [Path(sys.executable).stem, "-m", "eprj3_merge"]
+    return (subprocess.list2cmdline if os.name == "nt" else shlex.join)([*program, *argv])
 
 
 def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
@@ -52,19 +71,25 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "inputs": inputs,
         "changes": result.stats,
         "normalized": result.normalized,
-        "conflicts": [{k: _plain(v) for k, v in vars(c).items() if v is not None} for c in result.conflicts],
+        "conflicts": [_conflict(c) for c in result.conflicts],
         "swept": result.swept,
         "renames": result.renames,
-        "renumber_command": (shlex.join(["eprj3-merge", *argv, "--renumber"])
+        "renumber_command": (_command([*argv, "--renumber"])
                              if any(c.kind == "designator" for c in result.conflicts) else None),
         "repoured": result.stale_pours,
-        "confirm": result.confirm,
+        "confirm": [_conflict(c) for c in result.confirm],
+        "resolved": [_plain(r) for r in result.resolved],
         "notes": result.notes,
         "verification": None if verification is None else {
             "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
-            "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes}
-                       for c in verification.checks]},
+            "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes,
+                        **({"violations": c.violations} if c.violations else {})} for c in verification.checks]},
     }
+
+
+def _conflict(c: Conflict) -> dict:
+    skip = ("data", "target", "evidence")
+    return {"id": c.id, **{k: _plain(v) for k, v in vars(c).items() if v is not None and k not in skip}, **_plain(c.data)}
 
 
 def _plain(value):
@@ -79,6 +104,10 @@ def _plain(value):
 def _value(value) -> str:
     text = "、".join(map(str, value)) if isinstance(value, list) else str(value)
     return text if len(text) <= 80 else text[:77] + "…"
+
+
+TAKES = {"ours": "取 ours", "theirs": "取 theirs", "base": "取基线，两边的改动都不要", "accept": "确认是同一个网络",
+         "stay": "新接的引脚留在原网络"}
 
 
 def as_text(report: dict) -> str:
@@ -109,6 +138,7 @@ def as_text(report: dict) -> str:
                         lines.append(f"     {side:7}{_value(c[side])}")
             if c.get("hint"):
                 lines.append(f"     建议：{c['hint']}")
+            lines.append(f"     标识：{c['id']}，" + (f"可裁决为 {' / '.join(c['choices'])}" if c["choices"] else "不能靠裁决解决，要改其中一份输入"))
     if report["renumber_command"]:
         lines.append(f"\n要自动改号，运行：\n  {report['renumber_command']}")
     check = report["verification"]
@@ -121,12 +151,23 @@ def as_text(report: dict) -> str:
                 lines.append(f"      - 其余 {len(c['problems']) - 20} 条见 JSON 报告")
             lines += [f"      提示：{p}" for p in c["notes"]]
         lines += [f"  注意：{r}" for r in check["retries"]]
+    if report["resolved"]:
+        lines.append(f"\n按裁决文件处理 {len(report['resolved'])} 处：")
+        for n, item in enumerate(report["resolved"], 1):
+            lines.append(f"  {n}. {item['what']}：{TAKES[item['take']]}（{item['id']}）")
+            lines.append(f"     {item['detail']}" + "".join(f"；{side} {_value(item[side])}" for side in ("base", "ours", "theirs") if side in item))
+            if item["dropped"]:
+                lines.append(f"     放弃了：{'、'.join(item['dropped'][:8])}" + (f" 等 {len(item['dropped'])} 处" if len(item["dropped"]) > 8 else ""))
     if report["confirm"]:
         lines.append(f"\n需要确认 {len(report['confirm'])} 处（没有拦下；加 --strict 时按冲突处理）：")
         for n, item in enumerate(report["confirm"], 1):
-            lines.append(f"  {n}. {item['text']}")
+            lines.append(f"  {n}. {item['detail']}")
             if item["pins"]:
                 lines.append(f"     相连的引脚：{'、'.join(item['pins'][:12])}" + (f" 等 {len(item['pins'])} 个" if len(item["pins"]) > 12 else ""))
+            elif item["places"]:
+                lines.append("     位置：" + "；".join(f"{p['side']} 的 {p['what']}（{p['file']}）" for p in item["places"][:6])
+                             + (f" 等 {len(item['places'])} 处" if len(item["places"]) > 6 else "") + "。相连的引脚要复验后才知道")
+            lines.append(f"     标识：{item['id']}，确认过就在裁决文件里写 accept")
     lines += [f"提示：{n}" for n in report["notes"]]
     lines.append(f"\n{report['status']}")
     return "\n".join(lines).lstrip("\n")

@@ -18,11 +18,15 @@ SIDE = {OURS: "ours", THEIRS: "theirs"}
 
 @dataclass
 class Finding:
-    kind: str           # missing-pin / extra-pin / broken / shorted / reconnected / net-name / both-changed / property / joined
+    kind: str           # missing-pin / extra-pin / broken / shorted / reconnected / net-name / both-changed / property / joined / net-split
     text: str
     pins: list[Pin] = field(default_factory=list)
     fatal: bool = True  # False 为提示，不影响是否通过
-    net: str | None = None      # joined：相连的网络名
+    net: str | None = None      # joined：相连的网络名；net-split：原网络
+    # net-split 才有：新网络、谁挪走的、另一边新接到原网络上的引脚；pins 是被挪走的
+    new_net: str | None = None
+    side: str | None = None
+    attached: list[Pin] = field(default_factory=list)
 
 
 def is_auto(net: str | None) -> bool:
@@ -121,18 +125,32 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
         else:
             want = _three_way(b, o, t)
         expected[i, j] = want
-        if want:
+    # 一边挪走 p、另一边把 q 接到原网络：单看另一边 p、q 相连，但它们不必相连，不能当作连通的依据
+    apart = {pair: found for pair, want in expected.items() if want and (found := _left_behind(states, expected, *pair))}
+    for (i, j), want in expected.items():
+        if want and (i, j) not in apart:
             parent[root(i)] = root(j)
 
     left = [Counter((state[BASE], state[side]) for state in present.values()) for side in range(4)]    # 从哪个网络去了哪个网络，各几个引脚
     old_nets = {state[BASE] for state in states if state[BASE] is not None}
     broken, shorted, reconnected, met = defaultdict(set), defaultdict(set), defaultdict(set), defaultdict(set)
+    split = defaultdict(set)
     for (i, j), want in sorted(expected.items()):
         got = joined(MERGED, i, j)
         both = groups[states[i]] + groups[states[j]]
         if want and not got:
-            if not _excused(states, expected, i, j, old_nets, left):
+            side, p, q, stay = apart.get((i, j)) or (None, None, None, None)
+            if stay == []:
+                split[states[p][BASE], states[p][side], side].update(groups[states[q]])
+                continue
+            if not any(states[k][MERGED] == states[q][MERGED] for k in stay or ()):
                 broken[_pair(states[i][MERGED], states[j][MERGED])].update(both)
+                continue
+            # q 和留在原网络上的老引脚还连着。p 断开了、去了已有的网络、或者独自去了新网络，都只是把 p 挪走；
+            # 几个引脚一起去了同一个新网络，可能是把网络拆开，也可能是改名改了一半，分不清 q 该跟谁
+            old, new = states[p][BASE], states[p][side]
+            if not new.startswith("未连接:") and new not in old_nets and left[side][old, new] > 1:
+                split[old, new, side].update(groups[states[q]])
         elif got and not want and root(i) != root(j):
             net = states[i][MERGED]
             meant = want is None or all(_expected_net(states[k]) == net for k in (i, j))
@@ -150,6 +168,11 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
         out.append(Finding("shorted", f"{_net(net)} 把本不相连的引脚连到了一起：{listing(pins)}", sorted(pins)))
     for net, pins in reconnected.items():
         out.append(Finding("reconnected", f"有一边断开的连接在 {_net(net)} 上又连上了：{listing(pins)}", sorted(pins)))
+    for (old, new, side), pins in sorted(split.items()):
+        moved = sorted(pin for pin, state in present.items() if (state[BASE], state[side]) == (old, new))
+        who, other = SIDE[side], SIDE[OURS + THEIRS - side]
+        out.append(Finding("net-split", f"{who} 把{_net(old)} 上的 {listing(moved)} 挪到了{_net(new)}，{other} 同时把 {listing(pins)} "
+                           f"接到{_net(old)}，分不清新接的该跟谁", moved, net=old, new_net=new, side=who, attached=sorted(pins)))
     for net, pins in met.items():
         out.append(Finding("joined", f"两边各自新建了同名网络 {net}，合并后相连：{listing(pins)}", sorted(pins), fatal=False, net=net))
 
@@ -176,29 +199,27 @@ def _expected_net(state: tuple) -> str | None:
     return _three_way(b, o, t) if None not in (o, t) else (o if t is None else t)
 
 
-def _excused(states, expected, i, j, old_nets, left) -> bool:
-    """一边把引脚 p 从网络 X 上摘走，另一边同时往 X 上接了 q：q 留在 X 上，p 不必跟 q 相连。
+def _left_behind(states, expected, i, j) -> tuple | None:
+    """一边把引脚 p 从网络 X 上挪走，另一边同时往 X 上接了 q。返回 (挪走 p 的那一边, p, q, X 上留下并且应与 q 相连的老引脚)。
 
-    q 必须仍然连着原来就在 X 上的其他引脚；并且 p 去了「未连接」、基线里已有的别的网络，或者它是 X 上
-    唯一去那个新网络的引脚。X 上有几个引脚一起去了同一个新名字时，可能是 X 被改名，分不清 q 该跟谁，不予豁免。
+    X 上的老引脚全挪走了、只剩新接的，也算，这时最后一项是空的：看起来和给 X 改名没有区别，去的是已有的网络也一样，
+    所以总要人来确认。要求 p、q 在合并结果里都还在各自那一边给它的网络上；p 只是断开、没有接到别处的不算。
     """
     for p, q in ((i, j), (j, i)):
+        old = states[p][BASE]
         for side, other in ((OURS, THEIRS), (THEIRS, OURS)):
-            moved = states[p][BASE] is not None and states[p][side] not in (None, states[p][BASE])
-            if not moved or states[q][side] not in (None, states[q][BASE]):
+            if (old is None or states[p][side] in (None, old) or states[q][side] not in (None, states[q][BASE])
+                    or states[p][other] != states[q][other]):
                 continue
-            if states[p][other] != states[q][other]:
-                continue        # p、q 不是另一边接到一起的
-            target = states[p][side]
-            if not (target.startswith("未连接:") or _named(target) and (target in old_nets or left[side][states[p][BASE], target] == 1)):
-                continue
-            for k in range(len(states)):
-                if k in (p, q) or states[k][BASE] != states[p][BASE]:
-                    continue
-                if (states[k][other] == states[q][other] and states[k][MERGED] == states[q][MERGED]
-                        and expected.get((min(k, q), max(k, q)))):
-                    return True
-    return False
+            stay = [k for k in range(len(states)) if k not in (p, q) and states[k][BASE] == old
+                    and states[k][other] == states[q][other] and expected.get((min(k, q), max(k, q)))]
+            if stay:
+                return side, p, q, stay
+            gone = not any(k not in (p, q) and states[k][BASE] == old and _expected_net(states[k]) == old for k in range(len(states)))
+            if (gone and _named(states[p][side]) and states[p][MERGED] == states[p][side]
+                    and _named(old) and states[q][MERGED] == states[q][other] == old):
+                return side, p, q, []
+    return None
 
 
 def _pair(a, b):
