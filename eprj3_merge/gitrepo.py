@@ -62,7 +62,13 @@ class Repo:
         """当前分支名；不在分支上时为 None。"""
         return self.text("symbolic-ref", "--quiet", "--short", "HEAD", ok=(0, 1)) or None
 
-    def merge_base(self, ours: str, theirs: str) -> str:
+    def merge_base(self, ours: str, theirs: str, given: str | None = None) -> str:
+        """共同基线。given 是用户写明的那一个，要真的是两边共同的祖先。"""
+        if given:
+            base = self.commit(given)
+            if any(self.run("merge-base", "--is-ancestor", base, side, ok=(0, 1)).returncode for side in (ours, theirs)):
+                raise GitError(f"{given} 不是两个分支共同的祖先，不能当共同基线")
+            return base
         found = self.text("merge-base", "--all", ours, theirs, ok=(0, 1)).split()
         if not found:
             raise GitError("两个分支没有共同的历史，找不到共同基线")
@@ -111,8 +117,9 @@ class Repo:
 
     def check_clean(self) -> None:
         """没有做到一半的合并，也没有未提交的改动。没有纳入版本库的文件不管。"""
-        if self.run("rev-parse", "--verify", "--quiet", "MERGE_HEAD", ok=(0, 1)).returncode == 0:
-            raise GitError("仓库里有一次没有做完的合并，先用 git commit 做完，或者用 git merge --abort 放弃")
+        for name, what, command in (("MERGE_HEAD", "合并", "merge"), ("CHERRY_PICK_HEAD", "拣选", "cherry-pick"), ("REVERT_HEAD", "还原", "revert")):
+            if self.run("rev-parse", "--verify", "--quiet", name, ok=(0, 1)).returncode == 0:
+                raise GitError(f"仓库里有一次没有做完的{what}，先用 git commit 做完，或者用 git {command} --abort 放弃")
         dirty = self.run("status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty").stdout.split(b"\0")
         names = [d[3:].decode("utf-8", "replace") for d in dirty if d]
         if names:
@@ -151,6 +158,11 @@ def plan(repo: Repo, commits: tuple[str, str, str]) -> Plan:
         moved = [{n: t[n] for n in _inside(t, root)} != before for t in (ours, theirs)]
         if any(moved):
             changed[root] = moved
+    for root in sorted(set.union(*map(_roots, trees)) - set.intersection(*map(_roots, trees))):
+        before, *sides = ({n: t[n] for n in _inside(t, root)} if root in _roots(t) else {} for t in trees)
+        if before not in sides and sides[0] != sides[1]:
+            raise GitError(f"工程目录 {root or '（仓库根目录）'} " + ("一边改过，另一边删除或移走了；先在一个分支上统一它的位置并提交，再合并" if before
+                           else "是两边各自新建的，内容不同，没有共同的起点，没法合并"))
     both = [root for root, moved in changed.items() if all(moved)]
     if len(both) > 1:
         raise GitError("两边都改过的工程不止一个，一次只能合并一个：" + "、".join(r or "仓库根目录" for r in both))

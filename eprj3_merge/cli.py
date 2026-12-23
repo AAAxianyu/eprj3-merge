@@ -236,7 +236,7 @@ def cmd_git_merge(args) -> int:
     repo = gitrepo.Repo()
     repo.check_clean()
     ours, theirs = repo.commit("HEAD"), repo.commit(args.branch)
-    base = repo.commit(args.base) if args.base else repo.merge_base(ours, theirs)
+    base = repo.merge_base(ours, theirs, args.base)
     guess_names(repo, base, args, repo.branch(), args.branch)
     if base == theirs:
         print(f"当前分支已经包含 {args.branch}，没有要合并的。")
@@ -283,7 +283,7 @@ def strategy(argv: list[str] | None = None) -> int:
         repo = gitrepo.Repo()
         repo.check_clean()
         ours, theirs = map(repo.commit, heads)
-        base = repo.commit(args.base) if args.base else repo.merge_base(ours, theirs)
+        base = repo.merge_base(ours, theirs, args.base)
         guess_names(repo, base, args, repo.branch(), os.environ.get(f"GITHEAD_{theirs}"))
         code, status, report, tree = merge_commits(repo, (base, ours, theirs), ("共同基线", "当前分支", "对方分支"), args)
         if code == OK:

@@ -188,6 +188,41 @@ class OneCommand(GitCase):
         self.assertEqual(self.merge("没有这个分支"), 2)
         self.assertIn("找不到分支", self.said)
 
+    def test_base_must_be_a_common_ancestor(self):
+        self.fork("both-add")
+        self.assertEqual(self.merge("other", "--no-verify", "--base", "other"), 2)
+        self.assertIn("不是两个分支共同的祖先", self.said)
+
+    def test_project_folder_moved_on_one_side(self):
+        self.fork("both-add")
+        self.git("checkout", "-q", "other")
+        self.git("mv", "硬件", "新位置")
+        self.commit("挪了目录")
+        self.git("checkout", "-q", "main")
+        before = self.state()
+        self.assertEqual(self.merge(), 2)
+        self.assertIn("删除或移走了", self.said)
+        self.assertEqual(self.state(), before)
+
+    def test_same_new_project_on_both_sides(self):
+        (self.repo / "说明.txt").write_text("a", encoding="utf-8")
+        self.commit("基线里还没有工程")
+        copies = cases.CASES["both-add"].build()
+        self.git("checkout", "-q", "-b", "other")
+        self.put(copies[2])
+        self.commit("theirs")
+        self.git("checkout", "-q", "main")
+        self.put(copies[1])
+        self.commit("ours")
+        self.assertEqual(self.merge(), 2)
+        self.assertIn("各自新建", self.said)
+
+    def test_half_done_cherry_pick(self):
+        self.fork("separate", base={"共用": "a"}, ours={"共用": "b"}, theirs={"共用": "c"})
+        self.assertNotEqual(self.git("cherry-pick", "other", ok=False), 0)
+        self.assertEqual(self.merge(), 2)
+        self.assertIn("没有做完的拣选", self.said)
+
     def test_line_endings_and_modes_survive(self):
         """检出时会换行的仓库里，合并看的是提交里的内容，不是工作区里换过行的内容。"""
         self.git("config", "core.autocrlf", "true")
