@@ -1,0 +1,197 @@
+"""合并规则。用几条手写记录构成的最小工程，每个测试只看一条规则；不需要客户端。"""
+import json
+import unittest
+
+from eprj3_merge.merge import merge_projects
+from eprj3_merge.project import Index, Project
+from eprj3_merge.records import FormatError, SourceFile
+
+REL = "pcb/PCB1.epcb2"
+
+
+def line(kind, rid, body, ticket=2):
+    rid = rid if isinstance(rid, str) else json.dumps(rid, separators=(",", ":"))
+    head = json.dumps({"type": kind, "ticket": ticket, "id": rid}, separators=(",", ":"))
+    return head + "||" + ("" if body is None else json.dumps(body, ensure_ascii=False, separators=(",", ":")))
+
+
+def doc(kind, uuid, *lines, time=1):
+    head = {"docType": kind, "client": "c", "uuid": uuid, "updateTime": time, "version": str(time)}
+    return ['{"type":"DOCHEAD","ticket":1}||' + json.dumps(head, separators=(",", ":")), *lines]
+
+
+def project(*docs, index=None, others=None, rel=REL):
+    data = {"name": "t", "profile": {}} if index is None else index
+    raw = json.dumps(data, ensure_ascii=False, indent=2).encode()
+    text = "|\n".join(row for d in docs for row in d)
+    return Project("t.eprj3", Index(raw, data), {rel: SourceFile.parse(text.encode())}, others or {})
+
+
+def pcb(*lines, **kw):
+    return project(doc("PCB", "p1", *lines), **kw)
+
+
+TRACK = {"netName": "A", "layerId": 1, "startX": 0, "startY": 0, "endX": 10, "endY": 0, "width": 6}
+
+
+def track(rid="t1", **changes):
+    return line("LINE", rid, {**TRACK, **changes})
+
+
+def live(result, rel=REL):
+    return result.project.sources[rel].documents[-1].live()
+
+
+class Records(unittest.TestCase):
+    def test_each_side_changes_its_own_record(self):
+        base = pcb(track("t1"), track("t2"))
+        r = merge_projects(base, pcb(track("t1", width=8), track("t2")), pcb(track("t1"), track("t2", width=9)))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual([live(r)[i].body["width"] for i in ("t1", "t2")], [8, 9])
+
+    def test_different_fields_of_one_record(self):
+        r = merge_projects(pcb(track()), pcb(track(width=8)), pcb(track(layerId=2)))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual((live(r)["t1"].body["width"], live(r)["t1"].body["layerId"]), (8, 2))
+
+    def test_same_field_conflicts_with_all_three_values(self):
+        c, = merge_projects(pcb(track()), pcb(track(width=8)), pcb(track(width=9))).conflicts
+        self.assertEqual((c.kind, c.field, c.base, c.ours, c.theirs), ("field", "width", 6, 8, 9))
+
+    def test_same_change_on_both_sides(self):
+        r = merge_projects(pcb(track()), pcb(track(width=8)), pcb(track(width=8)))
+        self.assertEqual((r.conflicts, live(r)["t1"].body["width"]), ([], 8))
+
+    def test_x_and_y_are_taken_together(self):
+        c, = merge_projects(pcb(track()), pcb(track(endX=20)), pcb(track(endY=20))).conflicts
+        self.assertEqual(c.field, "endX,endY")
+
+    def test_attrs_merge_key_by_key(self):
+        part = lambda **a: line("COMPONENT", "c1", {"x": 0, "y": 0, "attrs": {"Name": "10k", "Unique ID": "gge1", **a}})
+        r = merge_projects(pcb(part()), pcb(part(Name="12k")), pcb(part(Note="n")))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual(live(r)["c1"].body["attrs"], {"Name": "12k", "Unique ID": "gge1", "Note": "n"})
+
+    def test_delete_against_untouched_and_against_modified(self):
+        base, gone = pcb(track("t1"), track("t2")), pcb(track("t2"))
+        self.assertNotIn("t1", live(merge_projects(base, gone, base)))
+        self.assertNotIn("t1", live(merge_projects(base, pcb(track("t1"), track("t2", width=9)), gone)))
+        c, = merge_projects(base, gone, pcb(track("t1", width=9), track("t2"))).conflicts
+        self.assertEqual(c.kind, "delete-modify")
+
+    def test_deletion_marker_counts_as_deletion(self):
+        base = pcb(track("t1"), track("t2"))
+        gone = pcb(track("t1"), track("t2"), line("LINE", "t1", None, ticket=9))
+        self.assertNotIn("t1", live(merge_projects(base, base, gone)))
+
+    def test_additions_go_to_the_end_and_untouched_lines_stay(self):
+        base = pcb(track("t1"), track("t2"))
+        r = merge_projects(base, pcb(track("t1"), track("t2"), track("a")), pcb(track("t1"), track("t2"), track("b")))
+        self.assertEqual(r.conflicts, [])
+        raw = r.project.sources[REL].dump()
+        self.assertTrue(raw.startswith(base.sources[REL].dump()))
+        self.assertEqual([x.id for x in r.project.sources[REL].documents[0].records], ["t1", "t2", "a", "b"])
+
+    def test_display_only_fields_never_conflict(self):
+        r = merge_projects(pcb(track(zIndex=1)), pcb(track(zIndex=2)), pcb(track(zIndex=3)))
+        self.assertEqual((r.conflicts, live(r)["t1"].body["zIndex"]), ([], 2))
+
+    def test_output_does_not_depend_on_run(self):
+        args = pcb(track("t1"), track("t2")), pcb(track("t1", width=8), track("t2"), track("a")), pcb(track("t2"), track("b"))
+        self.assertEqual(merge_projects(*args).project.files(), merge_projects(*args).project.files())
+
+
+class ClientNormalization(unittest.TestCase):
+    """客户端保存时的改写不是用户改动：不产生冲突，单独计数。"""
+
+    def test_rounding_against_a_real_change(self):
+        base = pcb(track(endX=10.12345678))
+        r = merge_projects(base, pcb(track(endX=10.1235)), pcb(track(endX=30)))
+        self.assertEqual((r.conflicts, live(r)["t1"].body["endX"]), ([], 30))
+        self.assertEqual(r.normalized, {REL: {"ours": 1}})
+
+    def test_rounding_against_deletion(self):
+        base = pcb(track("t1", endX=10.12345678), track("t2"))
+        r = merge_projects(base, pcb(track("t1", endX=10.1235), track("t2")), pcb(track("t2")))
+        self.assertEqual(r.conflicts, [])
+        self.assertNotIn("t1", live(r))
+
+    def test_system_records_added_by_one_side(self):
+        extra = line("PRIMITIVE", ["PRIMITIVE", "VIA"], {"display": True})
+        r = merge_projects(pcb(track()), pcb(track(), extra), pcb(track(width=9)))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual(len(live(r)), 2)
+        self.assertEqual((r.normalized, r.stats[REL]["ours"]), ({REL: {"ours": 1}}, 0))
+
+    def test_escaping_is_not_a_change(self):
+        base = project(doc("PCB", "p1", '{"type":"STRING","ticket":2,"id":"s"}||{"text":"\\u4e2d"}'))
+        side = project(doc("PCB", "p1", '{"type":"STRING","ticket":2,"id":"s"}||{"text":"中"}'))
+        other = project(doc("PCB", "p1", '{"type":"STRING","ticket":2,"id":"s"}||{"text":"改"}'))
+        r = merge_projects(base, side, other)
+        self.assertEqual((r.conflicts, live(r)["s"].body["text"]), ([], "改"))
+
+
+class Libraries(unittest.TestCase):
+    def lib(self, uuid, title="x"):
+        return doc("FOOTPRINT", uuid, line("META", "META", {"title": title}))
+
+    def main(self, *uuids):
+        return doc("PCB", "p1", track(), *(line("ATTR", f"a{u}", {"parentId": "", "key": "Footprint", "value": u}) for u in uuids))
+
+    def test_union_without_duplicates_before_the_main_document(self):
+        base = project(self.lib("f1"), self.main("f1"))
+        ours = project(self.lib("f1"), self.lib("f2"), self.main("f1", "f2"))
+        theirs = project(self.lib("f1"), self.lib("f2"), self.lib("f3"), self.main("f1", "f2", "f3"))
+        r = merge_projects(base, ours, theirs)
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual([d.uuid for d in r.project.sources[REL].documents], ["f1", "f2", "f3", "p1"])
+
+    def test_removed_library_survives_while_still_referenced(self):
+        base = project(self.lib("f1"), self.lib("f2"), self.main("f1"))
+        ours = project(self.lib("f1"), self.main("f1"))
+        used = project(self.lib("f1"), self.lib("f2"), self.main("f1", "f2"))
+        unused = project(self.lib("f1"), self.lib("f2"), doc("PCB", "p1", track(width=9), self.main("f1")[2]))
+        uuids = lambda r: [d.uuid for d in r.project.sources[REL].documents]
+        self.assertIn("f2", uuids(merge_projects(base, ours, used)))
+        self.assertNotIn("f2", uuids(merge_projects(base, ours, unused)))
+
+    def test_different_edits_of_one_library_conflict(self):
+        make = lambda t: project(self.lib("f1", t), self.main("f1"))
+        c, = merge_projects(make("a"), make("b"), make("c")).conflicts
+        self.assertEqual((c.kind, c.record), ("library", "f1"))
+
+
+class IndexAndFiles(unittest.TestCase):
+    def index(self, **kw):
+        page = {"uuid": "s1", "title": kw.pop("title", "P1"), "version": str(kw.get("time", 1)), "updateTime": kw.pop("time", 1)}
+        return {"name": "t", "content": "", "profile": {"sheets": {"s1": page}}, **kw}
+
+    def test_time_stamps_take_the_newer_side(self):
+        make = lambda **kw: pcb(track(), index=self.index(**kw))
+        r = merge_projects(make(), make(time=5), make(time=7, content="说明"))
+        self.assertEqual(r.conflicts, [])
+        data = r.project.index.data
+        self.assertEqual((data["profile"]["sheets"]["s1"]["updateTime"], data["content"]), (7, "说明"))
+
+    def test_other_index_fields_merge_one_by_one(self):
+        make = lambda **kw: pcb(track(), index=self.index(**kw))
+        r = merge_projects(make(), make(title="电源"), make(content="说明"))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual((r.project.index.data["profile"]["sheets"]["s1"]["title"], r.project.index.data["content"]), ("电源", "说明"))
+        c, = merge_projects(make(), make(title="电源"), make(title="MCU")).conflicts
+        self.assertEqual((c.kind, c.ours, c.theirs), ("field", "电源", "MCU"))
+
+    def test_other_files_are_taken_whole(self):
+        make = lambda data: pcb(track(), others={"logo.png": data})
+        r = merge_projects(make(b"1"), make(b"1"), make(b"2"))
+        self.assertEqual((r.conflicts, r.project.others["logo.png"]), ([], b"2"))
+        c, = merge_projects(make(b"1"), make(b"3"), make(b"2")).conflicts
+        self.assertEqual((c.kind, c.where), ("file", "logo.png"))
+
+    def test_unrelated_projects_are_refused(self):
+        with self.assertRaises(FormatError):
+            merge_projects(pcb(track()), pcb(track()), project(doc("PCB", "other", track())))
+
+
+if __name__ == "__main__":
+    unittest.main()

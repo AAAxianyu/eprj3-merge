@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "eprj3-merge"
 description = "嘉立创EDA .eprj3 工程的并行改动合并工具"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = []
 dynamic = ["version"]

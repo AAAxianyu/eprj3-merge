@@ -15,6 +15,9 @@ from .observe import Observation, observe
 from .project import Project
 
 
+DRC_UNIT = 0.254        # 违例明细里的距离以 10 mil 为单位：规则写 4.0157 mil，明细给 0.40157
+
+
 @dataclass
 class Check:
     name: str
@@ -122,7 +125,8 @@ def check_format(*copies: Project) -> Check:
         for key, n in added(*sides).items():
             code, type_, id_, _ = key
             check.problems.append(f"{rel}：{code} {type_ or ''} {id_ or ''} {text[key]}" + (f" ×{n}" if n > 1 else ""))
-    check.summary = f"{len(counts)} 个合并过的文件，新增错误 {len(check.problems)} 条"
+    check.summary = (f"{len(counts)} 个合并过的文件，新增错误 {len(check.problems)} 条" if counts
+                     else "每个文件都与某一边完全相同，不用再校验")
     return check
 
 
@@ -186,7 +190,8 @@ def check_drc(seen: list[Observation]) -> Check:
             where = item.get("position") or {}
             objects = " 与 ".join(f"{item.get(o + 'Type')} {item.get(o)}" for o in ("obj1", "obj2") if item.get(o))
             at = f"({where['x']:.1f}, {where['y']:.1f}) " if "x" in where else ""
-            gap = f"，间距 {item['minDistance']}，要求 {item['clearance']}" if "clearance" in item else ""
+            gap = (f"，间距 {item['minDistance'] * DRC_UNIT:.3f} mm，要求 {item['clearance'] * DRC_UNIT:.3f} mm"
+                   if "clearance" in item else "")
             check.problems.append(f"{item.get('errorType')} {at}{objects}{gap}" + (f" ×{n}" if n > 1 else ""))
         # 同一网络在各副本里可能叫不同的名字，按引脚换算成合并后的名字再比飞线
         lines = []

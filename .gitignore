@@ -17,3 +17,4 @@ build/
 
 # 按提交哈希拉取的第三方工程，不随仓库分发
 third_party/
+*.egg-info/
