@@ -1,0 +1,19 @@
+# 密钥与本地配置
+.env
+.env.*
+!.env.example
+
+# 运行产物
+out/
+tmp/
+*.log
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+build/
+.DS_Store
+
+# 按提交哈希拉取的第三方工程，不随仓库分发
+third_party/
