@@ -502,6 +502,20 @@ def pads(doc: Document, footprints: dict[str, dict[str, Record]], component: str
     return out
 
 
+def pins(live: dict[str, Record], symbols: dict[str, dict[str, Record]], attrs: dict[str, Record], component: str) -> list[tuple]:
+    """图页上一个器件各引脚的接点坐标。attrs 是这个器件的属性，symbols 是同一文件里内嵌的符号。"""
+    body = live[component].fields
+    symbol = symbols.get(attrs["Symbol"].fields.get("value"), {}) if "Symbol" in attrs else {}
+    found = [r.fields for r in symbol.values() if r.type == "PIN"]
+    angle = math.radians(body.get("rotation") or 0)
+    out = []
+    for pin in [p for p in found if p.get("partId") == body.get("partId")] or found:     # partId 可能是占位值
+        x, y = pin["x"] * (-1 if body.get("isMirror") else 1), pin["y"]
+        out.append((round(body["x"] + x * math.cos(angle) - y * math.sin(angle), 1),
+                    round(body["y"] + x * math.sin(angle) + y * math.cos(angle), 1)))
+    return out
+
+
 def _ends(rec: Record | None) -> list[tuple]:
     """走线两端或过孔中心，连同网络名。"""
     if rec is None:

@@ -3,7 +3,7 @@
 两边的改动在文本上能合到一起，电路却不对，这类情况叫语义冲突。下表列出六类，每类至少一个最小用例。用例都是**构造的**，在 [examples/cases.py](../examples/cases.py) 里，可以这样取出三份工程自己跑：
 
 ```bash
-python3 examples/cases.py renamed-label /tmp/demo
+python3 examples/cases.py renamed-label /tmp/demo3
 ```
 
 「合并阶段」是离线发现，不需要客户端，退出码 1。「复验阶段」由编辑器给出的网表或 DRC 发现，退出码 3。两种情况都不写出文件。

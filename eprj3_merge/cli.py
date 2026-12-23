@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, eda, output, resolve
-from .merge import BadDecision, Result
+from . import __version__, claims, eda, gitrepo, output, resolve
+from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
 from .project import Project
 from .records import FormatError
@@ -93,46 +94,226 @@ def check_decisions(result: Result, verified: bool, args) -> None:
         result.notes.append("这些裁决还没有核对，要等其余冲突解决、进入复验之后：" + "、".join(late))
 
 
+def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is=False) -> tuple[int, str, Result, Verification | None]:
+    """合并并复验，不写任何文件。返回 (退出码, 一句话结论, 合并结果, 复验结果)。
+    extra 是合并引擎以外发现的冲突；as_is 时，结果和某一边完全相同就不用复验。"""
+    decisions = resolve.load(args.resolve) if args.resolve else {}
+    named = Path(args.claims).read_bytes() if args.claims else None
+    scope, said = claims.check(base, {OURS: (ours, args.ours_as), THEIRS: (theirs, args.theirs_as)}, named, args.claims or claims.CLAIMS)
+    result, sides = resolve.settle(base, ours, theirs, decisions, lambda merged: load_policy(merged, args), scope)
+    result.notes[:0] = said
+    for conflict in extra:
+        result.take(conflict)
+        result.conflicts.append(conflict)
+    same = as_is and not result.conflicts and result.project.files() in (ours.files(), theirs.files())
+    if result.conflicts or args.no_verify or same:
+        check_decisions(result, False, args)
+    if result.conflicts:
+        return CONFLICT, f"有 {len(result.conflicts)} 处冲突", result, None
+    if same:
+        return OK, "工程只有一边改过，直接取那一边，不用复验", result, None
+    if args.no_verify:
+        if result.stale_pours:
+            result.notes.append("两边都动过铜，铺铜填充已过期，打开后需要重铺：" + "、".join(result.stale_pours))
+        return OK, "**没有复验**", result, None
+    verification, retries = None, []
+    try:
+        if result.stale_pours:
+            eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries)
+            result.notes.append("两边都动过铜，已用编辑器重铺：" + "、".join(result.stale_pours))
+        verification = verify(base, ours, theirs, result, sides=sides)
+        verification.retries[:0] = retries
+        note_joined(result, verification, load_policy(result.project, args)["strict"])
+        check_decisions(result, True, args)
+        code, status = ((NOT_VERIFIED, "复验不通过") if not verification.ok
+                        else (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "复验通过"))
+        return code, status, result, verification
+    except (eda.EdaError, OSError) as exc:
+        return NO_CLIENT, f"无法完成复验：{exc}", result, verification
+
+
+def show(report: dict, args) -> None:
+    if args.json:
+        Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(output.as_text(report))
+
+
 def cmd_merge(args) -> int:
     """三方合并两份改动，复验通过才写出结果。"""
     base, ours, theirs = (Project.load(p) for p in (args.base, args.ours, args.theirs))
     out = Path(args.out)
     current = output.check_target(out, [base, ours, theirs])
-    decisions = resolve.load(args.resolve) if args.resolve else {}
-    result, sides = resolve.settle(base, ours, theirs, decisions, lambda merged: load_policy(merged, args))
-    verification, retries = None, []
-    if result.conflicts or args.no_verify:
-        check_decisions(result, False, args)
-    if result.conflicts:
-        code, status = CONFLICT, f"有 {len(result.conflicts)} 处冲突，没有写出任何文件。"
-    elif args.no_verify:
-        code, status = OK, f"已合并到 {out}，**没有复验**。"
-        if result.stale_pours:
-            result.notes.append("两边都动过铜，铺铜填充已过期，打开后需要重铺：" + "、".join(result.stale_pours))
-    else:
-        try:
-            if result.stale_pours:
-                eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries)
-                result.notes.append("两边都动过铜，已用编辑器重铺：" + "、".join(result.stale_pours))
-            verification = verify(base, ours, theirs, result, sides=sides)
-            verification.retries[:0] = retries
-            note_joined(result, verification, load_policy(result.project, args)["strict"])
-            check_decisions(result, True, args)
-            code, status = ((NOT_VERIFIED, "复验不通过，没有写出任何文件。") if not verification.ok
-                            else (CONFLICT, f"有 {len(result.conflicts)} 处冲突，没有写出任何文件。") if result.conflicts
-                            else (OK, f"已合并到 {out}，复验通过。"))
-        except (eda.EdaError, OSError) as exc:
-            code, status = NO_CLIENT, f"无法完成复验，没有写出任何文件：{exc}"
+    code, status, result, verification = combine(base, ours, theirs, args)
     if code == OK:
         output.write(result.project, out, current)
-    report = output.as_dict(result, verification, status, code,
-                            {"base": str(args.base), "ours": str(args.ours), "theirs": str(args.theirs), "out": str(out),
-                             "resolve": args.resolve and str(args.resolve)},
-                            args.argv)
-    if args.json:
-        Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(output.as_text(report))
+    status = f"已合并到 {out}，{status}。" if code == OK else f"{status}。没有写出任何文件。"
+    show(output.as_dict(result, verification, status, code,
+                        {"base": str(args.base), "ours": str(args.ours), "theirs": str(args.theirs), "out": str(out),
+                         "resolve": args.resolve and str(args.resolve)},
+                        args.argv), args)
     return code
+
+
+def merge_commits(repo: gitrepo.Repo, commits: tuple[str, str, str], names: tuple[str, str, str], args) -> tuple[int, str, dict, str | None]:
+    """合并三个提交里的同一个工程，返回 (退出码, 一句话结论, 报告, 结果的 Git 树)；不成功时没有树。"""
+    todo = gitrepo.plan(repo, commits)
+    blocked = gitrepo.blocked(repo, *todo.trees)
+    if blocked:
+        raise gitrepo.GitError("工作区里有没纳入版本库的文件，会被合并结果盖掉，先挪走：" + "、".join(blocked[:5]))
+    result, verification, project = Result(None), None, None
+    if todo.root is not None:
+        sides = [repo.project(tree, todo.root, name) for tree, name in zip(todo.trees, names)]
+        code, status, result, verification = combine(*sides, args, todo.conflicts, as_is=True)
+        project = result.project
+    else:
+        if args.resolve:
+            raise BadDecision("这次没有工程要合并，裁决文件用不上")
+        result.conflicts = todo.conflicts
+        code, status = (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "工程没有要合并的改动")
+    result.notes[:0] = todo.notes
+    tree = gitrepo.merged_tree(repo, todo, project) if code == OK else None
+    inputs = {**dict(zip(("base", "ours", "theirs"), commits)), "project": todo.root, "resolve": args.resolve and str(args.resolve)}
+    return code, status, output.as_dict(result, verification, status, code, inputs, args.argv), tree
+
+
+def guess_names(repo: gitrepo.Repo, base: str, args, ours: str | None, theirs: str | None) -> None:
+    """没有写明两边各是谁时，分支名和认领范围里的名字相同就对上；远端分支去掉远端的名字再比。"""
+    remotes = repo.text("remote").split()
+    known = claimed_names(repo, base, args.claims)
+    for option, branch in (("ours_as", ours), ("theirs_as", theirs)):
+        if branch and getattr(args, option) is None:
+            head, _, rest = branch.partition("/")
+            setattr(args, option, next((n for n in (branch, rest if head in remotes else None) if n in known), None))
+
+
+def claimed_names(repo: gitrepo.Repo, commit: str, file: str | None) -> set[str]:
+    if file:
+        return set(claims.load(Path(file).read_bytes(), file))
+    found = [e.sha for name, e in repo.tree(commit).items() if name.rpartition("/")[2] == claims.CLAIMS]
+    return set().union(*(claims.load(raw) for raw in repo.blobs(found))) if found else set()
+
+
+def cmd_scope(args) -> int:
+    """检查一份副本的改动有没有越出认领范围，供提交前自查；不合并，不用编辑器。"""
+    copy = Project.load(args.copy)
+    if Path(args.base).exists():
+        base, start = Project.load(args.base), str(args.base)
+    else:
+        repo = gitrepo.Repo(args.copy if Path(args.copy).is_dir() else Path(args.copy).parent)
+        commit = repo.merge_base(repo.commit("HEAD"), repo.commit(args.base))
+        folder = Path(args.copy).resolve()
+        root = (folder if folder.is_dir() else folder.parent).relative_to(repo.root.resolve()).as_posix()
+        base = repo.project(repo.tree(commit), "" if root == "." else root, f"分叉点 {commit[:12]}")
+        start = f"和 {args.base} 的分叉点 {commit[:12]}"
+        args.name = args.name or (repo.branch() if repo.branch() in claimed_names(repo, commit, args.claims) else None)
+    if not args.name:
+        raise FormatError("要用 --as 写明这份副本是认领范围里的谁")
+    named = Path(args.claims).read_bytes() if args.claims else None
+    found, notes = claims.check(base, {args.name: (copy, args.name)}, named, args.claims or claims.CLAIMS)
+    if args.json:
+        report = {"status": "越界" if found else "没有越界", "exit_code": CONFLICT if found else OK, "base": start, "copy": str(args.copy), "person": args.name,
+                  "findings": [{"kind": c.kind, "where": c.where, "what": c.what, "detail": c.detail, **c.data} for c in found], "notes": notes}
+        Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for n, c in enumerate(found, 1):
+        print(f"  {n}. {c.what}\n     {c.where}\n     {c.detail}")
+    for note in notes:
+        print(f"提示：{note}")
+    print(f"{args.name} 的改动有 {len(found)} 处越界（对照{start}）。" if found else f"{args.name} 的改动没有越界（对照{start}）。")
+    return CONFLICT if found else OK
+
+
+def merge_message(name: str, branch: str | None, status: str, report: dict) -> str:
+    into = f" into {branch}" if branch and branch not in ("main", "master") else ""
+    lines = [f"Merge branch '{name}'{into}", "", f"eprj3-merge {__version__}：{status.replace('*', '')}"]
+    lines += [f"- {c['name']}：{c['summary']}" for c in (report["verification"] or {}).get("checks", [])]
+    if report["resolved"]:
+        lines += ["", "按裁决文件处理："] + [f"- {r['what']}：{r['take']}（{r['id']}）" for r in report["resolved"]]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_git_merge(args) -> int:
+    """在 Git 仓库里把另一个分支上的工程改动合并进当前分支，自动取共同基线。"""
+    repo = gitrepo.Repo()
+    repo.check_clean()
+    ours, theirs = repo.commit("HEAD"), repo.commit(args.branch)
+    base = repo.commit(args.base) if args.base else repo.merge_base(ours, theirs)
+    guess_names(repo, base, args, repo.branch(), args.branch)
+    if base == theirs:
+        print(f"当前分支已经包含 {args.branch}，没有要合并的。")
+        return OK
+    code, status, report, tree = merge_commits(repo, (base, ours, theirs), ("共同基线", "当前分支", args.branch), args)
+    if code == OK:
+        ahead = base == ours and tree == repo.text("rev-parse", theirs + "^{tree}")
+        if ahead:
+            repo.run("merge", "--ff-only", "--quiet", theirs)
+            commit = theirs
+        else:
+            commit = gitrepo.advance(repo, tree, (ours, theirs), args.message or merge_message(args.branch, repo.branch(), status, report))
+        report["inputs"]["commit"] = commit
+        report["status"] = (f"当前分支没有新提交，已快进到 {args.branch}（{commit[:12]}）。" if ahead
+                            else f"已生成合并提交 {commit[:12]}，{status}。")
+    else:
+        report["status"] = f"{status}。没有生成提交，工作区和暂存区没有动过。"
+    show(report, args)
+    return code
+
+
+def strategy(argv: list[str] | None = None) -> int:
+    """git merge -s eprj3 的入口。git 给的参数是：选项（来自 -X）、共同基线、--、当前分支、对方分支。
+
+    退出码 0 是合好了，由 git 生成提交；2 是没有合成，git 会恢复到合并之前。有冲突时也用 2 而不用 1：
+    1 会让仓库停在「合并到一半」，而冲突并没有写进文件，用户接着 git commit 就把对方的改动丢了。
+    """
+    output.fix_console()
+    argv = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(prog="git merge -s eprj3", description=strategy.__doc__.splitlines()[0])
+    parser.add_argument("--base", metavar="提交", help="有不止一个共同基线时，写明用哪一个")
+    add_merge_options(parser)
+    parser.add_argument("bases", nargs="*")
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:cut])
+    args.argv = argv
+    for name in ("resolve", "json", "claims"):        # git 在仓库顶层运行策略，相对路径要从用户所在的目录算
+        if getattr(args, name):
+            setattr(args, name, os.path.join(os.environ.get("GIT_PREFIX", ""), getattr(args, name)))
+    heads = argv[cut + 1:]
+    try:
+        if len(heads) != 2:
+            raise gitrepo.GitError("一次只能合并一个分支" if len(heads) > 2 else "这个命令由 git merge -s eprj3 调用，不能直接运行")
+        repo = gitrepo.Repo()
+        repo.check_clean()
+        ours, theirs = map(repo.commit, heads)
+        base = repo.commit(args.base) if args.base else repo.merge_base(ours, theirs)
+        guess_names(repo, base, args, repo.branch(), os.environ.get(f"GITHEAD_{theirs}"))
+        code, status, report, tree = merge_commits(repo, (base, ours, theirs), ("共同基线", "当前分支", "对方分支"), args)
+        if code == OK:
+            repo.run("read-tree", "-m", "-u", ours, tree)
+        report["status"] = f"{status}。" if code == OK else f"{status}。没有合并，由 git 恢复到合并之前。"
+        report["renumber_command"] = report["renumber_command"] and "git merge -s eprj3 -X renumber <分支>"
+        show(report, args)
+        return 0 if code == OK else 2
+    except (FormatError, BadDecision, OSError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+
+
+def add_merge_options(cmd: argparse.ArgumentParser) -> None:
+    cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
+    cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
+    cmd.add_argument("--resolve", metavar="文件", help="冲突裁决文件：{冲突标识: ours / theirs / base / accept / stay / follow}")
+    cmd.add_argument("--ours-as", metavar="名字", help="ours 是认领范围里的谁；写明了才检查这一边有没有越界")
+    cmd.add_argument("--theirs-as", metavar="名字", help="theirs 是认领范围里的谁")
+    cmd.add_argument("--claims", metavar="文件", help=f"认领范围文件，默认用基线工程里的 {claims.CLAIMS}")
+    cmd.add_argument("--no-verify", action="store_true", help="不用编辑器复验，直接写出")
+    cmd.add_argument("--json", metavar="文件", help="把机器可读的报告写到这个文件")
+
+
+EXIT_CODES = """退出码：
+  0  已写出合并结果
+  1  有冲突，没有写出
+  2  参数或输入有误
+  3  复验不通过，没有写出
+  4  客户端不可用或复验中断，没有写出"""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -144,23 +325,32 @@ def main(argv: list[str] | None = None) -> int:
         cmd = sub.add_parser(name, help=func.__doc__.strip())
         cmd.add_argument("project", help="工程目录或其中的 .eprj3 文件")
         cmd.set_defaults(func=func)
-    cmd = sub.add_parser("merge", help=cmd_merge.__doc__.strip(), formatter_class=argparse.RawDescriptionHelpFormatter,
-                         description=cmd_merge.__doc__.strip(), epilog="""退出码：
-  0  已写出合并结果
-  1  有冲突，没有写出
-  2  参数或输入有误
-  3  复验不通过，没有写出
-  4  客户端不可用或复验中断，没有写出""")
+    def merging(name: str, func) -> argparse.ArgumentParser:
+        cmd = sub.add_parser(name, help=func.__doc__.strip(), formatter_class=argparse.RawDescriptionHelpFormatter,
+                             description=func.__doc__.strip(), epilog=EXIT_CODES)
+        cmd.set_defaults(func=func)
+        return cmd
+
+    cmd = sub.add_parser("scope", help=cmd_scope.__doc__.strip(), description=cmd_scope.__doc__.strip(),
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog="退出码：\n  0  没有越界\n  1  有越界\n  2  参数或输入有误")
+    cmd.add_argument("copy", help="要检查的工程目录")
+    cmd.add_argument("--base", required=True, metavar="目录或分支", help="对照的起点：另一份工程目录，或者要合并进去的分支（取和它的分叉点）")
+    cmd.add_argument("--as", dest="name", metavar="名字", help="这份副本是认领范围里的谁；在 Git 仓库里，默认取和当前分支同名的那个")
+    cmd.add_argument("--claims", metavar="文件", help=f"认领范围文件，默认用起点工程里的 {claims.CLAIMS}")
+    cmd.add_argument("--json", metavar="文件", help="把机器可读的结果写到这个文件")
+    cmd.set_defaults(func=cmd_scope)
+
+    cmd = merging("merge", cmd_merge)
     cmd.add_argument("--base", required=True, help="两份改动共同的起点")
     cmd.add_argument("--ours", required=True, help="第一份改动；位号相撞时保留这一侧")
     cmd.add_argument("--theirs", required=True, help="第二份改动")
     cmd.add_argument("--out", required=True, help="输出目录：空目录，或与三份输入之一完全相同的工程目录")
-    cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
-    cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
-    cmd.add_argument("--resolve", metavar="文件", help="冲突裁决文件：{冲突标识: ours / theirs / base / accept / stay / follow}")
-    cmd.add_argument("--no-verify", action="store_true", help="不用编辑器复验，直接写出")
-    cmd.add_argument("--json", metavar="文件", help="把机器可读的报告写到这个文件")
-    cmd.set_defaults(func=cmd_merge)
+    add_merge_options(cmd)
+    cmd = merging("git-merge", cmd_git_merge)
+    cmd.add_argument("branch", help="要合并进来的分支或提交；当前分支是 ours，它是 theirs")
+    cmd.add_argument("--base", metavar="提交", help="共同基线，默认自动取；两个分支互相合并过、有不止一个时要写明")
+    cmd.add_argument("-m", "--message", help="合并提交的说明")
+    add_merge_options(cmd)
     args = parser.parse_args(argv)
     args.argv = sys.argv[1:] if argv is None else list(argv)
     try:

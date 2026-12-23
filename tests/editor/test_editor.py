@@ -12,7 +12,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import CommandCase, cases, snapshot, tags          # noqa: E402
+from test_git import GitCase                                    # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
+from eprj3_merge.claims import CLAIMS                           # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import observe                         # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
@@ -217,6 +219,51 @@ class Editor(CommandCase):
         merged = merge_projects(*cases.CASES["same-designator"].build()).project
         pages = {d.uuid for rel in (cases.P1, cases.P2) for d in merged.sources[rel].documents if d.doc_type == "SCH_PAGE"}
         self.assertNotEqual(observe(merged, pages).changed_on_open, [])
+
+
+
+class InGit(GitCase):
+    """两个分支合并成一个提交，结果用编辑器复验。"""
+
+    def test_merge_with_decision_and_claims(self):
+        people = {"甲": {"pages": ["01_输入"], "parts": ["R3"]}, "乙": {"parts": ["R3", "R4"]}}
+        copies = cases.CASES["same-field"].build()
+        for copy in copies:
+            copy.others[CLAIMS] = json.dumps(people, ensure_ascii=False).encode()
+        extra = cases.Edit("theirs")
+        extra.project = copies[2]
+        extra.value(cases.P1, "R1", "3k")          # 乙没有认领 R1
+        self.fork(copies, base={"说明": "a"}, theirs={"说明": "b"})
+        report = self.tmp / "report.json"
+        options = ("other", "--ours-as", "甲", "--theirs-as", "乙", "--json", str(report))
+        before = self.state()
+        self.assertEqual(self.merge(*options), 1, self.said)
+        self.assertEqual(self.state(), before)
+        found = {c["kind"]: c["id"] for c in json.loads(report.read_text(encoding="utf-8"))["conflicts"]}
+        self.assertEqual(found.keys(), {"scope", "field"})
+        takes = self.decide({found["scope"]: "base", found["field"]: "theirs"})
+        self.assertEqual(self.merge(*options, "--resolve", takes), 0, self.said)
+        self.assertIn("逐网络引脚比较", self.git("log", "-1", "--format=%b"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        values = [tags(self.merged(), rel)[name]["Name"].fields["value"] for rel, name in ((cases.P1, "R1"), (cases.P2, "R3"))]
+        self.assertEqual(values, [tags(copies[0], cases.P1)["R1"]["Name"].fields["value"], "4.7k"])
+
+    def test_failed_verification_changes_nothing(self):
+        self.fork("too-close")
+        before = self.state()
+        self.assertEqual(self.merge("other"), 3, self.said)
+        self.assertIn("没有生成提交", self.said)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.git("merge", "-s", "eprj3", "-m", "合并", "other", ok=False), 2)
+        head, index, status, leftovers, files = self.state()
+        self.assertEqual((head, index, status, leftovers), before[:4])
+        self.assertEqual({k: v[0] for k, v in files.items()}, {k: v[0] for k, v in before[4].items()})
+
+    def test_strategy_with_verification(self):
+        self.fork("both-add")
+        self.assertEqual(self.git("merge", "-s", "eprj3", "-m", "合并", "other", ok=False), 0, self.said)
+        self.assertIn("复验通过", self.said)
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ dynamic = ["version"]
 
 [project.scripts]
 eprj3-merge = "eprj3_merge.cli:main"
+git-merge-eprj3 = "eprj3_merge.cli:strategy"
 
 [tool.setuptools]
 packages = ["eprj3_merge"]

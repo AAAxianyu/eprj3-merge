@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import pickle
 import re
 import subprocess
@@ -39,6 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from eprj3_merge import eda                                                     # noqa: E402
+from eprj3_merge.claims import View, judge, load as load_claims, touched as changed_objects     # noqa: E402
 from eprj3_merge.merge import MISSING, OURS, RECORD_DOCS, THEIRS, attributes, change, owner_id, same   # noqa: E402
 from eprj3_merge.netcompare import compare as compare_nets, compare_props        # noqa: E402
 from eprj3_merge.observe import STAMPS, observe, repour                         # noqa: E402
@@ -46,7 +46,7 @@ from eprj3_merge.output import fix_console                                      
 from eprj3_merge.project import Index, Project                                  # noqa: E402
 from eprj3_merge.records import Document, FormatError, SourceFile               # noqa: E402
 from eprj3_merge.resolve import settle                                          # noqa: E402
-from eprj3_merge.semantics import channels, parts                               # noqa: E402
+from eprj3_merge.semantics import channels, parts, pins                               # noqa: E402
 from eprj3_merge.verify import verify                                           # noqa: E402
 
 HISTORY = ROOT / "third_party" / "history"
@@ -145,7 +145,7 @@ def _touching(old: SourceFile, new: SourceFile, key: tuple, objects: set) -> lis
     points: dict[tuple, set] = {}
     wires = []
     for src in (old, new):
-        symbols = {d.uuid: [r.fields for r in d.live().values() if r.type == "PIN"] for d in src.documents if d.doc_type == "SYMBOL"}
+        symbols = {d.uuid: d.live() for d in src.documents if d.doc_type == "SYMBOL"}
         live = src.by_key()[key].live()
         attrs = attributes(live)
         for rid, rec in live.items():
@@ -157,13 +157,8 @@ def _touching(old: SourceFile, new: SourceFile, key: tuple, objects: set) -> lis
                 wires.append((unit, a, b))
                 for at in (a, b):
                     points.setdefault(at, set()).add(unit)
-            elif rec.type == "COMPONENT" and "Symbol" in attrs.get(rid, {}):
-                pins = symbols.get(attrs[rid]["Symbol"].fields.get("value"), [])
-                angle = math.radians(f.get("rotation") or 0)
-                for pin in [p for p in pins if p.get("partId") == f.get("partId")] or pins:     # partId 可能是占位值
-                    x, y = pin["x"] * (-1 if f.get("isMirror") else 1), pin["y"]
-                    at = (round(f["x"] + x * math.cos(angle) - y * math.sin(angle), 1),
-                          round(f["y"] + x * math.sin(angle) + y * math.cos(angle), 1))
+            elif rec.type == "COMPONENT":
+                for at in pins(live, symbols, attrs.get(rid, {}), rid):
                     points.setdefault(at, set()).add(unit)
     for (x, y), units in points.items():
         units |= {w for w, (a, b), (c, d) in wires if min(a, c) - .1 <= x <= max(a, c) + .1 and min(b, d) - .1 <= y <= max(b, d) + .1}
@@ -264,18 +259,23 @@ def _position(rec) -> float | None:
     return float(found[0]) if found else None
 
 
-def _assign_objects(old: dict, new: dict, touched: list[str], how: str) -> dict[str, str]:
-    """改动过的对象 -> 归哪一边。"""
+def _placed(old: dict, new: dict, touched: list[str]) -> tuple[list[str], list[tuple]]:
+    """改动过的对象，以及其中有坐标的：按 x 排好的 (x, 对象)。"""
     objects = sorted({owner_id(new.get(r) or old[r]) for r in touched})
-    if how == "mix":
-        return {o: _half(o) for o in objects}
     places = {}
     for live in (old, new):
         for rec in live.values():
             at = _position(rec) if rec.type != "ATTR" else None
             if at is not None:
                 places[owner_id(rec)] = at
-    placed = sorted((places[o], o) for o in objects if o in places)
+    return objects, sorted((places[o], o) for o in objects if o in places)
+
+
+def _assign_objects(old: dict, new: dict, touched: list[str], how: str) -> dict[str, str]:
+    """改动过的对象 -> 归哪一边。"""
+    objects, placed = _placed(old, new, touched)
+    if how == "mix":
+        return {o: _half(o) for o in objects}
     cut = (len(placed) + 1) // 2
     return {**{o: OURS for o in objects}, **{o: THEIRS for _, o in placed[cut:]}}
 
@@ -437,6 +437,103 @@ def split(x: Project, y: Project, mode: str) -> tuple[Project, Project] | str:
             if diff.equal == diff.changed and half.others == whole.others:
                 return "改动集中在一个对象上，拆不成两份"
     return halves
+
+
+# ---------- 拿拆分的边界当认领范围 ----------
+
+def _reach_x(rec) -> list[float]:
+    """一条记录用到的全部 x 坐标。"""
+    f = rec.fields
+    out = [float(v) for v in (f.get("coords") or [])[:8:2]]
+    out += [float(f[k]) for k in ("x", "centerX", "startX", "endX", "dotX1", "dotX2") if isinstance(f.get(k), (int, float))]
+    for path in [f["path"]] if f.get("path") and not isinstance(f["path"][0], list) else f.get("path") or []:
+        numbers = [v for v in path if isinstance(v, (int, float))]
+        if path[0] == "R":
+            out += [numbers[0], numbers[0] + numbers[2]]
+        elif path[0] == "CIRCLE":
+            out += [numbers[0] - numbers[2], numbers[0] + numbers[2]]
+        elif "ARC" not in path and "CARC" not in path:
+            out += numbers[::2]
+        else:                   # 圆弧的角度混在坐标里，逐个指令取
+            at, n = 0, 0
+            while at < len(path):
+                if isinstance(path[at], str):
+                    at += 2 if path[at] in ("ARC", "CARC") else 1
+                    continue
+                out.append(path[at])
+                at += 2
+    return out
+
+
+def check_claims(x: Project, y: Project) -> Counter | None:
+    """按位置拆成两半之后，把拆分用的那条竖线当作两个人的分界，看每一半有几处越界，以及为什么。
+
+    ours 认领线的左边和全部设置，theirs 认领右边；整份归一边的图页归那一边。越界的原因由拆分的过程推出来，
+    不用判断越界的那段代码：对象跨着线，或者拆分时因为和邻近的改动相连、同属一个器件而挪到了另一边。其余的算误报。
+    另外再查一遍，把分界线放宽到每一半的改动实际到达的地方，这时应当没有越界。"""
+    halves = split(x, y, "region")
+    if isinstance(halves, str):
+        return None
+    people = {OURS: {"pages": [], "areas": [], "settings": True}, THEIRS: {"pages": [], "areas": []}}
+    wide = 1e7
+    lines, first, loose = {}, {}, set()
+    for name in sorted(x.sources.keys() | y.sources.keys()):
+        a, b = (p.sources[name].by_key() if name in p.sources else {} for p in (x, y))
+        for key in [k for k in {**a, **b} if k[0] in ("SCH_PAGE", "PCB", "PANEL")]:
+            if key not in a or key not in b or key[0] == "PANEL":
+                mine = halves[0].sources.get(name)
+                people[OURS if (mine and mine.dump()) == (y.sources[name].dump() if name in y.sources else None) else THEIRS]["pages"].append(key[1])
+                continue
+            *lives, _, touched = _touched(a[key], b[key])
+            objects, placed = _placed(*lives, touched)
+            loose |= {(key, o) for o in objects} - {(key, o) for _, o in placed}
+            if placed:
+                cut = (len(placed) + 1) // 2
+                lines[key] = line = (placed[cut - 1][0] + placed[min(cut, len(placed) - 1)][0]) / 2
+                first |= {(key, o): side for o, side in _assign_objects(*lives, touched, "region").items()}
+                people[OURS]["areas"].append({"in": key[1], "box": [-wide, -wide, line, wide]})
+                people[THEIRS]["areas"].append({"in": key[1], "box": [line, -wide, wide, wide]})
+    base = View(x)
+    out = Counter()
+    for number, (side, half) in enumerate(zip(SIDES, halves), 1):
+        view = View(half)
+        changes = changed_objects(base, view)
+        out["改动的对象"] += len(changes)
+        roomy = {who: {**body, "areas": [dict(a) for a in body["areas"]]} for who, body in people.items()}
+        for area in roomy[side]["areas"]:
+            xs = [n for c in changes if c.key and c.key[1] == area["in"] for v in (base, view) for r in v.object(c.key, c.owner) if r.type != "ATTR" for n in _reach_x(r)]
+            x1, y1, x2, y2 = area["box"]
+            area["box"] = [min([x1, *xs]), y1, max([x2, *xs]), y2]
+        for c in judge(load_claims(json.dumps(roomy).encode()), side, base, view, number, side)[0]:
+            if c.target[2][0][0] == "document":
+                out["放宽后仍越界（库文档）"] += 1
+                continue
+            out["放宽后仍越界（其他）"] += 1
+            print("放宽后仍越界", side, c.where, c.what, c.detail, file=sys.stderr)
+        for c in judge(load_claims(json.dumps(people).encode()), side, base, view, number, side)[0]:
+            kind, *where = c.target[2][0]
+            out["越界"] += 1
+            if kind == "document":
+                out["库文档拆分时按哈希分"] += 1
+                continue
+            if kind != "records" or where[0][0][1] not in lines:
+                out["待查"] += 1
+                print("待查", kind, c.where, c.what, c.detail, file=sys.stderr)
+                continue
+            key = where[0][0][1]
+            rids = [at[2] for at in where[0]]
+            owner = next(owner_id(v.live[key][rids[0]]) for v in (view, base) if rids[0] in v.live[key])
+            xs = [n for v in (base, view) for r in v.object(key, owner) if r.type != "ATTR" for n in _reach_x(r)]
+            if first.get((key, owner)) != side:
+                out["拆分时和相连的改动归到了一起"] += 1
+            elif xs and (max(xs) > lines[key] if side == OURS else min(xs) < lines[key]):
+                out["对象跨着分界线"] += 1
+            elif (key, owner) in loose:
+                out["引脚上的标记，拆分时当作没有坐标"] += 1
+            else:
+                out["待查"] += 1
+                print("待查", c.where, c.what, c.detail, sorted(xs)[:1], sorted(xs)[-1:], lines[key], file=sys.stderr)
+    return out
 
 
 # ---------- 比较 ----------
@@ -662,6 +759,7 @@ def main() -> int:
     parser.add_argument("--project", action="append", help="只跑这个工程，可以重复")
     parser.add_argument("--mode", action="append", choices=MODES, help="只用这种拆法，可以重复")
     parser.add_argument("--step", action="append", help="只跑提交后哈希以此开头的步骤，可以重复")
+    parser.add_argument("--claims", action="store_true", help="改为检查越界：拿按位置拆的分界线当两个人的认领范围，不合并")
     parser.add_argument("--verify", action="store_true", help="用编辑器复验合并结果")
     parser.add_argument("--jobs", type=int, default=1, help="同时复验几步（默认 1；每步要开三四个会话，开多了客户端会崩溃）")
     parser.add_argument("--json", help="把逐步结果写到这个文件")
@@ -671,6 +769,16 @@ def main() -> int:
     if missing:
         print(f"没有 {'、'.join(missing)} 的提交历史，先运行 scripts/fetch_projects.py --history", file=sys.stderr)
         return 2
+    if args.claims:
+        total, count = Counter(), 0
+        for item in todo:
+            for before, after, x, y in steps(item):
+                if not args.step or any(after.startswith(s) for s in args.step):
+                    found = check_claims(x, y)
+                    count += found is not None
+                    total += found or Counter()
+        print(f"{count} 步可以按位置拆开；" + "，".join(f"{k} {n}" for k, n in total.items()) + f"，待查 {total['待查']}")
+        return 0
     observer = CachedObserver() if args.verify else None
     jobs = [(i["name"], *step, mode) for i in todo for step in steps(i)
             if not args.step or any(step[1].startswith(s) for s in args.step) for mode in args.mode or MODES]

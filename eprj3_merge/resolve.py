@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable
 
-from .merge import SIDES, BadDecision, Result, change, label, merge_projects, owner_id
+from .merge import SIDES, BadDecision, Conflict, Result, _reachable, change, label, merge_projects, owner_id
 from .project import Project
 from .records import Document, Record, SourceFile, dumps
 from .semantics import check
@@ -40,13 +40,22 @@ def load(path: str | Path) -> dict[str, str]:
 
 
 def settle(base: Project, ours: Project, theirs: Project, decisions: dict[str, str] | None = None,
-           policy: Callable[[Project], dict] = lambda merged: {}) -> tuple[Result, list[Project]]:
-    """合并、检查，再按裁决调整输入重来，直到没有新的裁决可用。返回 (结果, 调整后的三份输入)。"""
+           policy: Callable[[Project], dict] = lambda merged: {}, scope: list[Conflict] = ()) -> tuple[Result, list[Project]]:
+    """合并、检查，再按裁决调整输入重来，直到没有新的裁决可用。返回 (结果, 调整后的三份输入)。
+    scope 是事先查出来的越界改动（见 claims.py），和合并本身的冲突一起裁决。"""
     sides, done, matched = [base, ours, theirs], {}, set()
     while True:
         result = merge_projects(*sides)
         result.decisions, result.matched, result.originals = decisions or {}, matched, (base, ours, theirs)
         check(result, *sides, **policy(result.project))
+        waiting = []
+        for conflict in scope:
+            if conflict.id not in done:
+                if result.take(conflict) == "accept":
+                    result.settle(conflict, "accept")
+                else:
+                    waiting.append(conflict)
+        result.conflicts[:0] = waiting
         todo = [(c, take) for c in result.conflicts if c.id not in done and (take := result.take(c)) in SIDES]
         if not todo:
             break
@@ -75,6 +84,12 @@ def _refuse_contradictions(todo: list, sides: list[Project]) -> None:
     同一个对象的几条记录，一条裁决留下、另一条裁决删除；同一条记录牵涉几处冲突，几条裁决给它定的内容不一样。"""
     found = defaultdict(dict)       # 哪一处 -> {冲突标识: (定成什么, 裁决)}
     lives = {}
+    for conflict, _ in todo:
+        if conflict.target[0] == "scope":       # 不要这一边的改动，另一条裁决却正好选了它
+            _, side, inner = conflict.target
+            for other, take in todo:
+                if other.target[0] != "scope" and NUMBER[take] == side and any(_overlap(a, b) for a in _places(other.target) for t in inner for b in _places(t)):
+                    raise BadDecision(f"几条裁决互相矛盾：{conflict.id} 写的是 base，不要 {take} 的这处改动，{other.id} 写的却是 {take}")
     for conflict, take in todo:
         for rel, key, rid in conflict.target[1] if conflict.target[0] == "records" else ():
             if (rel, key) not in lives:
@@ -89,33 +104,70 @@ def _refuse_contradictions(todo: list, sides: list[Project]) -> None:
             raise BadDecision("几条裁决互相矛盾：" + "、".join(f"{i} 写的是 {take}" for i, (_, take) in takes.items()))
 
 
+def _places(target: tuple) -> list[tuple]:
+    """target 落在哪些地方，写成路径：(文件, 文档, 记录)，越短范围越大。"""
+    kind, *where = target
+    if kind == "records":
+        return list(where[0])
+    return [("索引", *where[0])] if kind == "index" else [tuple(where[:3]) or (kind,)]
+
+
+def _overlap(a: tuple, b: tuple) -> bool:
+    return all(x == y for x, y in zip(a, b))
+
+
 def _adopt(sides: list[Project], target: tuple, winner: int) -> list[str]:
     """让落选的一边在 target 上与 winner 一致；取基线时 ours 和 theirs 都要改。返回放弃了哪些改动。"""
+    if target[0] == "scope":            # 越界的改动只退回越界的那一边
+        _, side, inner = target
+        dropped = [name for t in inner for name in _adopt_in(sides, side, t, winner)]
+        _drop_unused(sides, side)
+        return dropped
+    return [name for n in (1, 2) if n != winner for name in _adopt_in(sides, n, target, winner)]
+
+
+def _drop_unused(sides: list[Project], side: int) -> None:
+    """退回改动之后，这一边新建的网络和库文档可能没人用了；编辑器不会留下它们，这里一并去掉。"""
+    base, project = sides[0], sides[side]
+    for rel, src in list(project.sources.items()):
+        old = base.sources[rel].by_key() if rel in base.sources else {}
+        docs = src.by_key()
+        used = _reachable(docs)
+        for key, doc in docs.items():
+            if key[0] == "PCB" and key in old:
+                live, before = doc.live(), old[key].live()
+                text = "\n".join(r.payload for r in live.values() if r.type not in ("NET", "RULE_SELECTOR"))
+                idle = [rid for rid, r in live.items() if r.type == "NET" and rid not in before and dumps(json.loads(rid)[1]) not in text]
+                rules = [dumps(["RULE_SELECTOR", ["NET", json.loads(rid)[1]]]) for rid in idle]
+                if idle:
+                    _put_records(project, rel, key, {rid: None for rid in [*idle, *rules] if rid in live})
+            elif key[0] in ("DEVICE", "SYMBOL", "FOOTPRINT") and old and key not in old and key not in used:
+                _put_document(project, rel, key, None)
+
+
+def _adopt_in(sides: list[Project], n: int, target: tuple, winner: int) -> list[str]:
+    """第 n 份输入在 target 上改成与 winner 一致，返回放弃了哪些改动。"""
+    chosen, old = sides[winner], sides[n]
+    new = sides[n] = Project(old.index_name, old.index, dict(old.sources), dict(old.others))
+    kind, *where = target
     dropped = []
-    chosen = sides[winner]
-    for n in (1, 2):
-        if n == winner:
-            continue
-        old = sides[n]
-        new = sides[n] = Project(old.index_name, old.index, dict(old.sources), dict(old.others))
-        kind, *where = target
-        if kind == "name":
-            new.index_name = chosen.index_name
-        elif kind == "index":
-            _adopt_index(new, chosen, where[0])
-        elif kind == "file":
-            _adopt_file(new, chosen, where[0])
-        elif kind == "document":
-            rel, key = where
-            _put_document(new, rel, key, _document(chosen, rel, key))
-        elif kind == "field":
-            rel, key, rid, path = where
-            _adopt_field(new, chosen, rel, key, rid, path)
-        else:
-            for rel, key in dict.fromkeys(at[:2] for at in where[0]):
-                names = _adopt_records(new, chosen, _live(sides[0], rel, key), rel, key,
-                                       [at[2] for at in where[0] if at[:2] == (rel, key)])
-                dropped += [f"{('base', 'ours', 'theirs')[n]} 的 {name}" for name in names]
+    if kind == "name":
+        new.index_name = chosen.index_name
+    elif kind == "index":
+        _adopt_index(new, chosen, where[0])
+    elif kind == "file":
+        _adopt_file(new, chosen, where[0])
+    elif kind == "document":
+        rel, key = where
+        _put_document(new, rel, key, _document(chosen, rel, key))
+    elif kind == "field":
+        rel, key, rid, path = where
+        _adopt_field(new, chosen, rel, key, rid, path)
+    else:
+        for rel, key in dict.fromkeys(at[:2] for at in where[0]):
+            names = _adopt_records(new, chosen, _live(sides[0], rel, key), rel, key,
+                                   [at[2] for at in where[0] if at[:2] == (rel, key)])
+            dropped += [f"{('base', 'ours', 'theirs')[n]} 的 {name}" for name in names]
     return dropped
 
 

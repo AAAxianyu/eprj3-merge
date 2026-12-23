@@ -13,7 +13,7 @@ jobs:
   offline:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60         # macOS 的机器有时要排很久的队
+    timeout-minutes: 180        # 排队的时间也算在内，macOS 的机器有时要等很久；测试本身的时限在下面
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +27,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: 离线测试
+        timeout-minutes: 15
         run: python -m unittest discover -s tests
       - name: 照 README 从命令行走一遍（不复验）
         run: |

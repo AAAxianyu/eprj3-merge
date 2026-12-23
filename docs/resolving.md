@@ -3,8 +3,8 @@
 合并遇到冲突时不写出文件，但会给每一处冲突一个标识。把决定写进一个 JSON 文件，用 `--resolve` 带上它重新合并就行，不用回去改输入。人和 Agent 用的是同一个入口。
 
 ```bash
-python3 examples/cases.py same-field /tmp/demo
-python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --theirs /tmp/demo/theirs --out /tmp/demo/out --json /tmp/demo/report.json
+python3 examples/cases.py same-field /tmp/demo2
+python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --theirs /tmp/demo2/theirs --out /tmp/demo2/out --json /tmp/demo2/report.json
 ```
 
 退出码是 1，报告里写着：
@@ -19,14 +19,14 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
      标识：field-74c3527922，可裁决为 ours / theirs / base
 ```
 
-写一个裁决文件 `/tmp/demo/resolve.json`，再合并一次：
+写一个裁决文件 `/tmp/demo2/resolve.json`，再合并一次：
 
 ```json
 {"field-74c3527922": "theirs"}
 ```
 
 ```bash
-python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --theirs /tmp/demo/theirs --out /tmp/demo/out --resolve /tmp/demo/resolve.json
+python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --theirs /tmp/demo2/theirs --out /tmp/demo2/out --resolve /tmp/demo2/resolve.json
 ```
 
 ## 可以写什么
@@ -36,6 +36,7 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 | `ours`、`theirs` | 这一处以这一边为准，放弃另一边的改动 | 字段、记录、整份文件、库文档、走线相交等 |
 | `base` | 两边的改动都不要，恢复成基线 | 同上 |
 | `accept` | 确认是同一个网络 | 两边各自新建了同名网络 |
+| `accept` | 放行 | 改到了自己的认领范围外面（`scope`，见 [claims.md](claims.md)） |
 | `stay` | 新接的引脚就该留在原网络 | 一边把引脚挪走、另一边往原网络上接新引脚 |
 | `follow` | 新接的引脚该跟去挪去的网络 | 同上。工具不会替你改接，文件里没有这样接就仍然不通过 |
 
@@ -43,6 +44,7 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 
 - 位号重复只能写 `ours`：保留 ours 的位号，把 theirs 的改号，和 `--renumber` 对这一处的效果相同。
 - 一边删掉或改名、另一边又用到它（`reference`），只能写删掉或改名的那一边，意思是放弃另一边新接上来的那段连接。要保留新接的连接，得先在输入里改接。
+- 越界的改动（`scope`）写 `base` 时，只有越界的那一边在这个对象上退回基线，另一边对它的改动照常合并。
 - `choices` 是空的，裁决解决不了，例如两边新建的文件同名，要改其中一份输入。
 
 ## 规则
@@ -70,5 +72,7 @@ JSON 报告里 `conflicts` 和 `confirm` 的每一条都有 `id`、`kind`、`whe
 | `overlap` | 两边的走线或过孔在同一层碰到一起，网络不同 | `layers`、`x`、`y`、`nets`、`records`、`from` |
 | `net-split` | 一边把几个引脚一起挪到新网络，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚 | `net`、`new_net`、`moved_by`、`moved`、`attached_by`、`attached`；`listed` 说明列的是引脚还是标签 |
 | `same-new-net` | 两边各自新建了同名网络 | `net`、`places`、`pins`。`pins` 要等编辑器给出网表，没有复验时是 `null` |
+| `scope` | 改到了自己的认领范围外面 | `side`、`person`、`owners`（属于谁，空的是没有人认领）、`at`（坐标，设置和整份文档是 `null`）、`page` |
+| `outside` | Git 仓库里，工程目录以外的文件两边都改了 | |
 
 `same-new-net` 默认在 `confirm` 里，不拦；加 `--strict` 时在 `conflicts` 里。两种情况标识相同。
