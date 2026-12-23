@@ -226,8 +226,12 @@ def cmd_scope(args) -> int:
     if Path(args.base).exists():
         base, start = Project.load(args.base), str(args.base)
     else:
-        repo = gitrepo.Repo(args.copy if Path(args.copy).is_dir() else Path(args.copy).parent)
-        commit = repo.merge_base(repo.commit("HEAD"), repo.commit(args.base))
+        try:
+            repo = gitrepo.Repo(args.copy if Path(args.copy).is_dir() else Path(args.copy).parent)
+            head, start = repo.commit("HEAD"), repo.commit(args.base)
+        except gitrepo.GitError as exc:
+            raise FormatError(f"--base {args.base}：没有这个目录，也不能当作分支来用（{exc}）") from None
+        commit = repo.merge_base(head, start)
         folder = Path(args.copy).resolve()
         root = (folder if folder.is_dir() else folder.parent).relative_to(repo.root.resolve()).as_posix()
         base = repo.project(repo.tree(commit), "" if root == "." else root, f"分叉点 {commit[:12]}")

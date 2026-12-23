@@ -247,6 +247,11 @@ class InGit(GitCase):
         self.assertEqual(self.git("merge", "-s", "eprj3", "--no-ff", "-X", "no-verify", "乙", ok=False), 2, self.said)
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
 
+    def test_scope_against_something_that_does_not_exist(self):
+        self.begin()
+        self.assertEqual(self.merge(str(self.repo / self.where), "--base", "没有这个", "--as", "甲", command="scope"), 2)
+        self.assertIn("没有这个目录，也不能当作分支", self.said)
+
     def test_no_names_means_no_check_but_says_so(self):
         self.begin(name="别的分支")
         self.assertEqual(self.merge("别的分支", "--no-verify"), 0, self.said)
