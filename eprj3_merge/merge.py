@@ -1,0 +1,458 @@
+"""三方合并：工程 -> 文件 -> 文档 -> 记录 -> 字段。
+
+只做能从三份内容推出来的事，不猜。一处冲突不影响其余部分继续合并，
+但只要有冲突，调用方就不应该写出结果。规则说明见 docs/merge-rules.md。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from .project import Index, Project
+from .records import Document, FormatError, Record, SourceFile
+
+MAIN_DOCS = {"SCH_PAGE", "PCB"}             # 图页和 PCB
+RECORD_DOCS = MAIN_DOCS | {"SCH"}           # 按记录合并的文档；其余内嵌文档整份比较
+MERGED_SUFFIXES = (".esch2", ".epcb2", ".ecfg")     # 其余文件整份比较
+OURS, THEIRS = "ours", "theirs"
+
+# 必须一起取舍的字段：一边改 x、另一边改 y，合出来的位置谁都没想要过
+COUPLED = [("x", "y"), ("startX", "startY"), ("endX", "endY"), ("centerX", "centerY")]
+GROUP_OF = {name: group for group in COUPLED for name in group}
+# 载荷里可以继续按键合并的子对象，键与键之间互不相关
+NESTED = {"attrs", "attrsMap", "pinSwapInfo"}
+# 只影响显示的内容，两边都改时取 ours，不算冲突
+VIEW_FIELDS = {"zIndex"}
+VIEW_TYPES = {"ACTIVE_LAYER", "PREFERENCE", "PRIMITIVE"}
+STAMP_FIELDS = {"client", "version", "updateTime", "updated_at", "modifier_uuid", "ticket", "g_ticket"}
+# 编辑器保存时把坐标舍入到 4 位小数，差异不超过这个值视为没有改动
+ROUNDING = 5.1e-5
+
+MISSING = type("Missing", (), {"__repr__": lambda self: "（无）", "__bool__": lambda self: False})()
+
+
+@dataclass
+class Conflict:
+    kind: str           # field / delete-modify / both-added / file / library / designator / reference
+    where: str          # 文件相对路径
+    what: str           # 人能看懂的对象名
+    detail: str
+    base: object = None
+    ours: object = None
+    theirs: object = None
+    record: str | None = None
+    field: str | None = None
+    hint: str | None = None
+
+
+@dataclass
+class Result:
+    project: Project
+    conflicts: list[Conflict] = field(default_factory=list)
+    # 记录来源：(文件, 文档键, 记录 id) -> ours / theirs / both；只登记相对基线有变化的记录
+    origin: dict[tuple, str] = field(default_factory=dict)
+    stats: dict[str, dict] = field(default_factory=dict)
+    # 客户端保存时顺手做的改写，不是用户的改动：文件 -> {ours / theirs: 处数}
+    normalized: dict[str, dict] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    renames: list[dict] = field(default_factory=list)       # 位号、唯一 ID 的改动
+    stale_pours: list[str] = field(default_factory=list)    # 需要重铺铜的 PCB 文件
+
+
+# ---------- 值的比较 ----------
+
+def close(a, b) -> bool:
+    """数值相差不超过保存时的舍入误差，其余要求相等。"""
+    if type(a) in (int, float) and type(b) in (int, float):
+        return abs(a - b) <= ROUNDING
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(close, a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(close(a[k], b[k]) for k in a)
+    return a == b
+
+
+def same(a: Record | None, b: Record | None) -> bool:
+    """两条生效记录的内容是否相同；写法（转义、645.0 与 645）不同不算改动。"""
+    if a is None or b is None:
+        return a is b
+    if a.payload == b.payload:
+        return a.type == b.type
+    try:
+        return a.type == b.type and a.body == b.body
+    except FormatError:
+        return False
+
+
+def change(base: Record | None, side: Record | None) -> str | None:
+    """这条记录相对基线变了没有：None 没变，"client" 只是客户端保存时的规范化，"user" 是真的改动。
+
+    规范化只认实测见过的几种：写法不同、坐标舍入、旧工程首次保存时补上显示设置和空网络。
+    """
+    if same(base, side):
+        return "client" if side is not None and base.payload != side.payload else None
+    if side is None:
+        return "user"
+    if base is None:
+        return "client" if side.type in VIEW_TYPES or side.id == '["NET",""]' else "user"
+    try:
+        return "client" if base.type == side.type and close(base.body, side.body) else "user"
+    except FormatError:
+        return "user"
+
+
+def pick(base, ours, theirs):
+    """对一个不可再分的值做三方取舍，返回 (值, 是否冲突)。"""
+    if ours == theirs or theirs == base:
+        return ours, False
+    if ours == base:
+        return theirs, False
+    if close(ours, theirs) or close(theirs, base):
+        return ours, False
+    if close(ours, base):
+        return theirs, False
+    return ours, True
+
+
+def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False):
+    """按字段合并三个对象，返回 (结果, [(字段名, 基线值, ours 值, theirs 值)])。"""
+    out, clashes, done = {}, [], set()
+    for key in [*ours, *(k for k in theirs if k not in ours)]:
+        if key in done:
+            continue
+        group = [k for k in GROUP_OF.get(key, (key,)) if k in ours or k in theirs]
+        done.update(group)
+        b, o, t = ([d.get(k, MISSING) for k in group] for d in (base, ours, theirs))
+        if key in NESTED and isinstance(o[0], dict) and isinstance(t[0], dict):
+            value, inner = merge_body(b[0] if isinstance(b[0], dict) else {}, o[0], t[0], view)
+            out[key] = value
+            clashes += [(f"{key}.{name}", *values) for name, *values in inner]
+            continue
+        value, clash = pick(b, o, t)
+        if clash and not view and key not in VIEW_FIELDS:
+            clashes.append((",".join(group), *(v if len(group) > 1 else v[0] for v in (b, o, t))))
+        for k, v in zip(group, value):
+            if v is not MISSING:
+                out[k] = v
+    return out, clashes
+
+
+# ---------- 给人看的名字 ----------
+
+def attributes(live: dict[str, Record]) -> dict[str, dict[str, Record]]:
+    """父记录 id -> {属性名: ATTR 记录}。"""
+    out: dict[str, dict[str, Record]] = {}
+    for rec in live.values():
+        if rec.type == "ATTR":
+            out.setdefault(rec.fields.get("parentId") or "", {})[rec.fields.get("key")] = rec
+    return out
+
+
+def label(rec: Record, *lives: dict[str, Record]) -> str:
+    """记录的可读名称，例如「R101」「R101 的 Name」「走线 GND 层1 (0,0)-(10,0)」。"""
+    body = rec.fields
+    owner = body.get("parentId") if rec.type == "ATTR" else rec.id
+    if rec.type == "PAD_NET":
+        owner = json.loads(rec.id)[1]
+    name = None
+    for live in lives:
+        for other in live.values():
+            if other.type == "ATTR" and other.fields.get("parentId") == owner and other.fields.get("key") == "Designator":
+                name = other.fields.get("value")
+        if name:
+            break
+    if rec.type == "COMPONENT":
+        return f"器件 {name or rec.id}"
+    if rec.type == "ATTR":
+        return f"{name or owner} 的 {body.get('key')}"
+    if rec.type == "PAD_NET":
+        return f"{name or owner} 的 {json.loads(rec.id)[2]} 脚网络"
+    if rec.type in ("LINE", "ARC") and "startX" in body:
+        ends = "({startX:g},{startY:g})-({endX:g},{endY:g})".format(**body)
+        return (f"走线 {body.get('netName') or '无网络'} 层{body['layerId']} {ends}" if "layerId" in body
+                else f"导线 {ends}")
+    if rec.type == "VIA":
+        return f"过孔 {body.get('netName') or '无网络'} ({body.get('centerX'):g},{body.get('centerY'):g})"
+    if rec.type == "NET":
+        return f"网络 {json.loads(rec.id)[1]}"
+    if rec.type == "POUR":
+        return f"铺铜 {body.get('name') or rec.id}"
+    return f"{rec.type} {rec.id}"
+
+
+def _short(rec: Record | None):
+    return "已删除" if rec is None else rec.body
+
+
+# ---------- 合并 ----------
+
+class Merger:
+    def __init__(self, base: Project, ours: Project, theirs: Project):
+        self.sides = base, ours, theirs
+        self.result = Result(Project(ours.index_name, ours.index))
+
+    def conflict(self, *args, **kwargs):
+        self.result.conflicts.append(Conflict(*args, **kwargs))
+
+    def run(self) -> Result:
+        base, ours, theirs = self.sides
+        mains = [{d.key for s in p.sources.values() for d in s.documents if d.doc_type in MAIN_DOCS} for p in self.sides]
+        if not (mains[0] & mains[1] and mains[0] & mains[2]):
+            raise FormatError("三份输入不是同一个工程的副本：没有共同的图页或 PCB")
+        self.merge_index()
+        out = self.result.project
+        for rel in sorted({*base.sources, *ours.sources, *theirs.sources}):
+            merged = self.merge_file(rel, *(p.sources.get(rel) for p in self.sides))
+            if merged is not None:
+                out.sources[rel] = merged
+        for rel in sorted({*base.others, *ours.others, *theirs.others}):
+            value, clash = pick(*(p.others.get(rel, MISSING) for p in self.sides))
+            if clash:
+                self.conflict("file", rel, rel, "两边都改了这个文件，内容不同；它不是图页或 PCB，不做内部合并")
+            if value is not MISSING:
+                out.others[rel] = value
+        self.check_unique_documents()
+        return self.result
+
+    # 索引
+
+    def merge_index(self):
+        base, ours, theirs = self.sides
+        name, clash = pick(base.index_name, ours.index_name, theirs.index_name)
+        if clash:
+            self.conflict("field", ours.index_name, "工程文件名", "两边改成了不同的名字",
+                          base.index_name, ours.index_name, theirs.index_name)
+        self.result.project.index_name = name
+        data = self._merge_tree((), *(p.index.data for p in self.sides))
+        for side in (ours, theirs):
+            if data == side.index.data:
+                self.result.project.index = side.index
+                return
+        text = ours.index.raw.decode("utf-8-sig")
+        indent = None if "\n" not in text.strip() else len(text.split("\n")[1]) - len(text.split("\n")[1].lstrip(" "))
+        tail = text[len(text.rstrip()):]
+        raw = json.dumps(data, ensure_ascii=False, indent=indent) + tail
+        self.result.project.index = Index(raw.encode("utf-8"), data)
+
+    def _merge_tree(self, path: tuple, base, ours, theirs):
+        base = base if isinstance(base, dict) else {}
+        newer = max((ours, theirs), key=lambda d: (d.get("updateTime") or 0, str(d.get("updated_at") or "")))
+        out = {}
+        for key in [*ours, *(k for k in theirs if k not in ours)]:
+            b, o, t = (d.get(key, MISSING) for d in (base, ours, theirs))
+            if key in STAMP_FIELDS and o is not MISSING and t is not MISSING:
+                out[key] = max(o, t) if key in ("ticket", "g_ticket") else newer.get(key, o)
+                continue
+            if isinstance(o, dict) and isinstance(t, dict):
+                out[key] = self._merge_tree(path + (key,), b, o, t)
+                continue
+            # 一边删掉条目、另一边只刷新了时间戳：按没有改动处理
+            if isinstance(b, dict):
+                strip = lambda v: {k: x for k, x in v.items() if k not in STAMP_FIELDS} if isinstance(v, dict) else v
+                if o is MISSING and strip(t) == strip(b) or t is MISSING and strip(o) == strip(b):
+                    continue
+            value, clash = pick(b, o, t)
+            if clash:
+                self.conflict("field", self.result.project.index_name, "工程索引 " + ".".join(path + (key,)),
+                              "两边改成了不同的值", b, o, t, field=key)
+            if value is not MISSING:
+                out[key] = value
+        return out
+
+    # 源文件
+
+    def merge_file(self, rel: str, base, ours, theirs) -> SourceFile | None:
+        raws = [None if s is None else s.dump() for s in (base, ours, theirs)]
+        for who, side, raw in ((OURS, ours, raws[1]), (THEIRS, theirs, raws[2])):
+            if base and side and raw != raws[0]:
+                self._note_normalized(rel, base, side, who)
+        if raws[1] == raws[2] or raws[0] == raws[2]:
+            if raws[0] != raws[1]:
+                self._note_origin(rel, base, ours, OURS if raws[0] == raws[2] else "both")
+            return ours
+        if raws[0] == raws[1]:
+            self._note_origin(rel, base, theirs, THEIRS)
+            return theirs
+        if ours is None or theirs is None:
+            gone, kept = ("ours", "theirs") if ours is None else ("theirs", "ours")
+            if self._untouched_file(base, ours or theirs):
+                return None
+            self.conflict("delete-modify", rel, rel, f"{gone} 删除了这个文件，{kept} 修改了它")
+            return ours or theirs
+        if not rel.endswith(MERGED_SUFFIXES):
+            self.conflict("file", rel, rel, "两边都改了这个文件，内容不同；面板文件不做内部合并")
+            return ours
+        maps = [s.by_key() if s else {} for s in (base, ours, theirs)]
+        merged: dict[tuple, Document] = {}
+        dropped = []
+        for key in [*maps[1], *(k for k in maps[2] if k not in maps[1])]:
+            b, o, t = (m.get(key) for m in maps)
+            if key[0] in RECORD_DOCS and o and t:
+                merged[key] = self.merge_document(rel, b or Document(o.head), o, t)
+            else:
+                doc, drop = self._pick_document(rel, key, b, o, t)
+                if doc is not None:
+                    merged[key] = doc
+                    if drop:
+                        dropped.append(key)
+        # 一边清掉了没人用的库文档：合并后确实没有引用才删
+        if dropped:
+            used = "\n".join(r.payload for k, d in merged.items() if k not in dropped for r in d.live().values())
+            for key in dropped:
+                if key[1] not in used:
+                    del merged[key]
+        return SourceFile(self._order(merged, maps[1]), ours.tail, ours.bom, ours.end)
+
+    @staticmethod
+    def _order(merged: dict, ours: dict) -> list[Document]:
+        """沿用 ours 的文档顺序，theirs 新增的库文档插在主文档之前。"""
+        added = [d for k, d in merged.items() if k not in ours]
+        out: list[Document] = []
+        for key, doc in merged.items():
+            if key in ours:
+                if key[0] in MAIN_DOCS and added:
+                    out += added
+                    added = []
+                out.append(doc)
+        return out + added
+
+    @staticmethod
+    def _same_document(a: Document, b: Document) -> bool:
+        x, y = a.live(), b.live()
+        return x.keys() == y.keys() and all(same(x[i], y[i]) for i in x)
+
+    @staticmethod
+    def _untouched(base: Document | None, side: Document) -> bool:
+        """相对基线没有用户改动。"""
+        if base is None:
+            return False
+        x, y = base.live(), side.live()
+        return all(change(x.get(i), y.get(i)) != "user" for i in {**x, **y})
+
+    def _untouched_file(self, base: SourceFile | None, side: SourceFile) -> bool:
+        x, y = base.by_key() if base else {}, side.by_key()
+        return x.keys() == y.keys() and all(self._untouched(x[k], y[k]) for k in x)
+
+    def _note_normalized(self, rel: str, base: SourceFile, side: SourceFile, who: str):
+        old, new = base.by_key(), side.by_key()
+        count = 0
+        for key, doc in new.items():
+            if key in old:
+                x, y = old[key].live(), doc.live()
+                count += sum(change(x.get(i), y.get(i)) == "client" for i in {**x, **y})
+        gone = [k for k in old if k not in new and k[0] not in MAIN_DOCS]
+        if gone:
+            used = "\n".join(r.payload for d in new.values() for r in d.live().values())
+            count += sum(k[1] not in used for k in gone)
+        if count:
+            self.result.normalized.setdefault(rel, {})[who] = count
+
+    def _pick_document(self, rel, key, base, ours, theirs):
+        """整份取舍的文档（内嵌的符号、封装、器件等），返回 (文档, 是否待定删除)。"""
+        if ours is None or theirs is None:
+            kept = ours or theirs
+            return kept, self._untouched(base, kept)    # 一边新增就保留；一边删除、另一边没动则待定
+        if self._same_document(ours, theirs) or self._untouched(base, theirs):
+            return ours, False
+        if self._untouched(base, ours):
+            return theirs, False
+        titles = {r.fields.get("title") for d in (ours, theirs) for r in d.live().values() if r.type == "META"}
+        self.conflict("library", rel, f"{key[0]} {'/'.join(sorted(map(str, titles)))}",
+                      "两边改了同一个内嵌库文档，内容不同；库文档不做内部合并", record=key[1])
+        return ours, False
+
+    def merge_document(self, rel: str, base: Document, ours: Document, theirs: Document) -> Document:
+        lb, lo, lt = base.live(), ours.live(), theirs.live()
+        changed: dict[str, Record | None] = {}      # 结果与 ours 不同的记录，None 表示删除
+        stats = self.result.stats.setdefault(rel, {"ours": 0, "theirs": 0, "both": 0, "字段级合并": 0})
+        for rid in {**lo, **lt, **lb}:
+            b, o, t = lb.get(rid), lo.get(rid), lt.get(rid)
+            touched = change(b, o) == "user", change(b, t) == "user"
+            if any(touched):
+                who = "both" if all(touched) else OURS if touched[0] else THEIRS
+                stats[who] += 1
+                self.result.origin[rel, ours.key, rid] = who
+            if same(o, t) or same(t, b):
+                continue
+            if same(o, b):
+                changed[rid] = t
+                continue
+            changed[rid] = self._merge_record(rel, b, o, t, (lo, lt, lb))
+            stats["字段级合并"] += all(touched)
+        head = max((ours.head, theirs.head), key=lambda h: h.body.get("updateTime") or 0)
+        return Document(head, self._write(ours, theirs, changed))
+
+    def _merge_record(self, rel, b, o, t, lives):
+        if (o or t).type == "POURED":
+            return o if t is not None else None     # 填充是算出来的，之后由编辑器重铺，见 stale_pours
+        name = label(o or t, *lives)
+        if o is None or t is None:
+            gone, kept, rec = ("ours", "theirs", t) if o is None else ("theirs", "ours", o)
+            if b is not None and change(b, rec) != "user":
+                return None         # 另一边只有保存时的舍入，按删除处理
+            self.conflict("delete-modify", rel, name, f"{gone} 删除了它，{kept} 修改了它",
+                          _short(b), _short(o), _short(t), record=rec.id)
+            return rec
+        try:
+            bodies = [r.body if r is not None else {} for r in (b, o, t)]
+        except FormatError as exc:
+            self.conflict("field", rel, name, f"两边都改了一条读不出内容的记录：{exc}", record=o.id)
+            return o
+        if o.type != t.type or not all(isinstance(x, dict) for x in bodies):
+            value, clash = pick(bodies[0], bodies[1], bodies[2])
+            if clash or o.type != t.type:
+                self.conflict("field", rel, name, "两边改成了不同的内容", _short(b), o.body, t.body, record=o.id)
+            return o if value == o.body else t
+        body, clashes = merge_body(*bodies, view=o.type in VIEW_TYPES)
+        for name_, *values in clashes:
+            kind, text = ("field", "两边改成了不同的值") if b is not None else ("both-added", "两边新增了标识相同、内容不同的记录")
+            self.conflict(kind, rel, name, text, *values, record=o.id, field=name_)
+        if body == o.body:
+            return o
+        if body == t.body:
+            return t
+        return o.replace(ticket=max(o.ticket or 0, t.ticket or 0), body=body)
+
+    @staticmethod
+    def _write(ours: Document, theirs: Document, changed: dict) -> list[Record]:
+        """未变的行原样保留在原位；改动原地替换，删除原地变成删除标记，新增追加到末尾。"""
+        out, done = [], set()
+        their = theirs.effective()
+        for rec in ours.records:
+            if rec.id is None or rec.id not in changed:
+                out.append(rec)
+            elif rec.id not in done:
+                done.add(rec.id)
+                new = changed[rec.id]
+                out.append(new if new is not None else their.get(rec.id) if rec.id in their else rec.replace(body=None))
+        out += [r for i, r in their.items() if i in changed and i not in done and changed[i] is not None
+                for r in [changed[i]]]
+        return out
+
+    def _note_origin(self, rel, base, side, who):
+        """只有一边改过的文件直接采用；这里补记哪些记录变了，供后面的检查使用。"""
+        old = base.by_key() if base else {}
+        stats = self.result.stats.setdefault(rel, {"ours": 0, "theirs": 0, "both": 0, "字段级合并": 0})
+        for key, doc in (side.by_key() if side else {}).items():
+            if key[0] not in MAIN_DOCS:
+                continue
+            x, y = old[key].live() if key in old else {}, doc.live()
+            for rid in {**x, **y}:
+                if change(x.get(rid), y.get(rid)) == "user":
+                    self.result.origin[rel, key, rid] = who
+                    stats[who] += 1
+
+    def check_unique_documents(self):
+        """同一个图页出现在两个文件里：两边把同一页改成了不同的文件名。"""
+        seen: dict[tuple, str] = {}
+        for rel, src in self.result.project.sources.items():
+            for doc in src.documents:
+                if doc.doc_type in MAIN_DOCS:
+                    if doc.key in seen:
+                        self.conflict("file", rel, f"{doc.doc_type} {doc.uuid}",
+                                      f"同一个文档同时出现在 {seen[doc.key]} 和 {rel}，两边对它的改名不一致")
+                    seen[doc.key] = rel
+
+
+def merge_projects(base: Project, ours: Project, theirs: Project) -> Result:
+    return Merger(base, ours, theirs).run()

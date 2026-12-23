@@ -1,0 +1,81 @@
+{
+  "name": "sensor-node",
+  "owner_uuid": "",
+  "creator_uuid": "",
+  "created_at": "2026-12-20 00:00:00",
+  "updated_at": "2026-12-20 00:00:00",
+  "modifier_uuid": "",
+  "content": "eprj3-merge 的构造案例，不是真实产品",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "1eb8455b4e6adf5d",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "859169b38185780d": {
+        "uuid": "859169b38185780d",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "6604afd98a39f581": {
+        "uuid": "6604afd98a39f581",
+        "name": "Schematic1",
+        "board": "859169b38185780d",
+        "source": "",
+        "version": "1797840000000",
+        "updateTime": 1797840000000
+      }
+    },
+    "sheets": {
+      "1eb8455b4e6adf5d": {
+        "uuid": "1eb8455b4e6adf5d",
+        "title": "01_输入",
+        "schematic_uuid": "6604afd98a39f581",
+        "zIndex": 1,
+        "source": "",
+        "version": "1797840000000",
+        "updateTime": 1797840000000
+      },
+      "561dc09690a8110a": {
+        "uuid": "561dc09690a8110a",
+        "title": "02_指示与输出",
+        "schematic_uuid": "6604afd98a39f581",
+        "zIndex": 2,
+        "source": "",
+        "version": "1797840000000",
+        "updateTime": 1797840000000
+      }
+    },
+    "pcbs": {
+      "515df0f17566b6c0": {
+        "uuid": "515df0f17566b6c0",
+        "title": "PCB1",
+        "board": "859169b38185780d",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1797840000000",
+        "updateTime": 1797840000000
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": ""
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "1eb8455b4e6adf5d",
+    "settings": {}
+  }
+}

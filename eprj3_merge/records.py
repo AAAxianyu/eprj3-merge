@@ -95,6 +95,14 @@ class Record:
                 raise FormatError(f"第 {self.line} 行：载荷不是合法 JSON（{exc}）") from None
         return self._body
 
+    @property
+    def fields(self) -> dict:
+        """载荷是对象时返回它，否则返回空字典；坏行不报错。"""
+        try:
+            return self.body if isinstance(self.body, dict) else {}
+        except FormatError:
+            return {}
+
     def replace(self, *, ticket=None, body=...) -> "Record":
         """返回改过 ticket 或载荷的新记录，原记录不变。"""
         head = dict(self.head)

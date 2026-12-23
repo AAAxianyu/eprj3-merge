@@ -8,7 +8,7 @@ from pathlib import Path
 from .records import FormatError, SourceFile
 
 # 按记录流解析的后缀；其余文件按字节保留
-SOURCE_SUFFIXES = {".esch2", ".epcb2", ".epan2"}
+SOURCE_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".ecfg"}
 IGNORED_DIRS = {".git"}
 
 

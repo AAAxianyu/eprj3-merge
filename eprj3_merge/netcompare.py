@@ -1,0 +1,234 @@
+"""逐网络、逐引脚核对合并结果的连接关系。
+
+输入是编辑器给出的四份网表（基线、ours、theirs、合并结果），形如
+``{器件唯一 ID: {引脚号: 网络名}}``。本模块不引用合并代码，也不读工程文件：
+合并器算错时，这里不会跟着错。判据的完整说明见 docs/verification.md。
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from itertools import combinations
+
+Netlist = dict[str, dict[str, str]]
+Pin = tuple[str, str]
+BASE, OURS, THEIRS, MERGED = range(4)
+SIDE = {OURS: "ours", THEIRS: "theirs"}
+
+
+@dataclass
+class Finding:
+    kind: str           # missing-pin / extra-pin / broken / shorted / reconnected / net-name / both-changed / property / joined
+    text: str
+    pins: list[Pin] = field(default_factory=list)
+    fatal: bool = True  # False 为提示，不影响是否通过
+
+
+def is_auto(net: str | None) -> bool:
+    """编辑器自动起的网络名。编号会随页面内容变化，不能跨副本比较。"""
+    return bool(net) and net.startswith("$")
+
+
+def _pins(netlist: Netlist) -> dict[Pin, str]:
+    """引脚 -> 网络标记。空网络给每个引脚一个独有标记；自动网名换成网内最小引脚。"""
+    flat = {(comp, pin): net or "" for comp, pins in netlist.items() for pin, net in pins.items()}
+    first: dict[str, Pin] = {}
+    for pin in sorted(flat):
+        first.setdefault(flat[pin], pin)
+    out = {}
+    for pin, net in flat.items():
+        if not net:
+            out[pin] = f"未连接:{pin[0]}.{pin[1]}"
+        elif is_auto(net):
+            out[pin] = "$自动:{}.{}".format(*first[net])
+        else:
+            out[pin] = net
+    return out
+
+
+def _three_way(base, ours, theirs):
+    """两边只有一边变就取变的那边；都变且不同时返回 None。"""
+    if ours == theirs or theirs == base:
+        return ours
+    return theirs if ours == base else None
+
+
+def _named(token: str | None) -> bool:
+    return token is not None and not token.startswith(("$", "未连接:"))
+
+
+def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
+            names: dict[str, str] | None = None) -> list[Finding]:
+    """返回全部不符合预期的地方；fatal 的一条都没有才算通过。"""
+    names = names or {}
+    sides = [_pins(n) for n in (base, ours, theirs, merged)]
+    show = lambda pin: f"{names.get(pin[0], pin[0])}.{pin[1]}"
+    listing = lambda pins: "、".join(map(show, sorted(pins)[:8])) + (f" 等 {len(pins)} 个引脚" if len(pins) > 8 else "")
+    out: list[Finding] = []
+
+    # 1. 引脚该有的有、该没的没
+    present: dict[Pin, tuple] = {}
+    missing, extra = [], []
+    for pin in sorted(set().union(*sides)):
+        state = tuple(side.get(pin) for side in sides)
+        b, o, t, m = (s is not None for s in state)
+        expected = _three_way(b, o, t)
+        if m and expected:
+            present[pin] = state
+        elif m:
+            extra.append(pin)
+        elif expected:
+            missing.append(pin)
+    if missing:
+        out.append(Finding("missing-pin", f"合并结果少了引脚：{listing(missing)}", missing))
+    if extra:
+        out.append(Finding("extra-pin", f"合并结果多了已被删除的引脚：{listing(extra)}", extra))
+
+    # 2. 四份里处境完全相同的引脚归为一组，组内必然一致，只比较组与组
+    groups: dict[tuple, list[Pin]] = defaultdict(list)
+    for pin, state in present.items():
+        groups[state].append(pin)
+    states = list(groups)
+    pairs = set()
+    for side in range(4):
+        by_net = defaultdict(list)
+        for index, state in enumerate(states):
+            if state[side] is not None:
+                by_net[state[side]].append(index)
+        for members in by_net.values():
+            pairs.update(combinations(members, 2))
+
+    def joined(side, i, j):
+        a, b = states[i][side], states[j][side]
+        return None if a is None or b is None else a == b
+
+    parent = list(range(len(states)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    expected = {}
+    for i, j in pairs:
+        b, o, t = (joined(s, i, j) for s in (BASE, OURS, THEIRS))
+        if o is None or t is None:
+            want = t if o is None else o        # 引脚只在一边存在，听那一边的；分属两边时无从判断
+        elif b is None:
+            want = o or t
+        else:
+            want = _three_way(b, o, t)
+        expected[i, j] = want
+        if want:
+            parent[root(i)] = root(j)
+
+    old_nets = {state[BASE] for state in states if state[BASE] is not None}
+    broken, shorted, reconnected, met = defaultdict(set), defaultdict(set), defaultdict(set), defaultdict(set)
+    for (i, j), want in sorted(expected.items()):
+        got = joined(MERGED, i, j)
+        both = groups[states[i]] + groups[states[j]]
+        if want and not got:
+            if not _excused(states, expected, i, j, old_nets):
+                broken[_pair(states[i][MERGED], states[j][MERGED])].update(both)
+        elif got and want is False and joined(BASE, i, j):
+            reconnected[states[i][MERGED]].update(both)
+        elif got and not want and root(i) != root(j):
+            # 两边各自新建、用户起了同一个名字：按名字相连是 EDA 的本意，只提示
+            net = states[i][MERGED]
+            (met if want is None and _named(net) and net not in old_nets else shorted)[net].update(both)
+    for (a, b), pins in broken.items():
+        here = [listing([p for p in pins if present[p][MERGED] == net]) for net in (a, b)]
+        out.append(Finding("broken", f"本应连通的引脚被分到两个网络：{_net(a)} 上的 {here[0]}；{_net(b)} 上的 {here[1]}",
+                           sorted(pins)))
+    for net, pins in shorted.items():
+        out.append(Finding("shorted", f"{_net(net)} 把本不相连的引脚连到了一起：{listing(pins)}", sorted(pins)))
+    for net, pins in reconnected.items():
+        out.append(Finding("reconnected", f"有一边断开的连接在 {_net(net)} 上又连上了：{listing(pins)}", sorted(pins)))
+    for net, pins in met.items():
+        out.append(Finding("joined", f"两边各自新建了同名网络 {net}，合并后相连：{listing(pins)}", sorted(pins), fatal=False))
+
+    # 3. 网络名
+    renamed, clash = defaultdict(list), defaultdict(list)
+    for pin, (b, o, t, m) in present.items():
+        want = _three_way(b, o, t) if None not in (o, t) else (o if t is None else t)
+        if want is None:
+            clash[o, t].append(pin)
+        elif want != m and (_named(want) or _named(m)):
+            renamed[want, m].append(pin)
+    for (o, t), pins in clash.items():
+        if _named(o) or _named(t):
+            out.append(Finding("both-changed", f"两边把同一个引脚接到了不同网络：ours 接 {_net(o)}，theirs 接 {_net(t)}：{listing(pins)}", pins))
+    for (want, m), pins in renamed.items():
+        out.append(Finding("net-name", f"网络应为 {_net(want)}，合并结果是 {_net(m)}：{listing(pins)}", pins))
+    return out
+
+
+def _excused(states, expected, i, j, old_nets) -> bool:
+    """一边把引脚 p 从网络 X 上摘走，另一边同时往 X 上接了 q：q 留在 X 上，p 不必跟 q 相连。
+
+    只有 p 去了「未连接」或基线里已有的别的网络，并且 q 仍然连着 X 上的其他老引脚时才成立。
+    p 去的是新名字时，可能是 X 被改名，分不清 q 该跟谁，不予豁免。
+    """
+    for p, q in ((i, j), (j, i)):
+        for side, other in ((OURS, THEIRS), (THEIRS, OURS)):
+            moved = states[p][BASE] is not None and states[p][side] not in (None, states[p][BASE])
+            if not moved or states[q][side] not in (None, states[q][BASE]):
+                continue
+            if states[p][other] != states[q][other]:
+                continue        # p、q 不是另一边接到一起的
+            target = states[p][side]
+            if not (target.startswith("未连接:") or _named(target) and target in old_nets):
+                continue
+            for k in range(len(states)):
+                if k in (p, q) or states[k][BASE] is None:
+                    continue
+                if (states[k][other] == states[q][other] and states[k][MERGED] == states[q][MERGED]
+                        and expected.get((min(k, q), max(k, q)))):
+                    return True
+    return False
+
+
+def _pair(a, b):
+    return (a, b) if a <= b else (b, a)
+
+
+def _net(token: str) -> str:
+    if token.startswith("未连接:"):
+        return "未连接"
+    return "自动命名的网络" if token.startswith("$") else f"网络 {token}"
+
+
+def compare_props(base: dict, ours: dict, theirs: dict, merged: dict, names: dict[str, str] | None = None) -> list[Finding]:
+    """器件属性（位号、阻值、封装等）按同样的三方规则核对。输入为 {唯一 ID: {属性名: 值}}。"""
+    names = names or {}
+    out = []
+    for comp, now in sorted(merged.items()):
+        b, o, t = (side.get(comp) for side in (base, ours, theirs))
+        if o is None and t is None:
+            continue        # 多出来的器件由引脚比较报告
+        for key in sorted({*now, *(o or {}), *(t or {})}):
+            x, y, z = ((side or {}).get(key) for side in (b, o, t))
+            if any(str(v or "").startswith("$") for v in (x, y, z, now.get(key))):
+                continue        # Channel ID 一类由编辑器按页内顺序自动编号，会随改动漂移
+            want = z if o is None else y if t is None else _three_way(x, y, z)
+            if want is None and y != z:
+                out.append(Finding("both-changed", f"两边把 {names.get(comp, comp)} 的 {key} 改成了不同的值：{y}、{z}"))
+            elif want != now.get(key):
+                out.append(Finding("property", f"{names.get(comp, comp)} 的 {key} 应为 {want}，合并结果是 {now.get(key)}"))
+    return out
+
+
+def desync(schematic: Netlist, pcb: Netlist) -> dict[Pin, str]:
+    """原理图与 PCB 对不上的引脚（引脚号 * 表示整个器件只在一边）。"""
+    out = {}
+    for comp in sorted({*schematic, *pcb}):
+        if comp not in pcb or comp not in schematic:
+            out[comp, "*"] = "只在原理图上" if comp in schematic else "只在 PCB 上"
+            continue
+        a, b = schematic[comp], pcb[comp]
+        for pin in sorted({*a, *b}):
+            x, y = a.get(pin) or "", b.get(pin) or ""
+            if x != y:
+                out[comp, pin] = f"原理图 {x or '未连接'}，PCB {y or '未连接'}"
+    return out

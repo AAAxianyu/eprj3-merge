@@ -50,6 +50,17 @@ def validate(path: str | Path, lenient: bool = False, max_problems: int = 100000
     return call(*args)
 
 
+# CLI 的输出很长时，落在分块边界上的多字节字符会变成 U+FFFD（4.1.128 实测），
+# 所以让脚本把结果转成纯 ASCII 的 JSON 文本再返回
+ASCII_RESULT = """
+const __value = await (async () => {
+%s
+})();
+return JSON.stringify(__value === undefined ? null : __value)
+  .replace(/[\\u007f-\\uffff]/g, c => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+"""
+
+
 class Session:
     def __init__(self, sid: str):
         self.sid = sid
@@ -59,7 +70,7 @@ class Session:
         cmd = ["invoke", "--session", self.sid, "--timeout", str(timeout_ms), "--code-file", "-"]
         if args is not None:
             cmd += ["--args", json.dumps(args, ensure_ascii=False)]
-        return call(*cmd, stdin=code, timeout=timeout_ms / 1000 + 30)
+        return json.loads(call(*cmd, stdin=ASCII_RESULT % code, timeout=timeout_ms / 1000 + 30))
 
     def retry(self, code: str, args: dict | None = None, tries: int = 10, wait: float = 1.0):
         """读取类调用：结果为空就重试（打开工程后的第一次读取可能返回空）。"""

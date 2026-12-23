@@ -1,0 +1,166 @@
+"""在一次性副本上用官方 CLI 打开工程，取回网表、DRC、飞线，并记录打开前后文件有没有变。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import eda
+from .netcompare import Netlist
+from .project import Project
+from .records import Record
+
+LIST = """
+await eda.dmt_Project.waitForReady();
+const pcbs = await eda.dmt_Pcb.getAllPcbsInfo(), schs = await eda.dmt_Schematic.getAllSchematicsInfo();
+if (!(pcbs && pcbs.length) && !(schs && schs.length)) return null;
+return {pcbs: (pcbs || []).map(p => p.uuid),
+        schs: (schs || []).map(s => ({uuid: s.uuid, pages: (s.page || []).map(g => g.uuid)}))};
+"""
+OPEN = """
+const tab = await eda.dmt_EditorControl.openDocument(__CLI__.args.uuid);
+return tab && await eda.dmt_EditorControl.waitForDocumentReady(tab, 60000) ? tab : null;
+"""
+SCHEMATIC = """
+await eda.sch_Document.waitForAllDocsConsistent({timeoutMs: 30000});
+const file = await eda.sch_ManufactureData.getNetlistFile('netlist', 'JLCEDA');
+const text = file ? await file.text() : '';
+if (!text) return null;
+const drc = await eda.sch_Drc.check(true, false, true);
+return {netlist: text, drc: Array.isArray(drc) ? drc : []};
+"""
+CLOSE = "return await eda.dmt_EditorControl.closeDocument(__CLI__.args.tab);"
+# 同时开着几块 PCB 时 getNetlist 返回数组，所以读完一块就关掉它
+PCB = """
+const text = await eda.pcb_Net.getNetlist();
+if (typeof text !== 'string' || !text) return null;
+const drc = await eda.pcb_Drc.checkDetailed();
+const lines = [];
+let cursor;
+do {
+  const page = await eda.pcb_Document.getRatlines(cursor ? {cursor, limit: 200} : {limit: 200});
+  lines.push(...page.items.map(r => [r.net, r.startId, r.endId]));
+  cursor = page.hasMore ? page.nextCursor : null;
+} while (cursor);
+return {netlist: text, violations: drc.violations || [], total: drc.totalCount, ratlines: lines};
+"""
+REPOUR = """
+await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+return (await eda.pcb_Document.save()) ? 'ok' : null;
+"""
+
+
+@dataclass
+class Observation:
+    schematics: dict[str, Netlist] = field(default_factory=dict)    # 原理图 uuid -> 网表
+    pcbs: dict[str, Netlist] = field(default_factory=dict)          # PCB uuid -> 网表
+    names: dict[str, str] = field(default_factory=dict)             # 唯一 ID -> 位号
+    props: dict[str, dict] = field(default_factory=dict)            # 原理图或 PCB uuid -> {唯一 ID: 器件属性}
+    pcb_drc: dict[str, Counter] = field(default_factory=dict)       # PCB uuid -> {违例键: 次数}
+    pcb_drc_items: dict[str, dict] = field(default_factory=dict)    # PCB uuid -> {违例键: 原始条目}
+    sch_drc: dict[str, Counter] = field(default_factory=dict)
+    ratlines: dict[str, Counter] = field(default_factory=dict)      # PCB uuid -> {网络: 飞线数}
+    changed_on_open: list[str] = field(default_factory=list)
+
+
+def _netlist(text: str, names: dict, props: dict) -> Netlist:
+    out = {}
+    for key, comp in (json.loads(text).get("components") or {}).items():
+        props[key] = {k: v for k, v in (comp.get("props") or {}).items() if k != "Unique ID"}
+        names[key] = props[key].get("Designator") or key
+        out[key] = {str(pin.get("number") or n): pin.get("net") or "" for n, pin in (comp.get("pinInfoMap") or {}).items()}
+    return out
+
+
+def _fill_owner(project: Project) -> dict[str, str]:
+    """铺铜填充块 id -> 所属铺铜 id。填充块每次重铺都换 id，违例要归到铺铜上才能比较。"""
+    out = {}
+    for src in project.sources.values():
+        for doc in src.documents:
+            if doc.doc_type == "PCB":
+                for rec in doc.live().values():
+                    if rec.type == "POURED":
+                        for part in rec.fields.get("pourFill") or []:
+                            out[part.get("id")] = "铺铜:" + str(json.loads(rec.id)[1])
+    return out
+
+
+def violation_key(item: dict, fills: dict) -> tuple:
+    objects = sorted((fills.get(item.get(o)) or item.get(o) or "", item.get(o + "Type") or "") for o in ("obj1", "obj2"))
+    return (item.get("errorType"), item.get("ruleName"), tuple(item.get("layerIds") or ()), *objects)
+
+
+def observe(project: Project, pages: set[str] = frozenset()) -> Observation:
+    """pages 是要逐一打开的图页；编辑器只在打开图页时才会改写重复的位号。"""
+    out = Observation()
+    fills = _fill_owner(project)
+    with tempfile.TemporaryDirectory(prefix="eprj3-merge-") as tmp:
+        root = Path(tmp) / "project"
+        project.save(root)
+        with eda.session(root / project.index_name) as session:
+            listing = session.retry(LIST)
+            for sch in listing["schs"]:
+                for page in [p for p in sch["pages"] if p in pages] or sch["pages"][:1]:
+                    session.retry(OPEN, {"uuid": page})
+                if sch["pages"]:
+                    got = session.retry(SCHEMATIC)
+                    out.schematics[sch["uuid"]] = _netlist(got["netlist"], out.names, out.props.setdefault(sch["uuid"], {}))
+                    out.sch_drc[sch["uuid"]] = Counter(
+                        json.dumps({k: v for k, v in e.items() if k != "globalIndex"}, ensure_ascii=False, sort_keys=True)
+                        for e in got["drc"] if e.get("type") != "warn")
+            for uuid in listing["pcbs"]:
+                tab = session.retry(OPEN, {"uuid": uuid})
+                got = session.retry(PCB)
+                session.run(CLOSE, {"tab": tab})
+                if len(got["violations"]) != got["total"]:
+                    raise eda.EdaError(f"DRC 明细不完整：{len(got['violations'])}/{got['total']}")
+                out.pcbs[uuid] = _netlist(got["netlist"], out.names, out.props.setdefault(uuid, {}))
+                # 每条飞线的两端都会再报一次「未连接」，由谁代表一片铜并不固定；这类只按飞线数比较
+                ends = {end for _, *pair in got["ratlines"] for end in pair}
+                keys = [(violation_key(v, fills), v) for v in got["violations"]
+                        if not (v.get("errorType") == "No Connection" and v.get("obj1") in ends)]
+                out.pcb_drc[uuid] = Counter(k for k, _ in keys)
+                out.pcb_drc_items[uuid] = dict(keys)
+                out.ratlines[uuid] = Counter(net for net, *_ in got["ratlines"])
+        after = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        before = project.files()
+        out.changed_on_open = sorted(k for k in {*before, *after} if before.get(k) != after.get(k))
+    return out
+
+
+def repour(project: Project, rels: list[str]) -> None:
+    """用编辑器重铺指定 PCB 的铜，只取回 POURED 记录，其余一律不动。"""
+    targets = {(rel, doc.uuid): doc for rel in rels for doc in project.sources[rel].documents if doc.doc_type == "PCB"}
+    with tempfile.TemporaryDirectory(prefix="eprj3-merge-") as tmp:
+        root = Path(tmp) / "project"
+        project.save(root)
+        with eda.session(root / project.index_name) as session:
+            session.retry(LIST)
+            for _, uuid in targets:
+                tab = session.retry(OPEN, {"uuid": uuid})
+                session.retry(REPOUR, tries=3)
+                session.run(CLOSE, {"tab": tab})
+        saved = Project.load(root)
+    for (rel, uuid), doc in targets.items():
+        fresh = {i: _stable_fill_ids(r) for i, r in saved.sources[rel].by_key()[doc.key].live().items() if r.type == "POURED"}
+        records = []
+        for rec in doc.records:
+            if rec.type == "POURED":
+                new = fresh.pop(rec.id, None)
+                rec = rec.replace(body=new.body if new else None) if rec.id in doc.live() else rec
+            records.append(rec)
+        top = doc.max_ticket()
+        records += [r.replace(ticket=top + n) for n, r in enumerate(fresh.values(), 1)]
+        doc.records[:] = records
+
+
+def _stable_fill_ids(rec: Record) -> Record:
+    """编辑器给每块填充随机 id；换成由内容算出的 id，同样的输入才有逐字节相同的输出。"""
+    fills = []
+    for n, part in enumerate(rec.body.get("pourFill") or []):
+        text = f"{rec.id}#{n}#" + json.dumps({k: v for k, v in part.items() if k != "id"}, sort_keys=True)
+        fills.append({**part, "id": hashlib.sha256(text.encode()).hexdigest()[:16]})
+    return rec.replace(body={**rec.body, "pourFill": fills})
