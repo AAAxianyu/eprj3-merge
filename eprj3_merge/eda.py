@@ -1,0 +1,82 @@
+"""官方 CLI 的薄封装：格式校验、无界面会话、在会话里执行脚本。
+
+只关闭自己打开的会话；不登录、不切换运行模式、不停止客户端。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
+
+
+class EdaError(RuntimeError):
+    pass
+
+
+def locate() -> str:
+    """客户端可执行文件：环境变量 LCEDA_CLI > PATH > macOS 默认安装位置。"""
+    for cand in (os.environ.get("LCEDA_CLI"), shutil.which("lceda-pro"), shutil.which("easyeda-pro")):
+        if cand:
+            return cand
+    if sys.platform == "darwin" and Path(MAC_CLI).exists():
+        return MAC_CLI
+    raise EdaError("找不到嘉立创EDA专业版客户端，请用环境变量 LCEDA_CLI 指定可执行文件")
+
+
+def call(*args: str, stdin: str | None = None, timeout: float = 180):
+    """执行一条 CLI 命令，返回 value；ok 不为真时抛 EdaError。"""
+    proc = subprocess.run([locate(), *args], input=stdin, capture_output=True,
+                          encoding="utf-8", timeout=timeout)
+    try:
+        reply = json.loads(proc.stdout)
+    except ValueError:
+        raise EdaError(f"CLI 没有返回 JSON：{(proc.stdout or proc.stderr)[:300]}") from None
+    if not reply.get("ok"):
+        raise EdaError(json.dumps(reply.get("error"), ensure_ascii=False))
+    return reply.get("value")
+
+
+def validate(path: str | Path, lenient: bool = False, max_problems: int = 100000) -> dict:
+    args = ["format", "validate", "--file", str(path), "--max-problems", str(max_problems)]
+    if lenient:
+        args += ["--lenient", "true"]
+    return call(*args)
+
+
+class Session:
+    def __init__(self, sid: str):
+        self.sid = sid
+
+    def run(self, code: str, args: dict | None = None, timeout_ms: int = 120000):
+        """在会话里执行一段异步函数体，返回它的返回值。"""
+        cmd = ["invoke", "--session", self.sid, "--timeout", str(timeout_ms), "--code-file", "-"]
+        if args is not None:
+            cmd += ["--args", json.dumps(args, ensure_ascii=False)]
+        return call(*cmd, stdin=code, timeout=timeout_ms / 1000 + 30)
+
+    def retry(self, code: str, args: dict | None = None, tries: int = 10, wait: float = 1.0):
+        """读取类调用：结果为空就重试（打开工程后的第一次读取可能返回空）。"""
+        for _ in range(tries):
+            value = self.run(code, args)
+            if value:
+                return value
+            time.sleep(wait)
+        raise EdaError("读取一直为空")
+
+
+@contextmanager
+def session(index_file: str | Path):
+    """无界面打开一个工程，退出时销毁这个会话。"""
+    value = call("open", "--path", str(Path(index_file).resolve()), "--headless", "true")
+    sid = value["sessionId"]
+    try:
+        yield Session(sid)
+    finally:
+        call("session", "close", "--session", sid, "--destroy", "true")

@@ -1,0 +1,31 @@
+[
+  {
+    "name": "gps_tracker",
+    "url": "https://github.com/Enter-tainer/gps_tracker.git",
+    "commit": "801fceab2e90c82bc683e0b4b1f1c8b3dfb5adc9",
+    "path": "hardware/pcb/nrf52840 gps tracker",
+    "bad_payloads": 1,
+    "license": "CERN-OHL-S-2.0（硬件部分）"
+  },
+  {
+    "name": "Ruri-Passport",
+    "url": "https://github.com/realRurichan/Ruri-Passport.git",
+    "commit": "597a2dae0b01b576fe478048f82239007c5ff1f2",
+    "path": "hardware/eda/Ruri-Passport-RevA",
+    "license": "CERN-OHL-S-2.0（硬件部分）"
+  },
+  {
+    "name": "optochess-v2",
+    "url": "https://github.com/linbing-wolf/optochess-v2.git",
+    "commit": "0b7201566e17079657862ab1f96077132516a645",
+    "path": "hardware/optochess-v2-r12",
+    "license": "MIT"
+  },
+  {
+    "name": "Ucb102",
+    "url": "https://github.com/wangjiarui007/Ucb102.git",
+    "commit": "b897f47bf21eb3add71b6e485570f9b0ff86bdda",
+    "path": "hardware/Ucb102_RevA",
+    "license": "MIT"
+  }
+]

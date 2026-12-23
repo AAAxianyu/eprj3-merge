@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eprj3-merge"
+description = "嘉立创EDA .eprj3 工程的并行改动合并工具"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+eprj3-merge = "eprj3_merge.cli:main"
+
+[tool.setuptools]
+packages = ["eprj3_merge"]
+
+[tool.setuptools.dynamic]
+version = { attr = "eprj3_merge.__version__" }
