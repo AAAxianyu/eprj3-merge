@@ -153,6 +153,11 @@ class OneCommand(GitCase):
         self.assertEqual(self.merge(), 2)
         self.assertEqual(self.state(), before)
 
+    def test_unwritable_report_does_not_change_the_outcome(self):
+        self.fork("both-add")
+        self.assertEqual(self.merge("other", "--no-verify", "--json", str(self.tmp)), 0, self.said)
+        self.assertIn("报告没有写成", self.said)
+
     def test_fast_forward(self):
         self.put(cases.Edit("base").project)
         self.commit("基线")
@@ -305,6 +310,16 @@ class Strategy(GitCase):
         self.assertEqual((after[:4], {k: v[0] for k, v in after[4].items()}), ((head, index, status, leftovers), contents))
         self.assertEqual(self.strategy("-X", f"resolve={self.decide({found: 'theirs'})}"), 0, self.said)
         self.assertEqual(tags(self.merged(), P2)["R3"]["Name"].fields["value"], "4.7k")
+
+    def test_a_crash_is_not_taken_for_a_conflict(self):
+        """策略自己出错时不能返回 1：git 会停在合并到一半，接着一次提交就丢了对方的改动。"""
+        self.fork("both-add")
+        wrapper = self.tmp / "bin" / "git-merge-eprj3"
+        wrapper.write_bytes(wrapper.read_bytes().replace(b"from eprj3_merge.cli import strategy;", b"from eprj3_merge.cli import strategy, gitrepo; gitrepo.plan = None;"))
+        before = self.state()
+        self.assertEqual(self.strategy(), 2)
+        self.assertIn("TypeError", self.said)
+        self.assertEqual(self.state()[:4], before[:4])
 
     def test_unfinished_work_is_kept(self):
         self.fork("both-add", base={"说明": "a", "暂存": "a"})

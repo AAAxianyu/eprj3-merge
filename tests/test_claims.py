@@ -239,6 +239,14 @@ class InGit(GitCase):
         self.assertEqual(self.git("merge", "-s", "eprj3", "-X", "no-verify", "乙", ok=False), 2)       # 策略也认分支名
         self.assertIn("乙（theirs）修改了它", self.said)
 
+    def test_fast_forward_is_checked_too(self):
+        self.begin()
+        self.git("reset", "-q", "--hard", "HEAD~1")         # main 退回分叉点，没有新提交
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.merge("乙", "--no-verify"), 1, self.said)
+        self.assertEqual(self.git("merge", "-s", "eprj3", "--no-ff", "-X", "no-verify", "乙", ok=False), 2, self.said)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
     def test_no_names_means_no_check_but_says_so(self):
         self.begin(name="别的分支")
         self.assertEqual(self.merge("别的分支", "--no-verify"), 0, self.said)

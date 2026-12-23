@@ -50,6 +50,8 @@ git merge -s eprj3 -X resolve=resolve.json -X renumber 对方分支
 
 有冲突或复验不过时，Git 会恢复到合并之前，退出码不是 0，提示「Merge with strategy eprj3 failed」。这里不会像文本合并那样停在合并到一半：冲突没有写进文件，停下来的话，接着一个 `git commit` 就会把对方的改动悄悄丢掉。
 
+当前分支没有新提交时，Git 会直接快进，不调用策略，也就不检查认领范围；加上 `--no-ff` 就会检查。
+
 不需要也不建议把它设成默认策略；本工具不改任何 Git 配置。
 
 ## 没有测过的和做不到的

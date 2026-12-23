@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from collections import Counter
 from pathlib import Path
 
@@ -133,9 +134,12 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
 
 
 def show(report: dict, args) -> None:
-    if args.json:
-        Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(output.as_text(report))
+    if args.json:
+        try:
+            Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:          # 合并已经有了结果，退出码照旧
+            print(f"报告没有写成：{exc}", file=sys.stderr)
 
 
 def cmd_merge(args) -> int:
@@ -237,10 +241,10 @@ def cmd_git_merge(args) -> int:
     repo.check_clean()
     ours, theirs = repo.commit("HEAD"), repo.commit(args.branch)
     base = repo.merge_base(ours, theirs, args.base)
-    guess_names(repo, base, args, repo.branch(), args.branch)
     if base == theirs:
         print(f"当前分支已经包含 {args.branch}，没有要合并的。")
         return OK
+    guess_names(repo, base, args, repo.branch(), args.branch)
     code, status, report, tree = merge_commits(repo, (base, ours, theirs), ("共同基线", "当前分支", args.branch), args)
     if code == OK:
         ahead = base == ours and tree == repo.text("rev-parse", theirs + "^{tree}")
@@ -294,7 +298,9 @@ def strategy(argv: list[str] | None = None) -> int:
         return 0 if code == OK else 2
     except (FormatError, BadDecision, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
-        return 2
+    except Exception:       # 不能让解释器以 1 退出，git 会当成有冲突，停在合并到一半
+        traceback.print_exc()
+    return 2
 
 
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:
