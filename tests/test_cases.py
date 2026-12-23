@@ -19,8 +19,9 @@ from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites, _without_id   # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
+from eprj3_merge.resolve import settle                          # noqa: E402
 from eprj3_merge.semantics import channels, check, parts        # noqa: E402
-from eprj3_merge.verify import _designators, check_drc, check_untouched, verify     # noqa: E402
+from eprj3_merge.verify import _designators, _locate, check_drc, check_untouched, verify     # noqa: E402
 
 
 def merge(name, **options):
@@ -78,7 +79,7 @@ class Offline(unittest.TestCase):
 
 
 class SemanticConflicts(unittest.TestCase):
-    """docs/semantic-conflicts.md 里的六类：在合并阶段拦下的在这里查，留给复验的在 tests/editor/ 里查。"""
+    """docs/semantic-conflicts.md 里的各类：在合并阶段拦下的在这里查，留给复验的在 tests/editor/ 里查。"""
 
     MERGE_STAGE = {
         "same-field": ("field", "R3 的 Name", "value"),
@@ -90,6 +91,14 @@ class SemanticConflicts(unittest.TestCase):
         "pin-two-nets": ("field", "导线 (740,600)-(780,600) 的网络名", "value"),
         "renamed-net": ("reference", "网络 MID", "net"),
         "renamed-label": ("reference", "网络 MID", "net"),
+        "joined-nets": ("net-join", "网络 SENSE", "net"),
+        "joined-nets-pcb": ("net-join", "网络 SENSE", "net"),
+        "stacked-parts": ("placement", "器件 R3 和 D1", None),
+        "moved-rotated": ("field", "器件 R4", "x,y,angle,layerId"),
+        "moved-flipped": ("field", "器件 R4", "x,y,angle,layerId"),
+        "removed-label": ("reference", "网络 MID", "net"),
+        "two-defaults": ("rule-default", "设计规则 TRACK 的默认规则", None),
+        "dropped-rule": ("reference", "设计规则 TRACK copperThickness2oz", "rule:TRACK"),
         "same-id": ("both-added", "走线 GND 层1 (100,850)-(200,850)", None),
         "crossing": ("overlap", "顶层 (630, 360)", None),
     }
@@ -122,7 +131,7 @@ class SemanticConflicts(unittest.TestCase):
         self.assertEqual(self.rename(1).conflicts, [])
 
     def test_left_to_the_editor(self):
-        self.assertEqual({n for n, c in cases.CASES.items() if c.expect == "rejected"}, {"pin-two-wires", "too-close", "split-net"})
+        self.assertEqual({n for n, c in cases.CASES.items() if c.expect == "rejected"}, {"pin-two-wires", "too-close", "split-net", "swapped-footprint", "pour-edge", "pin-moved"})
 
     def test_same_new_net_asks_for_confirmation(self):
         result = merge("same-new-net")
@@ -135,12 +144,123 @@ class SemanticConflicts(unittest.TestCase):
         c, = result.conflicts
         self.assertEqual((c.kind, c.what, result.confirm), ("same-new-net", "网络 SCL", []))
 
+    def test_two_existing_nets_given_the_same_new_name(self):
+        """基线里的 MID 和 OUT 互不相干，两边各把一个改名为 SENSE：按名字一连就并成了一个网络，不能只提示。"""
+        c, = merge("joined-nets").conflicts
+        self.assertEqual((c.where, c.data["old_nets"], c.choices), ("原理图", ["MID", "OUT"], ("accept",)))
+        self.assertIn("ours 把 MID 整个改了名；theirs 把 OUT 整个改了名", c.detail)
+        self.assertEqual([c.where for c in merge("joined-nets-pcb").conflicts], ["PCB", "原理图"])
+
+    def join(self, ours, theirs):
+        """ours、theirs 是要改名的 [(图页, 器件, 引脚)]，都改成 SENSE。返回 (冲突, 需要确认)。"""
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        for edit, pins in zip(edits[1:], (ours, theirs)):
+            for rel, part, pin in pins:
+                edit.set(rel, edit.wire_of(rel, part, pin), value="SENSE")
+        projects = [e.project for e in edits]
+        result = check(merge_projects(*projects), *projects)
+        return [c.kind for c in result.conflicts], [c.kind for c in result.confirm]
+
+    def test_which_pins_count_as_two_existing_nets(self):
+        r1, r4 = (cases.P1, "R1", 2), (cases.P2, "R4", 2)       # 分别在 MID、OUT 上
+        self.assertEqual(self.join([r1], [r4]), (["net-join"], []))
+        self.assertEqual(self.join([r1, r4], [r1]), ([], []))                                   # ours 自己就把两个网络连上了
+        self.assertEqual(self.join([r1, r4], [(cases.P1, "R1", 1)]), (["net-join"], []))        # 第三个网络 VIN 是合并才连上的
+        self.assertEqual(self.join([(cases.P1, "R1", 1)], [(cases.P2, "R4", 1)]), ([], ["same-new-net"]))   # 原来就都在 VIN 上
+
     def test_attribute_change_on_a_track_of_a_deleted_part_is_allowed(self):
         result = merge("deleted-widened")
         self.assertEqual(result.conflicts, [])
         note, = result.notes
         self.assertIn("R2", note)
         self.assertIn("悬空", note)
+
+
+class DesignRules(unittest.TestCase):
+    """两边各改一处规则，合起来规则之间对不上。DRC 查不出来，因为它就是按这些规则查的。"""
+
+    def merge(self, *changes):
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        for e, change in zip(edits[1:], changes):
+            change(e)
+        projects = [e.project for e in edits]
+        return projects, settle(*projects)[0]
+
+    def defaults(self, project):
+        return [json.loads(r.id)[2] for r in project.sources[cases.PCB].documents[-1].live().values()
+                if r.type == "RULE" and r.fields["ruleState"] == "DEFAULT" and json.loads(r.id)[1] == "TRACK"]
+
+    def test_decision_picks_the_default_and_keeps_both_rules(self):
+        copies = cases.CASES["two-defaults"].build()
+        c, = settle(*copies)[0].conflicts
+        for take, name in (("ours", "copperThickness2oz"), ("theirs", "wide"), ("base", "copperThickness1oz")):
+            with self.subTest(take):
+                result = settle(*copies, {c.id: take})[0]
+                self.assertEqual((result.conflicts, self.defaults(result.project)), ([], [name]))
+                self.assertIn('["RULE","TRACK","wide"]', result.project.sources[cases.PCB].documents[-1].live())
+
+    def test_one_side_or_the_same_choice(self):
+        pick = cases._default_rule("copperThickness2oz")
+        for theirs in (lambda e: None, pick):
+            result = self.merge(pick, theirs)[1]
+            self.assertEqual((result.conflicts, self.defaults(result.project)), ([], ["copperThickness2oz"]))
+
+    def test_two_defaults_already_in_one_copy(self):
+        def both(e):
+            e.set(cases.PCB, next(r for r in e.find(cases.PCB, "RULE") if json.loads(r.id)[1:] == ["TRACK", "copperThickness2oz"]), ruleState="DEFAULT")
+        self.assertEqual(self.merge(both, lambda e: e.via("GND", 300, 850))[1].conflicts, [])
+
+    def test_dropped_rule_can_only_be_resolved_by_giving_up_the_choice(self):
+        copies = cases.CASES["dropped-rule"].build()
+        c, = settle(*copies)[0].conflicts
+        self.assertEqual(c.choices, ("ours",))
+        self.assertIn("theirs 的改动", c.detail)
+        result = settle(*copies, {c.id: "ours"})[0]
+        self.assertEqual(result.conflicts, [])
+        self.assertFalse([r for r in result.project.sources[cases.PCB].documents[-1].live().values() if r.type == "RULE_SELECTOR"])
+
+    def test_selector_that_never_resolved_is_left_alone(self):
+        """公开工程里就有：长度公差的选择器写着 ["default", null]，工程里没有叫 default 的规则。"""
+        old = lambda e: e.add(cases.PCB, "RULE_SELECTOR", {"ruleOrder": 1, "ruleKeyValue": {"NET_LENGTH_TOLERANCE": ["default", None]},
+                                                           "copperValue": {}, "innerPlaneValue": {}}, '["RULE_SELECTOR",["NET",""]]')
+        self.assertEqual(self.merge(old, cases._drop_rule)[1].conflicts, [])
+
+
+class SameAdditions(unittest.TestCase):
+    def notes(self, ours, theirs):
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        ours(edits[1]), theirs(edits[2])
+        projects = [e.project for e in edits]
+        result = check(merge_projects(*projects), *projects)
+        self.assertEqual(result.conflicts, [])
+        return [n for n in result.notes if "完全相同" in n]
+
+    def test_identical_tracks_are_mentioned(self):
+        """方向相反也算同一段；差一点就不是。"""
+        note, = merge("same-track").notes
+        self.assertIn("走线 GND 层1", note)
+        track = lambda *ends: lambda e: e.track("GND", *ends)
+        self.assertEqual(self.notes(track(100, 850, 200, 850), track(100, 850, 210, 850)), [])
+        self.assertEqual(self.notes(lambda e: (e.track("GND", 100, 850, 200, 850), e.track("GND", 100, 850, 200, 850)), track(100, 900, 200, 900)), [])
+
+    def test_identical_vias_count_once_each(self):
+        note, = self.notes(cases._ground_pair(100), cases._ground_pair(100))
+        self.assertIn("过孔 GND", note)
+        self.assertEqual(note.count("GND"), 3)
+
+
+class Violations(unittest.TestCase):
+    def test_pads_are_named_by_part_and_pin(self):
+        """DRC 用「器件标识 + 封装里的焊盘标识」指代焊盘，报告要写成人看得懂的位号和引脚。"""
+        result = merge_projects(*cases.CASES["swapped-footprint"].build())
+        doc = result.project.sources[cases.PCB].documents[-1]
+        rid = {name: tag.fields["parentId"] for name, tag in ((n, a["Designator"]) for n, a in tags(result.project, cases.PCB).items())}
+        item = {"errorType": "Safe Spacing", "obj1": rid["R3"] + "e1", "obj1Type": "Hole", "obj2": rid["D1"] + "e2", "obj2Type": "SMD Pad"}
+        a, b = _locate(item, doc.uuid, result, {})["objects"]
+        self.assertEqual((a["what"], a["from"]), ("两边都改过的 器件 R3 的 1 脚的孔", "both"))       # 甲换封装，乙挪位置
+        self.assertEqual((b["what"], b["from"]), ("原有的 器件 D1 的 2 脚的焊盘", None))
+        unknown, = _locate({"obj1": "0123456789abcdefzz", "obj1Type": "Hole"}, doc.uuid, result, {})["objects"]
+        self.assertEqual((unknown["what"], unknown["from"]), ("Hole 0123456789abcdefzz", None))
 
 
 class NewPages(unittest.TestCase):
@@ -318,6 +438,8 @@ class CommandLine(CommandCase):
             code, text = self.run_case("separate")
         self.assertEqual(code, 4)
         self.assertIn("无法完成复验", text)
+        self.assertIn("LCEDA_CLI", text)
+        self.assertNotIn("再运行一次", text)       # 没有客户端，重跑也没用
         self.assertFalse((self.root / "out").exists())
 
     def test_foreign_output_directory_is_refused(self):
@@ -330,7 +452,7 @@ class CommandLine(CommandCase):
 class CrashedSession(CommandCase):
     """客户端会话崩溃时换新会话重做一次。这里用假的观测代替客户端。"""
 
-    def run_with(self, crashes, code="SESSION_DEAD"):
+    def run_with(self, crashes, code="SESSION_DEAD", options=()):
         left = [crashes]
         lock = threading.Lock()
 
@@ -343,7 +465,7 @@ class CrashedSession(CommandCase):
 
         fake = lambda *copies, **more: verify(*copies, observer=observer, **more)
         with mock.patch.object(cli, "verify", fake):
-            return self.run_case("separate")
+            return self.run_case("separate", *options)
 
     def test_one_crash_is_retried_and_reported(self):
         code, text = self.run_with(1)
@@ -360,6 +482,8 @@ class CrashedSession(CommandCase):
         code, text = self.run_with(100)
         self.assertEqual(code, 4)
         self.assertIn("重试一次后仍然失败", text)
+        self.assertIn("原样再运行一次", text)
+        self.assertIn("--timeout", text)
         self.assertFalse((self.root / "out").exists())
 
     def test_broken_reply_is_retried_like_a_crash(self):
@@ -377,6 +501,36 @@ class CrashedSession(CommandCase):
         code, text = self.run_with(1, "REQUEST_TIMEOUT")
         self.assertEqual(code, 0)
         self.assertIn("客户端没有响应，已重试一次", text)
+
+    def test_progress_goes_to_stderr_only(self):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            with mock.patch.object(contextlib, "redirect_stderr", lambda stream: contextlib.nullcontext()):
+                code, text = self.run_with(1)
+        self.assertEqual(code, 0)
+        for words in ("复验开始", "从头再来一次", "合并结果：编辑器已给出网表和 DRC", "（4/4）", "DRC 只看新增：通过"):
+            self.assertIn(words, said.getvalue())
+            self.assertNotIn(words, text)
+        self.assertEqual(json.loads(self.report.read_text(encoding="utf-8"))["tool_version"], cli.__version__)
+
+    def test_waiting_time_comes_from_the_option_or_the_environment(self):
+        self.addCleanup(setattr, eda, "timeout", eda.timeout)
+        for env, options, expected in (({}, (), 120), ({eda.TIMEOUT_VARIABLE: "300"}, (), 300), ({eda.TIMEOUT_VARIABLE: "300"}, ("--timeout", "45"), 45)):
+            with self.subTest(env=env, options=options), mock.patch.dict(os.environ, env):
+                shutil.rmtree(self.root / "out", ignore_errors=True)
+                self.assertEqual(self.run_with(0, options=options)[0], 0)
+                self.assertEqual(eda.timeout, expected)
+        for bad in ("0", "-5", "abc", "nan"):
+            with self.subTest(bad), mock.patch.dict(os.environ, {eda.TIMEOUT_VARIABLE: bad}), self.assertRaises(SystemExit) as caught:
+                self.run_with(0)
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_a_command_that_never_ends_counts_as_no_answer(self):
+        self.addCleanup(setattr, eda, "timeout", eda.timeout)
+        eda.timeout = -59.5         # 外层比客户端自己的超时多等 60 秒
+        with mock.patch.object(eda, "locate", lambda: sys.executable), self.assertRaises(eda.EdaError) as caught:
+            eda.call("-c", "import time; time.sleep(30)")
+        self.assertEqual(caught.exception.code, "REQUEST_TIMEOUT")
 
     def test_other_errors_are_not_retried(self):
         code, text = self.run_with(1, "INVALID_ARGUMENT")
@@ -563,7 +717,8 @@ class PlainGit(unittest.TestCase):
 
     def test_outcomes_match_the_readme_table(self):
         clean = {"separate", "deleted-pad", "deleted-widened", "same-designator", "same-new-net", "renamed-label", "crossing",
-                 "split-net"}
+                 "split-net", "joined-nets", "joined-nets-pcb", "removed-label", "dropped-rule",
+                 "pin-moved"}
         for name in cases.CASES:
             with self.subTest(name):
                 self.assertEqual(self.git_merge(name), 0 if name in clean else 1)

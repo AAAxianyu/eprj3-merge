@@ -36,20 +36,29 @@ class History(unittest.TestCase):
                         self.assertTrue(result.project.files() == y.files(), "与提交不同")
 
     def test_two_halves_of_a_commit_merge_back_into_it(self):
-        """允许的不同只有一种：真实提交里存的自动编号已经过期，合并时更新成了当前的。"""
-        stale = set()
+        """允许的不同只有一种：真实提交里存的自动编号已经过期，合并时更新成了当前的。
+
+        有 5 次要先在裁决文件里确认：模块架在小器件上方，以及两边把不同网络上的引脚接到了同一个新网络。真实提交确实是那样改的。"""
+        stale, asked = set(), {}
         for item in self.each_project():
             for before, after, x, y in replay.steps(item):
                 for mode in replay.MODES:
                     row = replay.replay(item["name"], before, after, x, y, mode)
                     if row["status"] != "不适用":
                         with self.subTest(f"{row['before']}→{row['after']} {mode}"):
-                            self.assertEqual((row["status"], row["index_equal"], row["others_equal"]), ("自动合并", True, True))
+                            self.assertEqual((row["index_equal"], row["others_equal"]), (True, True))
+                            self.assertNotEqual(row["status"], "冲突")
+                            if row["conflicts"]:
+                                asked[row["after"], mode] = {(c["kind"], c["what"].split("、")[0]) for c in row["conflicts"]}
                             self.assertIn(row["different_because"], (None, replay.STALE))
                             self.assertEqual(row["different_because"] is None, row["equal_records"] == row["changed_records"])
                             if row["different_because"]:
                                 stale.add(row["after"])
         self.assertLessEqual(stale, {"6a975b7", "f23b8e1", "3c5d649"})
+        module, spi = {("placement", "器件 J2 和 C1")}, {("net-join", "网络 LCD_MOSI")}
+        known = {("89019b8", "region"): module, ("89019b8", "mix"): {("placement", "器件 J2 和 C12")},
+                 ("ca42a40", "file"): spi, ("ca42a40", "region"): spi, ("70159da", "region"): spi}
+        self.assertEqual({k: v for k, v in asked.items() if known.get(k) != v}, {})
 
 
 def digest() -> str:

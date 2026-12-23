@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from . import __version__
 from .merge import Conflict, Result
 from .project import Project
 from .records import FormatError
@@ -74,6 +75,7 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
 def as_dict(result: Result, verification: Verification | None, status: str, exit_code: int, inputs: dict,
             argv: list[str]) -> dict:
     return {
+        "tool_version": __version__,
         "status": status,
         "exit_code": exit_code,
         "inputs": inputs,
@@ -114,9 +116,9 @@ def _value(value) -> str:
     return text if len(text) <= 80 else text[:77] + "…"
 
 
-SCOPE_TAKES = {"accept": "放行", "base": "不要，退回基线"}
-TAKES = {"ours": "取 ours", "theirs": "取 theirs", "base": "取基线，两边的改动都不要", "accept": "确认是同一个网络",
-         "stay": "新接的引脚留在原网络"}
+TAKES = {"ours": "取 ours", "theirs": "取 theirs", "base": "取基线，两边的改动都不要", "stay": "新接的引脚留在原网络",
+         ("same-new-net", "accept"): "确认是同一个网络", ("net-join", "accept"): "确认要把它们连起来", ("placement", "accept"): "确认就这样放",
+         ("scope", "accept"): "放行", ("scope", "base"): "不要，退回基线"}
 
 
 def as_text(report: dict) -> str:
@@ -163,7 +165,7 @@ def as_text(report: dict) -> str:
     if report["resolved"]:
         lines.append(f"\n按裁决文件处理 {len(report['resolved'])} 处：")
         for n, item in enumerate(report["resolved"], 1):
-            lines.append(f"  {n}. {item['what']}：{(SCOPE_TAKES if item['kind'] == 'scope' else TAKES)[item['take']]}（{item['id']}）")
+            lines.append(f"  {n}. {item['what']}：{TAKES.get((item['kind'], item['take'])) or TAKES[item['take']]}（{item['id']}）")
             lines.append(f"     {item['detail']}" + "".join(f"；{side} {_value(item[side])}" for side in ("base", "ours", "theirs") if side in item))
             if item["dropped"]:
                 lines.append(f"     放弃了：{'、'.join(item['dropped'][:8])}" + (f" 等 {len(item['dropped'])} 处" if len(item["dropped"]) > 8 else ""))

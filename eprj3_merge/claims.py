@@ -23,7 +23,8 @@ from .merge import MAIN_DOCS, OURS, STAMP_FIELDS, THEIRS, VIEW_FIELDS, VIEW_TYPE
 from .project import Project
 from .records import Document, FormatError, Record, dumps
 from .semantics import LIBRARY_KEYS, Part, pads, parts, pins
-from .space import _arc, _foot, copper, copper_layers, touching
+from .shapes import arc_points
+from .space import _foot, copper, copper_layers, touching
 
 CLAIMS = "eprj3-claims.json"
 OWN_FILES = (CLAIMS, "eprj3-merge.json")        # 本工具自己的设置文件，改它们算改设置；工程里别的附带文件不管
@@ -117,7 +118,7 @@ def _outline(path: list) -> list[list[tuple]]:
         numbers.append(float(token))
         if len(numbers) == 2:
             at = tuple(numbers)
-            line += _arc(*line[-1], *at, turn[0])[1:] if turn and line else [at]
+            line += arc_points(*line[-1], *at, turn[0])[1:] if turn and line else [at]
             numbers = []
             turn = [] if turn else None
     return [line] if line else []
@@ -133,7 +134,7 @@ def shape(rec: Record) -> list[list[tuple]]:
         ends = f["startX"], f["startY"], f["endX"], f["endY"]
         if number("referX", "referY"):          # 图页上的圆弧用经过的一点表示
             return [[ends[:2], (f["referX"], f["referY"]), ends[2:]]]
-        return [_arc(*ends, f["angle"]) if rec.type == "ARC" and number("angle") else [ends[:2], ends[2:]]]
+        return [arc_points(*ends, f["angle"]) if rec.type == "ARC" and number("angle") else [ends[:2], ends[2:]]]
     if isinstance(f.get("points"), list):
         return [[(p["x"], p["y"]) for p in f["points"]]]
     for key in ("controls", "coords"):          # 贝塞尔曲线、尺寸标注：x、y 依次排开

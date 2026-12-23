@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -73,6 +74,19 @@ class Edit:
 
     def via(self, net: str, x, y) -> None:
         self.add(PCB, "VIA", {**self.find(PCB, "VIA")[0].body, "netName": net, "centerX": x, "centerY": y})
+
+    def move(self, name: str, x, y, angle=0, layer=TOP) -> None:
+        """把 PCB 上正放在顶层的器件挪到 (x, y)、转过 angle、放到 layer，文字跟着走。写法照编辑器保存的（docs/format-notes.md）。"""
+        comp = self.part(PCB, name)
+        turn, flip = math.radians(angle), -1 if layer == BOTTOM else 1
+        for rec in attributes(self.doc(PCB).live())[comp.id].values():
+            at = {}
+            if rec.fields["x"] is not None:
+                dx, dy = rec.fields["x"] - comp.fields["x"], (rec.fields["y"] - comp.fields["y"]) * flip
+                at = {"x": round(x + dx * math.cos(turn) - dy * math.sin(turn), 4), "y": round(y + dx * math.sin(turn) + dy * math.cos(turn), 4)}
+            facing = {"layerId": 4, "angle": (180 - angle) % 360} if layer == BOTTOM else {"angle": angle}
+            self.set(PCB, rec, **at, **(facing if rec.fields["key"] != "Footprint" else {}))
+        self.set(PCB, comp, x=x, y=y, angle=angle, layerId=layer)
 
     def delete_part(self, name: str) -> None:
         comp = self.part(PCB, name)
@@ -213,11 +227,19 @@ def _ground_pair(x: int):
     return change
 
 
-def _rename_in_schematic(e: Edit):
-    for rel in (P1, P2):
-        for tag in e.find(rel, "ATTR", key="NET", value="MID"):
-            e.set(rel, tag, value="SENSE")
+def _rename_in_schematic(old: str, new: str):
+    def change(e: Edit):
+        for rel in (P1, P2):
+            for tag in e.find(rel, "ATTR", key="NET", value=old):
+                e.set(rel, tag, value=new)
+    return change
 
+
+def _rename_everywhere(old: str, new: str):
+    def change(e: Edit):
+        _rename_in_schematic(old, new)(e)
+        e.rename_net(old, new)
+    return change
 
 
 def _move_two_pins(e: Edit):
@@ -239,6 +261,16 @@ def _rewire(net: str, dy: int):
     return change
 
 
+def _onto_led_wire(e: Edit):
+    """第 2 页上把 R4 挪到 R3 右边，1 脚正好接上 LED_A 那根导线的末端；2 脚先空着。"""
+    part = e.part(P2, "R4")
+    dx = 280 - part.fields["x"]
+    for rec in attributes(e.doc(P2).live())[part.id].values():
+        if rec.fields.get("x") is not None:
+            e.set(P2, rec, x=rec.fields["x"] + dx)
+    e.set(P2, part, x=280)
+
+
 def _same_id(y: int):
     def change(e: Edit):
         e.add(PCB, "LINE", {**e.find(PCB, "LINE", netName="OUT")[0].body, "netName": "GND", "startX": 100, "startY": y,
@@ -256,8 +288,93 @@ def _track_rule(**limits):
     return change
 
 
+def _default_rule(name: str):
+    """把另一条导线规则设成默认；没有这条规则就照着现在的默认规则新建。"""
+    def change(e: Edit):
+        old, = [r for r in e.find(PCB, "RULE", ruleState="DEFAULT") if json.loads(r.id)[1] == "TRACK"]
+        rid = json.dumps(["RULE", "TRACK", name], ensure_ascii=False, separators=(",", ":"))
+        new = e.doc(PCB).live().get(rid)
+        e.set(PCB, old, ruleState="NORMAL")
+        if new:
+            e.set(PCB, new, ruleState="DEFAULT")
+        else:
+            e.add(PCB, "RULE", {**old.body, "ruleState": "DEFAULT"}, rid)
+    return change
+
+
+def _drop_rule(e: Edit):
+    e.delete(PCB, next(r for r in e.find(PCB, "RULE") if json.loads(r.id)[1:] == ["TRACK", "copperThickness2oz"]))
+
+
+def _choose_rule(e: Edit):
+    e.add(PCB, "RULE_SELECTOR", {"ruleOrder": 1, "ruleKeyValue": {"TRACK": "copperThickness2oz"}, "copperValue": {}, "innerPlaneValue": {}},
+          '["RULE_SELECTOR",["NET","VIN"]]')
+
+
 def _hide_value(e: Edit):
     e.set(P1, e.attr(P1, "J1", "Name"), valueVisible=False)
+
+
+def _beside(name: str, x: int):
+    """把 R3 或 D1 挪到 y=600，两侧的走线改过去。"""
+    def change(e: Edit):
+        e.move(name, x, 600)
+        led, = e.find(PCB, "LINE", netName="LED_A")
+        if name == "R3":
+            e.track("MID", 820, 700, x - 30, 600)
+            e.set(PCB, led, startX=x + 30, startY=600)
+        else:
+            e.set(PCB, led, endX=x - 30, endY=600)
+            e.set(PCB, e.find(PCB, "LINE", startX=1080, startY=700)[0], startX=x + 30, startY=600)
+    return change
+
+
+def _turn_r4(e: Edit):
+    e.move("R4", 850, 300, angle=90)
+    e.track("VIN", 820, 300, 850, 270)
+    e.track("OUT", 880, 300, 850, 330)
+
+
+def _flip_r4(e: Edit):
+    e.move("R4", 850, 300, layer=BOTTOM)
+    for net, x, pad in (("VIN", 780, 820), ("OUT", 920, 880)):
+        e.via(net, x, 300)
+        e.track(net, x, 300, pad, 300, BOTTOM)
+
+
+def _lower_r4(e: Edit):
+    e.move("R4", 850, 200)
+    e.track("VIN", 820, 300, 820, 200)
+    e.track("OUT", 880, 300, 880, 200)
+
+
+def _swap_footprint(e: Edit):
+    """R3 换成直插的封装（案例里只有排针那一种），原理图和 PCB 都改，走线接到新的焊盘上。"""
+    footprint = e.attr(PCB, "J1", "Footprint").fields["value"]
+    for rel in (P2, PCB):
+        e.set(rel, e.attr(rel, "R3", "Footprint"), value=footprint)
+    e.track("MID", 820, 700, 850, 750)
+    e.track("LED_A", 880, 700, 850, 650)
+
+
+def _lower_r3(e: Edit):
+    e.move("R3", 850, 600)
+    e.track("MID", 820, 700, 820, 600)
+    e.track("LED_A", 880, 700, 880, 600)
+
+
+def _flip_r2(e: Edit):
+    """R2 翻到底层。MID 从原来的走线上打过孔下去；GND 那一脚由底层铺铜接上。"""
+    e.move("R2", 600, 450, layer=BOTTOM)
+    e.via("MID", 570, 510)
+    e.track("MID", 570, 510, 570, 450, BOTTOM)
+
+
+def _lower_pour_edge(e: Edit):
+    """底层铺铜的上边从 975 收到 800。"""
+    pour, = e.find(PCB, "POUR")
+    text = json.dumps(pour.fields["path"])
+    e.set(PCB, pour, path=json.loads(text.replace("975", "800")))
 
 
 CASES = {
@@ -289,24 +406,45 @@ CASES = {
                       lambda e: (e.add_page("04_乙", "R6", "gge11"),
                                  e.place_resistor(1250, 850, "R6", "gge11", "$3I1", ("VIN", "MID"))), "merged"),
     "renamed-label": Case("甲在原理图上把 MID 改名为 SENSE，乙把 R4 的 1 脚从 VIN 改接到 MID",
-                          _rename_in_schematic, lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="MID"), "conflict"),
+                          _rename_in_schematic("MID", "SENSE"), lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="MID"), "conflict"),
     "pin-two-nets": Case("R4 的 1 脚，甲把那根导线的网络改成 MID，乙改成 LED_A",
                          lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="MID"),
                          lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="LED_A"), "conflict"),
     "pin-two-wires": Case("R4 的 1 脚，甲重画一根导线接到 MID，乙重画一根接到 LED_A",
                           _rewire("MID", 40), _rewire("LED_A", -40), "rejected"),
+    "pin-moved": Case("R4 的 1 脚，甲把那根导线的网络改成 MID，乙把 R4 挪到 LED_A 的导线末端上",
+                      lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="MID"), _onto_led_wire, "rejected"),
     "same-id": Case("两边各加一段走线，记录标识相同、位置不同", _same_id(850), _same_id(900), "conflict"),
     "same-new-net": Case("甲把 C1 的 1 脚接到新网络 SCL，乙把 R4 的 1 脚也接到新网络 SCL",
                          lambda e: e.set(P1, e.wire_of(P1, "C1", 1), value="SCL"),
                          lambda e: e.set(P2, e.wire_of(P2, "R4", 1), value="SCL"), "merged"),
+    "joined-nets": Case("甲在原理图上把 MID 改名为 SENSE，乙把 OUT 也改名为 SENSE",
+                        _rename_in_schematic("MID", "SENSE"), _rename_in_schematic("OUT", "SENSE"), "conflict"),
+    "joined-nets-pcb": Case("同上，但两边都已经同步到了 PCB",
+                            _rename_everywhere("MID", "SENSE"), _rename_everywhere("OUT", "SENSE"), "conflict"),
     "split-net": Case("甲把 VIN 上的 C1、R1 挪到新网络 VIN_SW，J1、R4 留下；乙把 R2 的 1 脚改接到 VIN",
                       _move_two_pins, lambda e: e.set(P1, e.wire_of(P1, "R2", 1), value="VIN"), "rejected"),
+    "stacked-parts": Case("甲把 R3、乙把 D1 各挪到空处并改好走线，两个器件的焊盘落在同一个位置，网络也相同",
+                          _beside("R3", 950), _beside("D1", 1010), "conflict"),
+    "moved-rotated": Case("同一个电阻，甲转 90 度，乙挪走，各自接好走线", _turn_r4, _lower_r4, "conflict"),
+    "moved-flipped": Case("同一个电阻，甲翻到底层，乙在顶层挪走，各自接好走线", _flip_r4, _lower_r4, "conflict"),
+    "flipped-away": Case("甲把 R2 翻到底层，乙在顶层 R2 原来的位置放一个新电阻，原理图也加上", _flip_r2,
+                         lambda e: (e.add_resistor(P1, 600, 450), e.place_resistor(600, 450)), "merged"),
+    "swapped-footprint": Case("同一个电阻，甲换成直插封装，乙挪走，各自接好走线", _swap_footprint, _lower_r3, "rejected"),
+    "removed-label": Case("甲在原理图上去掉 MID 的全部网络名，乙新放一个电阻接到 MID",
+                          _rename_in_schematic("MID", ""), lambda e: e.add_resistor(P1, 600, 450), "conflict"),
+    "pour-edge": Case("甲把底层铺铜的上边收到 y=800，乙在被让出来的地方加了一组 GND 过孔", _lower_pour_edge, _ground_pair(100), "rejected"),
+    "pour-and-via": Case("甲把底层铺铜的上边收到 y=800，乙在铺铜中间加了一个 MID 过孔", _lower_pour_edge,
+                         lambda e: (e.track("MID", 630, 600, 690, 600), e.via("MID", 690, 600)), "merged"),
     "deleted-widened": Case("甲删掉 R2，乙把原来接在 R2 上的走线加宽",
                             lambda e: e.delete_part("R2"),
                             lambda e: e.set(PCB, e.find(PCB, "LINE", endX=570, endY=450)[0], width=15), "merged"),
     "rule-limits": Case("同一条导线规则，甲把最小线宽改成 6，乙把最大线宽改成 60", _track_rule(stroMin=6), _track_rule(stroMax=60), "merged"),
     "rule-crossed": Case("同一条导线规则，甲把最小和默认线宽改成 20，乙把最大线宽改成 15",
                          _track_rule(stroMin=20, stroDef=20), _track_rule(stroMax=15), "conflict"),
+    "two-defaults": Case("导线规则，甲把 2oz 那条设成默认，乙新建一条并设成默认", _default_rule("copperThickness2oz"), _default_rule("wide"), "conflict"),
+    "dropped-rule": Case("甲删掉导线规则 copperThickness2oz，乙让网络 VIN 选用它", _drop_rule, _choose_rule, "conflict"),
+    "same-track": Case("两边各加了一段完全相同的走线", lambda e: e.track("GND", 100, 850, 200, 850), lambda e: e.track("GND", 200, 850, 100, 850), "merged"),
     "delete-modify": Case("甲删掉一段走线，乙改了它的线宽",
                           lambda e: e.delete(PCB, e.find(PCB, "LINE", netName="LED_A")[0]),
                           lambda e: e.set(PCB, e.find(PCB, "LINE", netName="LED_A")[0], width=15), "conflict"),

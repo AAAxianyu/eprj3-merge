@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import traceback
 from collections import Counter
 from pathlib import Path
@@ -79,8 +80,8 @@ def note_joined(result, verification, strict: bool) -> None:
             same_new_net(result, title, uuid, net, f"两边各自新建了同名网络 {net}，合并后按名字相连（{title}）", strict, [], pins)
 
 
-# 这两类可能要等编辑器给出网表才发现
-LATE = ("net-split", "same-new-net")
+# 这几类可能要等编辑器给出网表才发现
+LATE = ("net-split", "net-join", "same-new-net")
 
 
 def check_decisions(result: Result, verified: bool, args) -> None:
@@ -117,12 +118,15 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
         if result.stale_pours:
             result.notes.append("两边都动过铜，铺铜填充已过期，打开后需要重铺：" + "、".join(result.stale_pours))
         return OK, "**没有复验**", result, None
-    verification, retries = None, []
+    verification, retries, start = None, [], time.monotonic()
+    say = lambda text: print(f"[{time.monotonic() - start:5.1f} 秒] {text}", file=sys.stderr, flush=True)
+    eda.timeout = args.timeout
     try:
         if result.stale_pours:
-            eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries)
+            say("两边都动过铜，先用编辑器重铺：" + "、".join(result.stale_pours))
+            eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries, say)
             result.notes.append("两边都动过铜，已用编辑器重铺：" + "、".join(result.stale_pours))
-        verification = verify(base, ours, theirs, result, sides=sides)
+        verification = verify(base, ours, theirs, result, sides=sides, say=say)
         verification.retries[:0] = retries
         note_joined(result, verification, load_policy(result.project, args)["strict"])
         check_decisions(result, True, args)
@@ -130,6 +134,9 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
                         else (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "复验通过"))
         return code, status, result, verification
     except (eda.EdaError, OSError) as exc:
+        if getattr(exc, "code", None) != eda.NOT_FOUND:
+            result.notes.append("这不是冲突，也不是合并结果有问题，是客户端中途出了状况。原样再运行一次这条命令就行；"
+                                f"反复超时，就关掉一些占资源的程序，或者用 --timeout 加大等待时间（这次每一步最多等 {args.timeout:g} 秒）")
         return NO_CLIENT, f"无法完成复验：{exc}", result, verification
 
 
@@ -242,7 +249,7 @@ def cmd_scope(args) -> int:
     named = Path(args.claims).read_bytes() if args.claims else None
     found, notes = claims.check(base, {args.name: (copy, args.name)}, named, args.claims or claims.CLAIMS)
     if args.json:
-        report = {"status": "越界" if found else "没有越界", "exit_code": CONFLICT if found else OK, "base": start, "copy": str(args.copy), "person": args.name,
+        report = {"tool_version": __version__, "status": "越界" if found else "没有越界", "exit_code": CONFLICT if found else OK, "base": start, "copy": str(args.copy), "person": args.name,
                   "findings": [{"kind": c.kind, "where": c.where, "what": c.what, "detail": c.detail, **c.data} for c in found], "notes": notes}
         write_report(report, args)
     for n, c in enumerate(found, 1):
@@ -327,6 +334,16 @@ def strategy(argv: list[str] | None = None) -> int:
         return failed(exc)
 
 
+def seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 86400:
+        raise argparse.ArgumentTypeError(f"{text!r} 不是 1 到 86400 之间的秒数（环境变量 {eda.TIMEOUT_VARIABLE} 也一样）")
+    return value
+
+
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
     cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
@@ -335,6 +352,8 @@ def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--theirs-as", metavar="名字", help="theirs 是认领范围里的谁")
     cmd.add_argument("--claims", metavar="文件", help=f"认领范围文件，默认用基线工程里的 {claims.CLAIMS}")
     cmd.add_argument("--no-verify", action="store_true", help="不用编辑器复验，直接写出")
+    cmd.add_argument("--timeout", metavar="秒", type=seconds, default=os.environ.get(eda.TIMEOUT_VARIABLE) or eda.timeout,
+                     help=f"复验时客户端每一步最多等多久，默认 {eda.timeout:g}；也可以用环境变量 {eda.TIMEOUT_VARIABLE} 设置")
     cmd.add_argument("--json", metavar="文件", help="把机器可读的报告写到这个文件")
 
 
@@ -343,12 +362,12 @@ EXIT_CODES = """退出码：
   1  有冲突，没有写出
   2  参数或输入有误，或者程序出错，没有写出
   3  复验不通过，没有写出
-  4  客户端不可用或复验中断，没有写出"""
+  4  客户端不可用或复验中断，没有写出；中断的可以原样再运行一次"""
 
 
 def main(argv: list[str] | None = None) -> int:
     output.fix_console()
-    parser = argparse.ArgumentParser(prog="eprj3-merge", description="嘉立创EDA .eprj3 工程的并行改动合并工具（开发中）")
+    parser = argparse.ArgumentParser(prog="eprj3-merge", description="嘉立创EDA .eprj3 工程的并行改动合并工具")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(required=True, metavar="命令")
     for name, func in (("inspect", cmd_inspect), ("roundtrip", cmd_roundtrip)):

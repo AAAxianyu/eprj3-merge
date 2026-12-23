@@ -35,7 +35,8 @@ python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --the
 |---|---|---|
 | `ours`、`theirs` | 这一处以这一边为准，放弃另一边的改动 | 字段、记录、整份文件、库文档、走线相交等 |
 | `base` | 两边的改动都不要，恢复成基线 | 同上 |
-| `accept` | 确认是同一个网络 | 两边各自新建了同名网络 |
+| `accept` | 确认是同一个网络 | 两边各自新建了同名网络（`same-new-net`），两个已有的网络改成了同一个名字（`net-join`） |
+| `accept` | 确认就这样放 | 两边摆放的器件叠在一起（`placement`），例如模块有意架在小器件上方 |
 | `accept` | 放行 | 改到了自己的认领范围外面（`scope`，见 [claims.md](claims.md)） |
 | `stay` | 新接的引脚就该留在原网络 | 一边把引脚挪走、另一边往原网络上接新引脚 |
 | `follow` | 新接的引脚该跟去挪去的网络 | 同上。工具不会替你改接，文件里没有这样接就仍然不通过 |
@@ -44,6 +45,8 @@ python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --the
 
 - 位号重复只能写 `ours`：保留 ours 的位号，把 theirs 的改号，和 `--renumber` 对这一处的效果相同。
 - 一边删掉或改名、另一边又用到它（`reference`），只能写删掉或改名的那一边，意思是放弃另一边新接上来的那段连接。要保留新接的连接，得先在输入里改接。
+- 器件叠在一起（`placement`）或者摆成了不同的样子时取一边，只取器件的摆法和它的文字的位置，别的改动照常合并。只有落选的那一边才有的新器件整个去掉。落选的一边为它改过的走线不会跟着放弃，可能有一端悬空，报告里会提示。
+- 两条默认规则（`rule-default`）取一边，只定哪一条是默认，两条规则都留着。
 - 越界的改动（`scope`）写 `base` 时，只有越界的那一边在这个对象上退回基线，另一边对它的改动照常合并。
 - `choices` 是空的，裁决解决不了，例如两边新建的文件同名，要改其中一份输入。
 
@@ -54,7 +57,7 @@ python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --the
 - **裁决不放松检查。** 取 ours、theirs、base 的做法，是把落选的一边在这一处改成与选中的一致，再从头合并，后面的检查和复验照常。例如两段走线相交时只取一边，另一边被放弃的那一段可能让网络断开，复验会报多了飞线，仍然不写出。
 - **对象整个取舍。** 一边删掉器件、另一边改了它，取改了的那一边时，器件的属性和焊盘网络一起恢复；取删掉的那一边时一起删除。同一个器件有几处冲突，裁决一处就够。
 - **互相矛盾就拒绝。** 例如一段走线和对方两段走线都相交，一条裁决要留下它，另一条要放弃它，退出码是 2。
-- **可以分几次写。** 没有裁决的冲突照旧报出来。`net-split` 一类要等复验才发现的，会在复验那一步给出标识。
+- **可以分几次写。** 没有裁决的冲突照旧报出来。`net-split`、`net-join` 有时要等复验才发现，会在复验那一步给出标识。
 - 报告里单列「按裁决文件处理」一节，写明每一处取了什么、放弃了哪些改动。
 
 ## 冲突的种类
@@ -70,7 +73,10 @@ JSON 报告里 `conflicts` 和 `confirm` 的每一条都有 `id`、`kind`、`whe
 | `designator` | 位号重复 | 改号命令见 `renumber_command` |
 | `reference` | 用到了另一边已经删掉或改名的东西 | `record`、`field` |
 | `overlap` | 两边的走线或过孔在同一层碰到一起，网络不同 | `layers`、`x`、`y`、`nets`、`records`、`from` |
+| `placement` | 两边各自摆放的器件叠在一起 | `touching`（`pads` 或 `outlines`）、`designators`、`records`、`from`、`places`（每一对的层、坐标和焊盘） |
+| `rule-default` | 同一类设计规则合出来不是一条默认 | `rule`、`defaults` |
 | `net-split` | 一边把几个引脚一起挪到新网络，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚 | `net`、`new_net`、`moved_by`、`moved`、`attached_by`、`attached`；`listed` 说明列的是引脚还是标签 |
+| `net-join` | 两边把基线里不同的网络改成了同一个新名字 | `net`、`old_nets`、`scope`、`pins`。`pins` 同下 |
 | `same-new-net` | 两边各自新建了同名网络 | `net`、`places`、`pins`。`pins` 要等编辑器给出网表，没有复验时是 `null` |
 | `scope` | 改到了自己的认领范围外面 | `side`、`person`、`owners`（属于谁，空的是没有人认领）、`at`（坐标，设置和整份文档是 `null`）、`page` |
 | `outside` | Git 仓库里，工程目录以外的文件两边都改了 | |

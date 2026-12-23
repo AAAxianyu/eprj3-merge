@@ -16,7 +16,10 @@ from pathlib import Path
 MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 
-BROKEN_REPLY = "BROKEN_REPLY"       # 输出不是完整的 JSON，这个代码是我们自己定的
+# 这几个代码是我们自己定的：找不到客户端；输出不是完整的 JSON
+NOT_FOUND, BROKEN_REPLY = "NOT_FOUND", "BROKEN_REPLY"
+TIMEOUT_VARIABLE = "EPRJ3_MERGE_TIMEOUT"
+timeout = 120.0                     # 客户端执行一步最多等多少秒；命令行的 --timeout 会改它
 # 一个会话崩溃时，同时开着的另一个会话有时会卡住不回应，直到超时
 RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整"}
 
@@ -34,13 +37,17 @@ def locate() -> str:
             return cand
     if sys.platform == "darwin" and Path(MAC_CLI).exists():
         return MAC_CLI
-    raise EdaError("找不到嘉立创EDA专业版客户端，请用环境变量 LCEDA_CLI 指定可执行文件")
+    raise EdaError("找不到嘉立创EDA专业版客户端，请用环境变量 LCEDA_CLI 指定可执行文件", NOT_FOUND)
 
 
-def call(*args: str, stdin: str | None = None, timeout: float = 180):
+def call(*args: str, stdin: str | None = None):
     """执行一条 CLI 命令，返回 value；ok 不为真时抛 EdaError。"""
-    proc = subprocess.run([locate(), *args], input=stdin, capture_output=True,
-                          encoding="utf-8", timeout=timeout)
+    try:                # 多等一会儿：客户端自己先报超时，能说清是哪一步
+        proc = subprocess.run([locate(), *args], input=stdin, capture_output=True, encoding="utf-8", timeout=timeout + 60)
+    except FileNotFoundError:
+        raise EdaError(f"找不到客户端 {locate()}，请检查环境变量 LCEDA_CLI", NOT_FOUND) from None
+    except subprocess.TimeoutExpired:
+        raise EdaError(f"客户端命令 {' '.join(args[:2])} 等了 {timeout + 60:g} 秒没有结束", "REQUEST_TIMEOUT") from None
     try:
         reply = json.loads(proc.stdout)
     except ValueError:
@@ -75,12 +82,12 @@ class Session:
     def __init__(self, sid: str):
         self.sid = sid
 
-    def run(self, code: str, args: dict | None = None, timeout_ms: int = 120000):
+    def run(self, code: str, args: dict | None = None):
         """在会话里执行一段异步函数体，返回它的返回值。"""
-        cmd = ["invoke", "--session", self.sid, "--timeout", str(timeout_ms), "--code-file", "-"]
+        cmd = ["invoke", "--session", self.sid, "--timeout", str(round(timeout * 1000)), "--code-file", "-"]
         if args is not None:
             cmd += ["--args", json.dumps(args, ensure_ascii=False)]
-        return json.loads(call(*cmd, stdin=ASCII_RESULT % code, timeout=timeout_ms / 1000 + 30))
+        return json.loads(call(*cmd, stdin=ASCII_RESULT % code))
 
     def retry(self, code: str, args: dict | None = None, tries: int = 10, wait: float = 1.0):
         """读取类调用：结果为空就重试（打开工程后的第一次读取可能返回空）。"""
@@ -106,7 +113,7 @@ def session(index_file: str | Path):
     call("session", "close", "--session", sid, "--destroy", "true")
 
 
-def retry_crashed(work, what: str, log: list[str]):
+def retry_crashed(work, what: str, log: list[str], say=lambda text: None):
     """客户端的会话进程崩溃、没有响应，或者输出不完整时，重做一次；再失败就报错。work 必须每次都从全新的副本开始。"""
     try:
         return work()
@@ -114,6 +121,7 @@ def retry_crashed(work, what: str, log: list[str]):
         if exc.code not in RETRY:
             raise
         log.append(f"{what}时{RETRY[exc.code]}，已重试一次")
+        say(f"{what}时{RETRY[exc.code]}，从头再来一次")
         try:
             return work()
         except EdaError as again:

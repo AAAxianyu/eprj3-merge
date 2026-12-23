@@ -16,10 +16,53 @@ from test_git import GitCase                                    # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.claims import CLAIMS                           # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
-from eprj3_merge.observe import observe                         # noqa: E402
+from eprj3_merge.observe import LIST, observe                   # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
 from eprj3_merge.verify import verify                           # noqa: E402
+
+
+# 在编辑器里改动并保存用的脚本，只用公开的扩展接口
+EDITING = """
+const {pages, old, new: now} = __CLI__.args;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function open(uuid) {
+  const tab = await eda.dmt_EditorControl.openDocument(uuid);
+  if (!tab || !await eda.dmt_EditorControl.waitForDocumentReady(tab, 60000)) throw new Error('打不开 ' + uuid);
+  await eda.dmt_EditorControl.activateDocument(tab);
+}
+async function until(read) {
+  for (let i = 0; i < 20; i++) {
+    const got = await read();
+    if (got && got.length) return got;
+    await sleep(500);
+  }
+  throw new Error('一直读不到');
+}
+"""
+MOVE = """
+await open(pages[0]);
+const [part] = await until(async () => (await eda.pcb_PrimitiveComponent.getAll() || []).filter(c => c.getState_Designator() === old));
+await eda.pcb_PrimitiveComponent.modify(part.getState_PrimitiveId(), now);
+await sleep(1000);
+if (!await eda.pcb_Document.save()) throw new Error('没有保存');
+await sleep(1500);
+return true;
+"""
+RENAME = """
+let count = 0;
+for (const page of pages) {
+  await open(page);
+  const wires = await until(async () => (await eda.sch_PrimitiveWire.getAll() || []).filter(w => w.getState_Net() === old));
+  for (const wire of wires) {
+    await eda.sch_PrimitiveWire.modify(wire.getState_PrimitiveId(), {net: now});
+    count++;
+  }
+  if (!await eda.sch_Document.save()) throw new Error('没有保存');
+  await sleep(1500);
+}
+return count;
+"""
 
 
 def sessions() -> set[str]:
@@ -43,6 +86,11 @@ class Editor(CommandCase):
     def failed(self, report) -> list[str]:
         self.assertIsNotNone(report["verification"], report["status"])      # 退出码 4：没有做成复验，写出原因
         return [c["name"] for c in report["verification"]["checks"] if not c["ok"]]
+
+    def fresh(self):
+        """同一个测试里换一个用例之前，换一个空目录。"""
+        self.root = self.root / "下一个"
+        self.root.mkdir()
 
     def test_sample_project_is_clean(self):
         """案例工程本身：格式校验通过，原样打开不会被改写，没有 DRC 违例。"""
@@ -162,6 +210,34 @@ class Editor(CommandCase):
         """间距不足但没有相交：合并阶段不报，DRC 拦下，并指出两段走线各来自哪一边。"""
         self.rejected("too-close", "DRC 只看新增", "Safe Spacing", "间距 0.076 mm", "ours 改过的 走线 GND", "theirs 改过的 走线 OUT", "顶层")
 
+    def test_moved_parts_and_pours(self):
+        """器件换封装、换层、挪到别的导线上，铺铜改边框：该拦的在复验拦下，该合的合并。"""
+        self.rejected("swapped-footprint", "DRC 只看新增", "两边都改过的 器件 R3 的 1 脚", "Safe Spacing")
+        self.fresh()
+        self.rejected("pour-edge", "DRC 只看新增", "网络 GND 多了 1 条飞线")
+        self.fresh()
+        self.rejected("pin-moved", "逐网络引脚比较", "两边把同一个引脚接到了不同网络", "R4.1")
+        for name in ("flipped-away", "pour-and-via", "same-track"):
+            with self.subTest(name):
+                self.fresh()
+                code, text, report = self.merge(name)
+                self.assertEqual((code, self.failed(report)), (0, []), text)
+
+    def test_parts_flipped_by_us_and_by_the_editor_are_stored_alike(self):
+        """用例里翻面、旋转是脚本写的；和编辑器自己改、自己保存的逐项对照。"""
+        base = Project.load(cases.BASE)
+        base.save(self.root / "ours")
+        board = next(d.uuid for d in base.sources[cases.PCB].documents if d.doc_type == "PCB")
+        for name, layer, angle in (("R2", 2, 0), ("D1", 1, 90), ("R4", 2, 90)):
+            self.in_editor("ours", MOVE, pages=[board], old=name, new={"layer": layer, "rotation": angle})
+        edit = cases.Edit("ours")
+        edit.move("R2", 600, 450, 0, 2), edit.move("D1", 1050, 700, 90), edit.move("R4", 850, 300, 90, 2)
+        saved = Project.load(self.root / "ours")
+        for name in ("R2", "D1", "R4"):
+            with self.subTest(name):
+                pick = lambda tag: {k: tag.fields[k] for k in ("x", "y", "angle", "layerId")}
+                self.assertEqual(*(pick(tags(p, cases.PCB)[name]["Designator"]) for p in (saved, edit.project)))
+
     def test_split_net_needs_a_decision(self):
         """一边拆网络、另一边往原网络上接新引脚：默认不通过；写明留在原网络后通过；写成跟去新网络时仍不通过。"""
         code, text, report = self.merge("split-net")
@@ -185,7 +261,9 @@ class Editor(CommandCase):
     def test_decided_conflicts_are_still_verified(self):
         """裁决之后其余检查照常。crossing 取 ours 只放弃了乙的那一段斜线，和它相邻的一段还是改过的，网络断开，照样拦下。"""
         decided = {("crossing", "ours"): ["DRC 只看新增"], ("crossing", "theirs"): [], ("same-field", "theirs"): [], ("same-field", "base"): [],
-                   ("renamed-label", "ours"): [], ("deleted-pad", "ours"): [], ("same-designator", "ours"): []}
+                   ("renamed-label", "ours"): [], ("deleted-pad", "ours"): [], ("same-designator", "ours"): [],
+                   # 叠在一起也确认放行：五项全过，说明这一类只有合并阶段看得见
+                   ("stacked-parts", "accept"): [], ("moved-rotated", "ours"): [], ("two-defaults", "theirs"): []}
         for (name, take), bad in decided.items():
             with self.subTest(name=name, take=take):
                 self.root = self.root.parent / f"{self.root.name}-{name}-{take}"
@@ -210,6 +288,49 @@ class Editor(CommandCase):
         text = " ".join(p for c in seen.checks for p in c.problems)
         self.assertIn("R4.1", text)
         self.assertIn("SENSE", text)
+
+    def test_second_line_catches_joined_nets_on_its_own(self):
+        """两个已有网络改成同名。跳过合并阶段的检查，复验单独拦下，不靠多出来的飞线；裁决过的放行。"""
+        for name, places in (("joined-nets", ["原理图"]), ("joined-nets-pcb", ["原理图", "PCB"])):
+            with self.subTest(name):
+                copies = cases.CASES[name].build()
+                merged = merge_projects(*copies)
+                seen = verify(*copies, merged)
+                self.assertIn("逐网络引脚比较", [c.name for c in seen.checks if not c.ok])
+                self.assertEqual([(c.kind, c.where, c.data["old_nets"]) for c in merged.conflicts], [("net-join", p, ["MID", "OUT"]) for p in places])
+                self.assertEqual({c.id for c in merged.conflicts}, {c.id for c in settle(*copies)[0].conflicts})
+                self.assertEqual(sorted(merged.conflicts[0].data["pins"]), ["C2.1", "J2.1", "R1.2", "R2.1", "R3.1", "R4.2"])
+
+    def test_joined_nets_after_a_decision(self):
+        self.run_case("joined-nets", "--no-verify")
+        found = json.loads(self.report.read_text(encoding="utf-8"))["conflicts"]
+        file = self.root / "裁决.json"
+        file.write_text(json.dumps({c["id"]: "accept" for c in found}), encoding="utf-8")
+        code, text, report = self.merge("joined-nets", "--resolve", str(file))
+        self.assertEqual((code, self.failed(report)), (0, []), text)
+        self.assertEqual([r["pins"] is not None for r in report["resolved"]], [True])
+
+    def in_editor(self, side, code, **args):
+        """在编辑器里打开一份工程副本，执行 code 并保存。"""
+        with eda.session(next((self.root / side).glob("*.eprj3"))) as session:
+            session.retry(LIST)
+            return session.run(EDITING + code, args)
+
+    def test_nets_renamed_in_the_editor(self):
+        """同一种改名，两边都在编辑器里做并保存：导线的记录由编辑器自己写。"""
+        base = Project.load(cases.BASE)
+        for side in ("base", "ours", "theirs"):
+            base.save(self.root / side)
+        pages = {rel: next(d.uuid for d in base.sources[rel].documents if d.doc_type == "SCH_PAGE") for rel in (cases.P1, cases.P2)}
+        self.assertEqual(self.in_editor("ours", RENAME, pages=list(pages.values()), old="MID", new="SENSE"), 4)
+        self.assertEqual(self.in_editor("theirs", RENAME, pages=[pages[cases.P2]], old="OUT", new="SENSE"), 2)
+        copies = [Project.load(self.root / side) for side in ("base", "ours", "theirs")]
+        c, = settle(*copies)[0].conflicts
+        self.assertEqual((c.kind, c.data["old_nets"]), ("net-join", ["MID", "OUT"]))
+        merged = merge_projects(*copies)
+        seen = verify(*copies, merged)
+        self.assertEqual([c.name for c in seen.checks if not c.ok], ["逐网络引脚比较"])
+        self.assertEqual([x.id for x in merged.conflicts], [c.id])
 
     def test_same_new_net_lists_the_joined_pins(self):
         code, text, report = self.merge("same-new-net")

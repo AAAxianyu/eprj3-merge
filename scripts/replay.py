@@ -617,6 +617,8 @@ def editor_differences(merged, real) -> list[str]:
 OWN = "真实提交自己打开时就会被编辑器这样改写，网表随之改变"
 HALF = "提交前的工程或拆出来的一半里有重复或缺失的唯一 ID，编辑器打开时临时编了新的，几份对不上"
 FOLLOW = "一边把网络上的几个引脚一起挪走，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚，分不清该跟谁，按规则拒绝"
+JOINED = "两边把提交前属于不同网络的引脚接到了同一个新网络，按规则拒绝"
+ACCEPTED = {"net-join": "accept", "placement": "accept"}        # 默认拦下、真实提交确实就是这样的，照实在裁决文件里确认
 TOGETHER = "同一处改动的两部分分到了两边，合起来才是完整的连接"
 WHY = {"打开时的改写只看新增": OWN,
        "原理图与 PCB 同步": "真实提交自己就不同步，两半各自看不出来",
@@ -678,7 +680,7 @@ def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]
         elif f.kind == "broken" and not old & set(f.pins):
             out.append(TOGETHER)        # 都是这次提交新放的引脚：一半里连着，加上另一半的改动又分开了
         else:
-            out.append({"net-split": FOLLOW, "shorted": TOGETHER, "reconnected": TOGETHER, "net-name": TOGETHER}.get(f.kind, "待查：" + f.text))
+            out.append({"net-split": FOLLOW, "net-join": JOINED, "shorted": TOGETHER, "reconnected": TOGETHER, "net-name": TOGETHER}.get(f.kind, "待查：" + f.text))
     return list(dict.fromkeys(out))
 
 
@@ -700,11 +702,14 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
         return {**row, "status": "不适用", "reason": halves}
     ours, theirs = halves
     result, _ = settle(x, ours, theirs)
+    asked = [{"kind": c.kind, "where": c.where, "what": c.what, "detail": c.detail} for c in result.conflicts]
+    takes = {c.id: ACCEPTED[c.kind] for c in result.conflicts if c.kind in ACCEPTED}
+    if takes:
+        result, _ = settle(x, ours, theirs, takes)
     diff = compare(x, y, result.project)
     row |= {
         "ours_records": compare(x, ours, x).changed, "theirs_records": compare(x, theirs, x).changed,
-        "status": "冲突" if result.conflicts else "自动合并",
-        "conflicts": [{"kind": c.kind, "where": c.where, "what": c.what, "detail": c.detail} for c in result.conflicts],
+        "status": "冲突" if result.conflicts else "确认后合并" if asked else "自动合并", "conflicts": asked,
         "renames": result.renames, "confirm": [c.detail for c in result.confirm],
         "changed_records": diff.changed, "equal_records": diff.equal, "index_equal": diff.index_equal,
         "others_equal": diff.others_equal, "bytes_equal": diff.bytes_equal,
@@ -722,9 +727,9 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
                 seen.checks, [x, ours, theirs, result.project], [observer(p, ()) for p in (x, ours, theirs, result.project, y)])
             row["problems"] = {c.name: c.problems for c in seen.checks if not c.ok}
             row["retries"] = seen.retries
-            if FOLLOW in row["reasons"]:
-                # 合并结果和真实提交一样，新接的引脚确实留在原网络：照实写进裁决文件，再复验一次
-                stay = {c.id: "stay" for c in result.conflicts if c.kind == "net-split"}
+            if {FOLLOW, JOINED} & set(row["reasons"]):
+                # 合并结果和真实提交一样，新接的引脚确实留在原网络、两个网络确实连了起来：照实写进裁决文件，再复验一次
+                stay = takes | {c.id: {"net-split": "stay", **ACCEPTED}[c.kind] for c in result.conflicts if c.kind in ("net-split", *ACCEPTED)}
                 again, _ = settle(x, ours, theirs, stay)
                 again.project = result.project
                 row["verified_after_stay"] = verify(x, ours, theirs, again, observer).ok
@@ -736,18 +741,19 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
 
 
 def table(rows: list[dict]) -> str:
-    lines = ["| 工程 | 拆法 | 步数 | 可拆 | 自动合并 | 冲突 | 改动记录 | 与真实提交一致 | 整份逐字节一致 | 编辑器所见与真实提交相同 | 复验通过 |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| 工程 | 拆法 | 步数 | 可拆 | 自动合并 | 确认后合并 | 冲突 | 改动记录 | 与真实提交一致 | 整份逐字节一致 | 编辑器所见与真实提交相同 | 复验通过 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name in [*dict.fromkeys(r["project"] for r in rows), None]:
         for mode in dict.fromkeys(r["mode"] for r in rows):
             mine = [r for r in rows if name in (None, r["project"]) and r["mode"] == mode]
             done = [r for r in mine if r["status"] != "不适用"]
-            merged = [r for r in done if r["status"] == "自动合并"]
+            merged = [r for r in done if r["status"] != "冲突"]
+            alone = sum(r["status"] == "自动合并" for r in merged)
             changed, equal = (sum(r[k] for r in merged) for k in ("changed_records", "equal_records"))
             tried = [r for r in merged if "verified" in r]
             share = lambda hit: f"{sum(map(bool, map(hit, tried)))}/{len(tried)}" if tried else "未测"
             lines.append("| " + " | ".join(map(str, (
-                name or "合计", mode, len(mine), len(done), len(merged), len(done) - len(merged), changed,
+                name or "合计", mode, len(mine), len(done), alone, len(merged) - alone, len(done) - len(merged), changed,
                 f"{equal / changed:.2%}" if changed else "–", sum(r["bytes_equal"] for r in merged),
                 share(lambda r: r.get("editor_differences") == []), share(lambda r: r["verified"])))) + " |")
     return "\n".join(lines)
@@ -801,7 +807,7 @@ def main() -> int:
     causes = Counter((r["mode"], why) for r in rows for why in r.get("reasons") or ())
     late = [r for r in rows if "verified_after_stay" in r]
     if late:
-        print("\n按规则拒绝、实际正确的合并（一边拆网络、另一边接新引脚）；在裁决文件里写明新引脚留在原网络之后：")
+        print("\n复验时按规则拒绝、实际正确的合并（一边拆网络、另一边接新引脚，或者两个网络连到了一起）；在裁决文件里照实写明之后：")
         for mode in dict.fromkeys(r["mode"] for r in late):
             mine = [r for r in late if r["mode"] == mode]
             print(f"  {mode}：{len(mine)} 步，其中 {sum(r['verified_after_stay'] for r in mine)} 步复验通过，其余还有别的原因")
@@ -810,7 +816,7 @@ def main() -> int:
         for (mode, why), n in sorted(causes.items(), key=lambda c: (MODES.index(c[0][0]), -c[1])):
             print(f"  {mode}：{why}，{n} 步")
     for row in rows:
-        if row["status"] == "冲突" or row.get("differences") or row.get("index_equal") is False or not row.get("verified", True) or row.get("editor_differences"):
+        if row["status"] in ("冲突", "确认后合并") or row.get("differences") or row.get("index_equal") is False or not row.get("verified", True) or row.get("editor_differences"):
             print(f"\n{row['project']} {row['before']}→{row['after']} {row['mode']}：{row['status']}，"
                   f"{row['equal_records']}/{row['changed_records']}，索引{'一致' if row['index_equal'] else '不同'}")
             for c in row["conflicts"][:5]:

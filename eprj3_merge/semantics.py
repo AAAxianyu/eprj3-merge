@@ -1,4 +1,4 @@
-"""合并后的离线检查：位号与唯一 ID 相撞、悬空引用、过期的铺铜填充。
+"""合并后的离线检查：位号与唯一 ID 相撞、悬空引用、网络改名和并网、默认规则、过期的铺铜填充。
 
 只报合并新引入的问题；某一份副本里原本就有的，不算在合并头上。
 """
@@ -11,10 +11,10 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from . import space
-from .merge import COUPLED, MAIN_DOCS, OURS, THEIRS, VIEW_TYPES, Conflict, Result, attributes, change, label
+from . import placement, space
+from .merge import COUPLED, MAIN_DOCS, OURS, SIDES, THEIRS, VIEW_TYPES, Conflict, Result, attributes, change, label
 from .project import Project
-from .records import Document, Record, SourceFile
+from .records import Document, Record, SourceFile, dumps
 
 # 改了不影响铜皮形状的记录
 NOT_COPPER = VIEW_TYPES | {"META", "ATTR", "NET", "STRING", "CANVAS", "LAYER", "LAYER_PHYS", "SILK_OPTS", "D3_ATTRIBUTE",
@@ -270,6 +270,21 @@ def _dangling(src: SourceFile, doc: Document) -> dict[tuple, str]:
                 out[rid, "owner"] = owner
         if rec.type == "ATTR" and body.get("key") in LIBRARY_KEYS and body.get("value") and body["value"] not in libraries:
             out[rid, body["key"]] = body["value"]
+        if rec.type == "RULE_SELECTOR":
+            for kind, name in _chosen_rules(rec):
+                if dumps(["RULE", kind, name]) not in live:
+                    out[rid, f"rule:{kind}"] = name
+    return out
+
+
+def _chosen_rules(rec: Record) -> list[tuple[str, str]]:
+    """规则选择器给它管的对象选了哪些规则：[(规则类型, 规则名)]。网络长度公差的值是 [规则名, 目标网络]。"""
+    out = []
+    for table in ("ruleKeyValue", "copperValue", "innerPlaneValue"):
+        for kind, name in (rec.fields.get(table) or {}).items():
+            name = name[0] if isinstance(name, list) and name else name
+            if isinstance(name, str) and name:
+                out.append((kind, name))
     return out
 
 
@@ -297,6 +312,12 @@ def check_references(result: Result, base: Project, ours: Project, theirs: Proje
                     new = _renamed_to(target, lives, 1 if other == OURS else 2)
                     what, why = f"网络 {target}", f"{user} 用到了网络 {target}（{names}），{other} 已经把它" + (f"改名为 {new}" if new else "删除")
                     hint = f"让 {user} 改用 {new or '现有网络'} 后重新合并"
+                elif kind.startswith("rule:"):
+                    at = dumps(["RULE", kind[5:], target])
+                    if len(lives) == 3 and at in lives[0] and (at in lives[1]) != (at in lives[2]):     # 选择器两边都改过时，看规则是谁删的
+                        user, other = (OURS, THEIRS) if at in lives[1] else (THEIRS, OURS)
+                    what, why = f"设计规则 {kind[5:]} {target}", f"{names}选的是 {target}（{user} 的改动），{other} 已经把这条规则删除或改名"
+                    hint = f"让 {user} 改选现有的规则后重新合并"
                 elif kind in LIBRARY_KEYS:
                     what, why = f"{LIBRARY_KEYS[kind]} {target}", f"{names} 引用的{LIBRARY_KEYS[kind]}不在文件里"
                 else:
@@ -306,6 +327,55 @@ def check_references(result: Result, base: Project, ours: Project, theirs: Proje
                 result.conflicts.append(Conflict(
                     "reference", rel, what, why, record=rids[0], field=kind, hint=hint, choices=(other,) if other in (OURS, THEIRS) else (),
                     target=("records", tuple((rel, doc.key, r) for r in rids)), evidence=[live[r].payload for r in rids]))
+
+
+def check_default_rules(result: Result, ours: Project, theirs: Project) -> None:
+    """同一类设计规则只能有一条是默认的。两边各把不同的规则设成默认，合起来就有两条，编辑器按哪条查说不准。"""
+    def defaults(doc: Document) -> dict[str, list[str]]:
+        out = defaultdict(list)
+        for rid, rec in doc.live().items():
+            if rec.type == "RULE":
+                out[json.loads(rid)[1]] += [rid] if rec.fields.get("ruleState") == "DEFAULT" else []
+        return out
+
+    for rel, src in result.project.sources.items():
+        for doc in src.documents:
+            olds = [p.sources[rel].by_key().get(doc.key) for p in (ours, theirs) if rel in p.sources]
+            if doc.doc_type not in MAIN_DOCS or len(olds) < 2 or None in olds:
+                continue
+            now, mine, other = map(defaults, (doc, *olds))
+            for kind, rids in now.items():
+                if len(rids) == 1 or len(mine.get(kind, ())) != 1 or len(other.get(kind, ())) != 1:
+                    continue
+                name = lambda rid: json.loads(rid)[2]
+                a, b = mine[kind][0], other[kind][0]
+                every = {i for d in (doc, *olds) for i, r in d.live().items() if r.type == "RULE" and json.loads(i)[1] == kind}
+                result.conflicts.append(Conflict(
+                    "rule-default", rel, f"设计规则 {kind} 的默认规则",
+                    f"ours 的默认规则是 {name(a)}，theirs 的是 {name(b)}，合并后" + (f"有 {len(rids)} 条默认规则：{'、'.join(map(name, rids))}" if rids else "没有默认规则"),
+                    ours=name(a), theirs=name(b), choices=SIDES, hint="同一类规则只能有一条默认，选定一条；另一条规则保留，只是不再是默认",
+                    target=("rule-default", rel, doc.key, tuple(sorted(every))), evidence=[a, b, *rids], data={"rule": kind, "defaults": [name(r) for r in rids]}))
+
+
+def find_same_additions(result: Result, base: Project) -> None:
+    """两边各画了一段一模一样的走线，或者各打了一个一样的过孔：连接没有错，但会叠成两份，提示一句。"""
+    for rel, src in result.project.sources.items():
+        for doc in src.documents:
+            if doc.doc_type != "PCB":
+                continue
+            old, live, drawn = _live_in(base, rel, doc.key), doc.live(), defaultdict(lambda: defaultdict(list))
+            for rid, rec in live.items():
+                side, f = result.origin.get((rel, doc.key, rid)), rec.fields
+                if side in (OURS, THEIRS) and rid not in old and rec.type in ("LINE", "ARC", "VIA"):
+                    ends = [[f.get("startX"), f.get("startY")], [f.get("endX"), f.get("endY")]]
+                    back = -1 if dumps(ends[0]) > dumps(ends[1]) else 1         # 从哪头画起不算不同
+                    shape = ([f.get(k) for k in ("centerX", "centerY", "holeDiameter", "viaDiameter")] if rec.type == "VIA"
+                             else [ends[::back], f.get("width"), f.get("layerId"), (f.get("angle") or 0) * back])
+                    drawn[dumps([rec.type, f.get("netName"), shape])][side].append(rid)
+            same = [sides[THEIRS][0] for sides in drawn.values() if len(sides) == 2]
+            if same:
+                names = "、".join(label(live[r], live) for r in same[:3]) + (f" 等 {len(same)} 处" if len(same) > 3 else "")
+                result.notes.append(f"两边各加了一份完全相同的{names}（{rel}），合并后重叠在一起。连接不受影响，可以在编辑器里删掉一份")
 
 
 def _renamed_to(net: str, lives: list, side: int) -> str | None:
@@ -439,7 +509,8 @@ def _label_name(project: Project, at: tuple) -> str | None:
 
 
 def find_same_new_nets(result: Result, base: Project, ours: Project, theirs: Project, strict: bool) -> None:
-    """两边各自新建了同名网络。按名字相连是 EDA 的规则，多半有意为之，但要让人看见。"""
+    """两边各自接出一个同名的新网络。按名字相连是 EDA 的规则，新接上去的引脚多半有意为之，列出来让人看见就行；
+    但如果两边接上去的在基线里是两个不同的网络，就是把两个已有的网络并成了一个，按冲突处理。"""
     def nets(project: Project) -> dict[tuple, dict]:
         out = {("原理图", sch): places for sch, places in net_labels(project).items()}
         for rel, src in project.sources.items():
@@ -450,6 +521,15 @@ def find_same_new_nets(result: Result, base: Project, ours: Project, theirs: Pro
                         for net in [rec.fields.get("padNet") or rec.fields.get("netName")] if _is_named(net)}
         return out
 
+    def came_from(scope: tuple, side: dict, net: str) -> dict[str, bool]:
+        """这一边叫 net 的地方在基线里属于哪些网络，以及那个网络是不是整个改成了 net。
+        PCB 只看焊盘：走线改接到别的网络，不等于两个网络相连。"""
+        moves = defaultdict(set)
+        for at, old in before.get(scope, {}).items():
+            if at in side and (scope[0] != "PCB" or at[2].startswith('["PAD_NET"')):
+                moves[old].add(side[at])
+        return {old: to == {net} for old, to in moves.items() if net in to}
+
     before, mine, other = nets(base), nets(ours), nets(theirs)
     for scope in sorted({*mine} & {*other}):
         old = set(before.get(scope, {}).values())
@@ -457,10 +537,43 @@ def find_same_new_nets(result: Result, base: Project, ours: Project, theirs: Pro
             a, b = ({at for at, name in side[scope].items() if name == net} for side in (mine, other))
             if not (a - b and b - a):
                 continue        # 两边做的是同一处改动
+            moved = {who: came_from(scope, side[scope], net) for who, side in ((OURS, mine), (THEIRS, other))}
+            joined = merged_nets(set(moved[OURS]), set(moved[THEIRS]))
+            if joined:
+                joined_nets(result, *scope, net, {who: {n: old[n] for n in joined if n in old} for who, old in moved.items()})
+                continue
             text = f"两边各自新建了同名网络 {net}，合并后按名字相连（{scope[0]}：ours {len(a)} 处，theirs {len(b)} 处）"
             places = [{"side": who, "file": rel, "record": rid, "what": _label_name(project, (rel, key, rid))}
                       for who, project, only in ((OURS, ours, a - b), (THEIRS, theirs, b - a)) for rel, key, rid in sorted(only)]
             same_new_net(result, scope[0], scope[1], net, text, strict, places, None)
+
+
+def merged_nets(ours: set, theirs: set) -> list:
+    """两边各把一些已有的网络改成同一个名字，哪些网络因此第一次连到一起。一边自己就连上的不算。"""
+    return sorted({n for a in ours for b in theirs if a != b and not {a, b} <= ours and not {a, b} <= theirs for n in (a, b)})
+
+
+def joined_nets(result: Result, title: str, uuid: str, net: str, sides: dict[str, dict[str, bool]], pins: list[str] | None = None) -> Conflict | None:
+    """基线里属于不同网络的引脚，两边各接到同一个新名字上。默认报冲突，裁决文件里写了 accept 才放行；放行时返回 None。
+    sides 是 {哪一边: {它接过来的旧网络: 是不是整个改名}}；不是整个改名，就是只挪走了其中几个引脚。
+
+    离线检查和复验都会发现它，同一处要得到同一个标识，所以标识只取决于哪张原理图或 PCB、新名字和原来的几个网络。
+    """
+    old = sorted({n for names in sides.values() for n in names})
+    says = "；".join(f"{who} " + "，".join(f"把 {n} 整个改了名" if whole else f"把 {n} 上的一部分引脚接了过来" for n, whole in names.items())
+                    for who, names in sides.items())
+    conflict = Conflict(
+        "net-join", title, f"网络 {net}",
+        f"基线里 {' 和 '.join(old)} 是不同的网络，两边各把其中的引脚接到同一个新名字 {net} 上，合并后连在了一起（{title}）：{says}" + (f"。相连的引脚：{'、'.join(pins[:12])}" + (f" 等 {len(pins)} 个" if len(pins) > 12 else "") if pins else ""),
+        field="net", choices=("accept",), target=("net", uuid, net), evidence=old, data={"net": net, "scope": uuid, "old_nets": old, "pins": pins},
+        hint="不是同一个网络，就让一边换个名字；确实要把它们连起来，就在裁决文件里写 accept")
+    result.confirm = [c for c in result.confirm if (c.data["net"], c.data["scope"]) != (net, uuid)]     # 不用再列一遍「需要确认」
+    if result.take(conflict):
+        result.resolved = [r for r in result.resolved if r["id"] != conflict.id]        # 离线时记过一次，复验时换成带引脚的
+        result.settle(conflict, "accept")
+        return None
+    result.conflicts.append(conflict)
+    return conflict
 
 
 def same_new_net(result: Result, title: str, uuid: str, net: str, text: str, strict: bool, places: list[dict], pins: list[str] | None) -> None:
@@ -586,9 +699,12 @@ def check(result: Result, base: Project, ours: Project, theirs: Project, renumbe
     order_new_pages(result, base, ours, theirs)
     update_channels(result, ours, theirs)
     check_references(result, base, ours, theirs)
+    check_default_rules(result, ours, theirs)
     check_renamed_labels(result, base, ours, theirs)
     check_deleted_pads(result, base)
     space.check_overlaps(result, ours, theirs)
+    placement.check_placement(result, ours, theirs)
     find_same_new_nets(result, base, ours, theirs, strict)
+    find_same_additions(result, base)
     find_stale_pours(result)
     return result

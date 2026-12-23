@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable
 
-from .merge import SIDES, BadDecision, Conflict, Result, _reachable, change, label, merge_projects, owner_id
+from .merge import POSE, SIDES, TEXT_POSE, BadDecision, Conflict, Result, _reachable, change, label, merge_projects, owner_id
 from .project import Project
 from .records import Document, Record, SourceFile, dumps
 from .semantics import check
@@ -43,7 +43,7 @@ def settle(base: Project, ours: Project, theirs: Project, decisions: dict[str, s
            policy: Callable[[Project], dict] = lambda merged: {}, scope: list[Conflict] = ()) -> tuple[Result, list[Project]]:
     """合并、检查，再按裁决调整输入重来，直到没有新的裁决可用。返回 (结果, 调整后的三份输入)。
     scope 是事先查出来的越界改动（见 claims.py），和合并本身的冲突一起裁决。"""
-    sides, done, matched = [base, ours, theirs], {}, set()
+    sides, done, matched, placed = [base, ours, theirs], {}, set(), []
     while True:
         result = merge_projects(*sides)
         result.decisions, result.matched, result.originals = decisions or {}, matched, (base, ours, theirs)
@@ -64,8 +64,11 @@ def settle(base: Project, ours: Project, theirs: Project, decisions: dict[str, s
             scratch = Result(result.project)
             scratch.settle(conflict, take, _adopt(sides, conflict.target, NUMBER[take]))
             done[conflict.id] = scratch.resolved[0]
+            placed += [conflict.what] if conflict.target[0] in ("pose", "place") and conflict.where.endswith(".epcb2") else []
     still = {c.id for c in result.conflicts}
     result.resolved = [r for i, r in done.items() if i not in still] + result.resolved
+    if placed:
+        result.notes.append(f"{'、'.join(dict.fromkeys(placed))} 按裁决取了一边的摆法。另一边为它改过的走线没有跟着放弃，可能有一端悬空，DRC 不报这一种，请看一眼")
     return result, sides
 
 
@@ -99,6 +102,11 @@ def _refuse_contradictions(todo: list, sides: list[Project]) -> None:
             if conflict.kind == "delete-modify":
                 owner = owner_id(next(live[rid] for live in lives[rel, key] if rid in live))
                 found[rel, key, "对象", owner][conflict.id] = take, take
+        if conflict.target[0] in ("pose", "place"):         # 同一个器件牵涉几处，几条裁决给它定的摆法不一样
+            _, rel, key, rids = conflict.target
+            for rid in rids:
+                rec = _live(sides[NUMBER[take]], rel, key).get(rid)
+                found[rel, key, "摆放", rid][conflict.id] = rec and dumps({k: rec.fields.get(k) for k in POSE}), take
     for takes in found.values():
         if len({value for value, _ in takes.values()}) > 1:
             raise BadDecision("几条裁决互相矛盾：" + "、".join(f"{i} 写的是 {take}" for i, (_, take) in takes.items()))
@@ -109,6 +117,8 @@ def _places(target: tuple) -> list[tuple]:
     kind, *where = target
     if kind == "records":
         return list(where[0])
+    if kind in ("pose", "place", "rule-default"):
+        return [(*where[:2], rid) for rid in where[2]]
     return [("索引", *where[0])] if kind == "index" else [tuple(where[:3]) or (kind,)]
 
 
@@ -163,6 +173,17 @@ def _adopt_in(sides: list[Project], n: int, target: tuple, winner: int) -> list[
     elif kind == "field":
         rel, key, rid, path = where
         _adopt_field(new, chosen, rel, key, rid, path)
+    elif kind in ("pose", "place"):
+        rel, key, rids = where
+        for rid in rids:
+            names = _adopt_place(new, chosen, _live(sides[0], rel, key), rel, key, rid, whole=kind == "place")
+            dropped += [f"{('base', 'ours', 'theirs')[n]} 的 {name}" for name in names]
+    elif kind == "rule-default":        # 只定谁是默认，规则的内容不动；选中的那一份里没有的规则，留着但不是默认
+        rel, key, rids = where
+        mine, other = _live(new, rel, key), _live(chosen, rel, key)
+        state = lambda rid: other[rid].fields.get("ruleState") if rid in other else "NORMAL"
+        _put_records(new, rel, key, {i: mine[i].replace(body={**mine[i].fields, "ruleState": state(i)}) for i in rids
+                                     if i in mine and mine[i].fields.get("ruleState") != state(i)})
     else:
         for rel, key in dict.fromkeys(at[:2] for at in where[0]):
             names = _adopt_records(new, chosen, _live(sides[0], rel, key), rel, key,
@@ -238,6 +259,26 @@ def _adopt_field(new: Project, chosen: Project, rel: str, key: tuple, rid: str, 
         if name in source:
             node[name] = source[name]
     _put_records(new, rel, key, {rid: rec.replace(body=body)})
+
+
+def _adopt_place(new: Project, chosen: Project, base: dict, rel: str, key: tuple, rid: str, whole: bool) -> list[str]:
+    """器件的摆法，连同它的文字的位置。只在一份里有的器件整个跟着走；whole 时，两份用的封装不同也整个跟着走。"""
+    mine, other = _live(new, rel, key), _live(chosen, rel, key)
+    family = lambda live: {i: r for i, r in live.items() if owner_id(r) == rid}
+    a, b = family(mine), family(other)
+    footprint = lambda records: next((r.fields.get("value") for r in records.values() if r.fields.get("key") == "Footprint"), None)
+    if rid not in a or rid not in b:
+        return _adopt_records(new, chosen, base, rel, key, [rid])
+    if whole and footprint(a) != footprint(b):
+        return _adopt_records(new, chosen, base, rel, key, list({**a, **b}))
+    take = {}
+    for i in a.keys() & b.keys():
+        keys = POSE if i == rid else TEXT_POSE if a[i].type == "ATTR" else ()
+        body = {**a[i].fields, **{k: b[i].fields[k] for k in keys if k in b[i].fields}}
+        if body != a[i].fields:
+            take[i] = a[i].replace(body=body)
+    _put_records(new, rel, key, {i: take[i] for i in a if i in take})
+    return [f"{label(a[rid], mine)} 的摆放"] if rid in take and rid in base and change(base[rid], a[rid]) == "user" else []
 
 
 def _adopt_records(new: Project, chosen: Project, base: dict, rel: str, key: tuple, rids: list[str]) -> list[str]:

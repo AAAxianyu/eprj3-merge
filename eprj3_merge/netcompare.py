@@ -18,15 +18,16 @@ SIDE = {OURS: "ours", THEIRS: "theirs"}
 
 @dataclass
 class Finding:
-    kind: str           # missing-pin / extra-pin / broken / shorted / reconnected / net-name / both-changed / property / joined / net-split
+    kind: str           # missing-pin / extra-pin / broken / shorted / reconnected / net-name / both-changed / property / joined / net-join / net-split
     text: str
     pins: list[Pin] = field(default_factory=list)
     fatal: bool = True  # False 为提示，不影响是否通过
-    net: str | None = None      # joined：相连的网络名；net-split：原网络
+    net: str | None = None      # joined、net-join：相连的网络名；net-split：原网络
     # net-split 才有：新网络、谁挪走的、另一边新接到原网络上的引脚；pins 是被挪走的
     new_net: str | None = None
     side: str | None = None
     attached: list[Pin] = field(default_factory=list)
+    old: dict[str, dict[str, bool]] = field(default_factory=dict)   # net-join 才有：两边各接过来基线里的哪些网络，是不是整个改名
 
 
 def is_auto(net: str | None) -> bool:
@@ -160,6 +161,12 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
                 reconnected[net].update(both)
             else:
                 shorted[net].update(both)
+    joins = _joined_nets(states, groups, old_nets)
+    for net, (old, pins) in joins.items():
+        named = lambda tokens: " 和 ".join(map(_net, tokens))
+        out.append(Finding("net-join", f"基线里分属 {named(sorted({*old[SIDE[OURS]], *old[SIDE[THEIRS]]}))} 的引脚合并后连到了同一个新网络 {net}：{listing(pins)}",
+                           pins, net=net, old=old))
+        met.pop(net, None)
     for (a, b), pins in broken.items():
         here = [listing([p for p in pins if present[p][MERGED] == net]) for net in (a, b)]
         out.append(Finding("broken", f"本应连通的引脚被分到两个网络：{_net(a)} 上的 {here[0]}；{_net(b)} 上的 {here[1]}",
@@ -190,6 +197,24 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
             out.append(Finding("both-changed", f"两边把同一个引脚接到了不同网络：ours 接 {_net(o)}，theirs 接 {_net(t)}：{listing(pins)}", pins))
     for (want, m), pins in renamed.items():
         out.append(Finding("net-name", f"网络应为 {_net(want)}，合并结果是 {_net(m)}：{listing(pins)}", pins))
+    return out
+
+
+def _joined_nets(states: list[tuple], groups: dict, old_nets: set) -> dict[str, tuple[dict, list[Pin]]]:
+    """两边各把已有的网络改成同一个新名字，基线里分开的网络因此连到了一起；一边自己就连上的不算。
+    返回 {新名字: ({哪一边: {它接过来的旧网络: 是不是整个改名}}, 相连的引脚)}。只看引脚在四份里各属于哪个网络，不看两两之间该不该连：
+    两边都把同一个引脚接到这个名字上时，经过它绕一圈，每一段连接都像是有人要的。"""
+    size = Counter(state[BASE] for state in states for _ in groups[state])
+    known = lambda token: _named(token) or bool(token) and token.startswith("$") and size[token] > 1      # 只连着一个引脚的自动网络等于没接
+    out = {}
+    for net in sorted({s[MERGED] for s in states if _named(s[MERGED])} - old_nets):
+        here = [s for s in states if s[MERGED] == net]
+        old = {side: {s[BASE] for s in here if s[side] == net and known(s[BASE])} for side in (OURS, THEIRS)}
+        met = {n for a in old[OURS] for b in old[THEIRS] if a != b and not {a, b} <= old[OURS] and not {a, b} <= old[THEIRS] for n in (a, b)}
+        if met:
+            left = {side: {s[BASE] for s in states if s[side] is not None and s[side] != net} for side in old}
+            out[net] = ({SIDE[side]: {t: t not in left[side] for t in sorted(tokens & met)} for side, tokens in old.items()},
+                        sorted(p for s in here for p in groups[s]))
     return out
 
 

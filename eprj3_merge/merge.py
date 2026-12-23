@@ -24,6 +24,10 @@ SIDES = (OURS, THEIRS, "base")          # 冲突裁决时可以取的三份
 # 必须一起取舍的字段：一边改 x、另一边改 y，合出来的位置谁都没想要过
 COUPLED = [("x", "y"), ("startX", "startY"), ("endX", "endY"), ("centerX", "centerY")]
 GROUP_OF = {name: group for group in COUPLED for name in group}
+# 器件怎么摆：位置、角度、在哪一层（原理图上是镜像）。一边转、一边挪，合出来的摆法也是谁都没想要过的
+POSE = ("x", "y", "angle", "rotation", "layerId", "isMirror")
+# 器件的文字存的是绝对坐标，跟着器件走的是这几项
+TEXT_POSE = {"x", "y", "angle", "rotation", "layerId", "mirror"}
 # 载荷里可以继续按键合并的子对象，键与键之间互不相关
 NESTED = {"attrs", "attrsMap", "pinSwapInfo", "ruleKeyValue", "copperValue", "innerPlaneValue"}
 # 设计规则里决定其余数值怎么读的键（全部层还是分层、长度还是时间），有人改了它，同一级就整个取舍
@@ -58,7 +62,7 @@ def digest(value) -> str:
 
 @dataclass
 class Conflict:
-    kind: str           # field / delete-modify / both-added / file / library / designator / reference / same-new-net / net-split / overlap
+    kind: str           # field / delete-modify / both-added / file / library / designator / reference / same-new-net / net-join / net-split / overlap / placement / rule-default
     where: str          # 文件相对路径
     what: str           # 人能看懂的对象名
     detail: str
@@ -175,14 +179,15 @@ def pick(base, ours, theirs):
     return ours, True
 
 
-def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False):
+def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False, pose: bool = False):
     """按字段合并三个对象，返回 (结果, [(字段路径, 基线值, ours 值, theirs 值)])。
-    路径的每一级是一组必须一起取舍的键，例如 (("attrs",), ("Name",)) 或 (("x", "y"),)。"""
+    路径的每一级是一组必须一起取舍的键，例如 (("attrs",), ("Name",)) 或 (("x", "y"),)。pose 表示这是器件，摆法算一组。"""
+    groups = {**GROUP_OF, **dict.fromkeys(POSE, POSE)} if pose else GROUP_OF
     out, clashes, done = {}, [], set()
     for key in [*ours, *(k for k in theirs if k not in ours)]:
         if key in done:
             continue
-        group = [k for k in GROUP_OF.get(key, (key,)) if k in ours or k in theirs]
+        group = [k for k in groups.get(key, (key,)) if k in ours or k in theirs]
         done.update(group)
         b, o, t = ([d.get(k, MISSING) for k in group] for d in (base, ours, theirs))
         if key == "ruleContext":
@@ -300,9 +305,25 @@ def label(rec: Record, *lives: dict[str, Record]) -> str:
         return f"网络 {json.loads(rec.id)[1]}"
     if rec.type == "RULE":
         return "设计规则 " + " ".join(map(str, json.loads(rec.id)[1:]))
+    if rec.type == "RULE_SELECTOR":
+        what = json.loads(rec.id)[1]
+        return ("网络 " if what[:1] == ["NET"] else "") + " ".join(map(str, what[1:] if what[:1] == ["NET"] else what)) + " 的规则" if isinstance(what, list) and what else f"规则选择 {what}"
     if rec.type == "POUR":
         return f"铺铜 {body.get('name') or rec.id}"
     return f"{rec.type} {rec.id}"
+
+
+def _moved(keys: tuple, base: list, side: list) -> str:
+    """器件的摆法改了什么，例如「挪到 (850,200)、转到 90 度」。"""
+    show = lambda v: f"{v:g}" if isinstance(v, (int, float)) else str(v)
+    old, new = dict(zip(keys, base)), dict(zip(keys, side))
+    out = [f"挪到 ({show(new['x'])},{show(new['y'])})"] if (old["x"], old["y"]) != (new["x"], new["y"]) else []
+    out += [f"转到 {show(new[k])} 度" for k in ("angle", "rotation") if k in new and old.get(k) != new[k]]
+    if "layerId" in new and old.get("layerId") != new["layerId"]:
+        out.append("换到" + {1: "顶层", 2: "底层"}.get(new["layerId"], f"层 {new['layerId']}"))
+    if "isMirror" in new and old.get("isMirror") != new["isMirror"]:
+        out.append("镜像" if new["isMirror"] else "取消镜像")
+    return "、".join(out)
 
 
 def _short(rec: Record | None):
@@ -561,8 +582,16 @@ class Merger:
                 continue
             changed[rid] = self._merge_record(rel, ours.key, b, o, t, (lo, lt, lb))
             stats["字段级合并"] += all(touched)
+        self._fold_texts(rel, ours.key, lo)
         doc = Document(self._pick_head(base.head, ours.head, theirs.head), self._write(ours, theirs, changed))
         return self._sweep_nets(rel, doc, lo, lt) if doc.doc_type == "PCB" else doc
+
+    def _fold_texts(self, rel: str, key: tuple, live: dict[str, Record]) -> None:
+        """同一个器件被两边摆成不同的样子时，它的文字也各挪各的；这是一件事，只报器件那一处，裁决时文字跟着走。"""
+        placed = {c.record for c in self.result.conflicts if c.target == ("pose", rel, key, (c.record,))}
+        texts = {("field", rel, key, rid) for rid, r in live.items() if r.type == "ATTR" and r.fields.get("parentId") in placed}
+        self.result.conflicts = [c for c in self.result.conflicts if not (c.target[:4] in texts and len(c.target[4]) == 1
+                                                                          and TEXT_POSE.issuperset(c.target[4][0]))]
 
     @staticmethod
     def _pick_head(base: Record, ours: Record, theirs: Record) -> Record:
@@ -594,14 +623,17 @@ class Merger:
             if clash or o.type != t.type:
                 self.conflict("field", rel, name, "两边改成了不同的内容", _short(b), o.body, t.body, **whole)
             return o if value == o.body else t
-        body, clashes = merge_body(*bodies, view=o.type in VIEW_TYPES)
+        body, clashes = merge_body(*bodies, view=o.type in VIEW_TYPES, pose=o.type == "COMPONENT")
         if clashes and b is None:
             self.conflict("both-added", rel, name, "两边新增了标识相同、内容不同的记录：" + "、".join(path_name(c[0]) for c in clashes),
                           None, *({path_name(c[0]): c[n] for c in clashes} for n in (2, 3)), **whole)
         for path, *values in clashes if b is not None else ():
             bounds = path[0] == ("ruleContext",) and len(path[-1]) > 1
-            self.conflict("field", rel, name, "两边各改了一头，合起来下限会超过上限" if bounds else "两边改成了不同的值", *values, record=o.id, field=path_name(path),
-                          choices=SIDES, target=("field", rel, key, o.id, path))
+            pose = o.type == "COMPONENT" and POSE[0] in path[0]
+            self.conflict("field", rel, name, "两边各改了一头，合起来下限会超过上限" if bounds else
+                          "两边把它摆成了不同的样子：" + "；".join(f"{who} {_moved(path[0], values[0], v)}" for who, v in zip((OURS, THEIRS), values[1:]))
+                          if pose else "两边改成了不同的值", *values, record=o.id, field=path_name(path),
+                          choices=SIDES, target=("pose", rel, key, (o.id,)) if pose else ("field", rel, key, o.id, path))
         if body == o.body:
             return o
         if body == t.body:

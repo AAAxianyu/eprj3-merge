@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from .merge import OURS, SIDES, THEIRS, Conflict, Result, label
 from .project import Project
 from .records import Record
+from .shapes import arc_points
 
 COPPER = {"TOP", "BOTTOM", "SIGNAL", "PLANE"}
 LAYER_NAMES = {1: "顶层", 2: "底层"}
-CHORD = 0.05        # 圆弧折成线段时允许的误差，单位 mil
 TOUCH = 1e-6        # 刚好挨着也算碰到，DRC 对这种情况报的间距是 0
 
 
@@ -26,28 +26,13 @@ class Copper:
     box: tuple                  # (xmin, ymin, xmax, ymax)
 
 
-def _arc(x1, y1, x2, y2, degrees) -> list[tuple]:
-    """圆弧折成的顶点。degrees 是圆心角，逆时针为正（黑盒实测，见 docs/format-notes.md）。"""
-    chord, half = math.hypot(x2 - x1, y2 - y1), math.radians(degrees) / 2
-    if not chord or not math.sin(half):
-        return [(x1, y1), (x2, y2)]
-    r = chord / 2 / abs(math.sin(half))
-    away = chord / 2 / math.tan(half)       # 圆心到弦的距离，正的在前进方向左侧
-    cx = (x1 + x2) / 2 - (y2 - y1) / chord * away
-    cy = (y1 + y2) / 2 + (x2 - x1) / chord * away
-    n = max(2, math.ceil(abs(half) / math.acos(max(0.0, 1 - CHORD / r))))
-    start = math.atan2(y1 - cy, x1 - cx)
-    inner = [(cx + r * math.cos(start + 2 * half * k / n), cy + r * math.sin(start + 2 * half * k / n)) for k in range(1, n)]
-    return [(x1, y1), *inner, (x2, y2)]
-
-
 def copper(rec: Record | None, layers: set[int]) -> Copper | None:
     """记录对应的铜皮；不是走线或过孔、不在铜层上、或者读不出形状时返回 None。"""
     f = rec.fields if rec else {}
     try:
         if rec and rec.type in ("LINE", "ARC") and f.get("layerId") in layers:
             ends = [float(f[k]) for k in ("startX", "startY", "endX", "endY")]
-            points = _arc(*ends, float(f["angle"])) if rec.type == "ARC" else [tuple(ends[:2]), tuple(ends[2:])]
+            points = arc_points(*ends, float(f["angle"])) if rec.type == "ARC" else [tuple(ends[:2]), tuple(ends[2:])]
             radius = {f["layerId"]: float(f["width"]) / 2}
         elif rec and rec.type == "VIA" and f.get("viaType") != "BLIND":     # 盲埋孔的起止层由规则决定，留给 DRC
             points = [(float(f["centerX"]), float(f["centerY"]))]

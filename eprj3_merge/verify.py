@@ -2,20 +2,21 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import tempfile
 import time
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import eda
-from .merge import Result, label
+from .merge import Result, label, owner_id
 from .netcompare import compare, compare_props, desync
 from .observe import STAMPS, Observation, _fill_owner, observe
 from .project import Project
-from .semantics import judge_split, net_split
+from .semantics import joined_nets, judge_split, net_split
 from .space import layer_name
 
 
@@ -61,8 +62,8 @@ def added(base: Counter, ours: Counter, theirs: Counter, merged: Counter) -> Cou
     return out
 
 
-def verify(base: Project, ours: Project, theirs: Project, result: Result, observer=observe, sides=None) -> Verification:
-    """observer 可以换成带缓存的版本；历史重放时同一份工程会反复出现。
+def verify(base: Project, ours: Project, theirs: Project, result: Result, observer=observe, sides=None, say=lambda text: None) -> Verification:
+    """observer 可以换成带缓存的版本；历史重放时同一份工程会反复出现。say 收到一行行的进度。
 
     sides 是按裁决调整过的三份输入，连接关系的预期由它们推出。「单边原来就有」始终以原始输入为准：
     调整后的副本谁都没有见过，它自己带的问题不能拿来给合并结果开脱。
@@ -75,16 +76,23 @@ def verify(base: Project, ours: Project, theirs: Project, result: Result, observ
     pages = {doc.uuid for rel, src in merged.sources.items() if files[3][rel] != files[0].get(rel)
              for doc in src.documents if doc.doc_type == "SCH_PAGE"}
     unique = [next(i for i in range(6) if files[i] == files[n]) for n in range(6)]     # 内容相同的副本只测一次
+    say(f"复验开始：校验格式，用编辑器打开 {len(set(unique))} 份工程（{'、'.join(COPY_NAMES[i].strip() for i in sorted(set(unique)))}）")
     with ThreadPoolExecutor(4) as pool:
-        formats = pool.submit(check_format, copies[:4], retries)
-        jobs = {i: pool.submit(eda.retry_crashed, lambda i=i: observer(copies[i], pages), f"打开{COPY_NAMES[i]}", retries)
+        formats = pool.submit(check_format, copies[:4], retries, say)
+        jobs = {i: pool.submit(eda.retry_crashed, lambda i=i: observer(copies[i], pages), f"打开{COPY_NAMES[i]}", retries, say)
                 for i in set(unique)}
+        names = {job: COPY_NAMES[i].strip() for i, job in jobs.items()}
+        for n, job in enumerate(as_completed(names), 1):
+            if not job.exception():         # 出错的由下面的 result() 抛出
+                say(f"{names[job]}：编辑器已给出网表和 DRC（{n}/{len(names)}）")
         every = [jobs[i].result() for i in unique]
         seen, expected = every[:4], [every[0], every[4], every[5], every[3]]
         for group in (seen, expected):
             _apply_renames(group, result, merged)
         checks = [formats.result(), check_untouched(seen)]
     checks += [check_connections(expected, result), check_sync(seen, merged), check_drc(seen, result)]
+    for c in checks:
+        say(f"{c.name}：" + ("通过" if c.ok else f"不通过，{len(c.problems)} 处"))
     return Verification(checks, round(time.time() - start, 1), retries)
 
 
@@ -115,7 +123,7 @@ def _apply_renames(seen: list[Observation], result: Result, merged: Project) -> 
                         values["Designator"] = item["to"]
 
 
-def check_format(copies: list[Project], retries: list[str]) -> Check:
+def check_format(copies: list[Project], retries: list[str], say) -> Check:
     """官方格式校验（宽松模式）。只查内容与两边都不同的文件。"""
     check = Check("格式校验")
     base, ours, theirs, merged = copies
@@ -132,7 +140,7 @@ def check_format(copies: list[Project], retries: list[str]) -> Check:
                     path.write_bytes(project.sources[rel].dump())
                     jobs.append((rel, n, path))
         with ThreadPoolExecutor(4) as pool:
-            reports = list(pool.map(lambda job: eda.retry_crashed(lambda: eda.validate(job[2], lenient=True), "校验格式", retries), jobs))
+            reports = list(pool.map(lambda job: eda.retry_crashed(lambda: eda.validate(job[2], lenient=True), "校验格式", retries, say), jobs))
     counts: dict[str, list[Counter]] = {}
     text = {}
     for (rel, n, _), report in zip(jobs, reports):
@@ -194,6 +202,13 @@ def check_connections(seen: list[Observation], result: Result) -> Check:
                 show = lambda found: [f"{names.get(c, c)}.{p}" for c, p in found]
                 if f.kind == "joined":
                     check.joined.append((title, uuid, f.net, show(f.pins)))
+                elif f.kind == "net-join":
+                    old = {side: {_plain_net(n, names): whole for n, whole in nets.items()} for side, nets in f.old.items()}
+                    conflict = joined_nets(result, title, uuid, f.net, old, show(f.pins))
+                    if conflict:
+                        check.problems.append(f"{conflict.detail}（裁决标识 {conflict.id}）")
+                    else:
+                        check.notes.append(f"{title}：{f.text}。已按裁决放行")
                 elif f.kind == "net-split":
                     conflict = net_split(result, uuid, title, _plain_net(f.net, names), _plain_net(f.new_net, names), f.side,
                                          show(f.pins), show(f.attached), pins=True)
@@ -268,7 +283,8 @@ def check_drc(seen: list[Observation], result: Result) -> Check:
     for sch in sorted(seen[3].sch_drc):
         for key, n in added(*(_stable_names(s.sch_drc.get(sch, none)) for s in seen)).items():
             check.problems.append(f"原理图 {key}")
-    check.summary = f"合并后共 {total} 条，新增 {len(check.problems)} 条"
+    wires = sum(sum(seen[3].ratlines[pcb].values()) for pcb in seen[3].pcbs)
+    check.summary = f"合并后共 {total} 条违例" + (f"、{wires} 条飞线" if wires else "") + f"，新增 {len(check.problems)} 条"
     return check
 
 
@@ -289,10 +305,16 @@ def _locate(item: dict, pcb: str, result: Result, fills: dict[str, str]) -> dict
         if not rid:
             continue
         rec = live.get(rid)
-        side = result.origin.get((rel, doc.key, rid))
-        who = {None: "原有的", "both": "两边都改过的"}.get(side, f"{side} 改过的")
-        what = f"{who} {label(rec, live)}" if rec else f"{item.get(name + 'Type')} {rid}"
-        out["objects"].append({"type": item.get(name + "Type"), "record": rid, "from": side if rec else None, "what": what})
+        side, known = result.origin.get((rel, doc.key, rid)), rec is not None
+        what = label(rec, live) if rec else f"{item.get(name + 'Type')} {rid}"
+        if rec is None and (owner := live.get(rid[:16])) is not None and owner.type == "COMPONENT":     # 焊盘和孔：器件标识后面接封装里的焊盘标识
+            family = {result.origin.get((rel, doc.key, i)) for i, r in live.items() if owner_id(r) == owner.id} - {None}
+            side = family.pop() if len(family) == 1 else "both" if family else None
+            number = next((json.loads(i)[2] for i in live if i.startswith(f'["PAD_NET","{owner.id}"') and json.loads(i)[3:4] == [rid[16:]]), None)
+            part = "孔" if item.get(name + "Type") == "Hole" else "焊盘"
+            what, known = f"{label(owner, live)} 的 " + (f"{number} 脚的{part}" if number else part), True
+        who = {None: "原有的 ", "both": "两边都改过的 "}.get(side, f"{side} 改过的 ") if known else ""
+        out["objects"].append({"type": item.get(name + "Type"), "record": rid, "from": side if known else None, "what": who + what})
     return out
 
 

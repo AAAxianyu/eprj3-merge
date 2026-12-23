@@ -104,7 +104,49 @@ class Passes(unittest.TestCase):
         self.assertEqual(kinds(ours, theirs, merged, fatal=False), ["joined"])
 
 
+    def test_one_side_joined_the_nets_itself(self):
+        ours = net(NEW="A.1 B.1 C.1 D.1 E.1", NC="Q.1 S.1")
+        theirs = net(NEW="A.1 B.1 C.1", Y="D.1 E.1", NC="Q.1 S.1")
+        self.assertEqual(kinds(ours, theirs, ours, fatal=False), [])
+
+    def test_wires_that_led_nowhere_are_not_existing_nets(self):
+        """只连着一个引脚的自动命名网络等于没有接，两边各起同一个名字时仍然只提示。"""
+        base = net(AUTO1="Q.1", AUTO2="S.1")
+        merged = net(SDA="Q.1 S.1")
+        self.assertEqual(kinds(net(SDA="Q.1", AUTO2="S.1"), net(AUTO1="Q.1", SDA="S.1"), merged, base, fatal=False), ["joined"])
+
+
 class Failures(unittest.TestCase):
+    def joined(self, base, ours, theirs, merged):
+        found, = [f for f in compare(base, ours, theirs, merged) if f.fatal]
+        self.assertEqual(found.kind, "net-join")
+        return found.net, found.old
+
+    def test_two_existing_nets_renamed_alike(self):
+        ours = net(NEW="A.1 B.1 C.1", Y="D.1 E.1", NC="Q.1 S.1")
+        theirs = net(X="A.1 B.1 C.1", NEW="D.1 E.1", NC="Q.1 S.1")
+        merged = net(NEW="A.1 B.1 C.1 D.1 E.1", NC="Q.1 S.1")
+        self.assertEqual(self.joined(BASE, ours, theirs, merged), ("NEW", {"ours": {"X": True}, "theirs": {"Y": True}}))
+
+    def test_existing_nets_meet_through_a_pin_both_sides_attached(self):
+        """两边都把 Q 接到 NEW。Q 和 X、Q 和 Y 都是有人要的，X 和 Y 却没有人要连。"""
+        ours = net(NEW="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
+        theirs = net(X="A.1 B.1 C.1", NEW="D.1 E.1 Q.1", NC="S.1")
+        merged = net(NEW="A.1 B.1 C.1 D.1 E.1 Q.1", NC="S.1")
+        self.assertEqual(self.joined(BASE, ours, theirs, merged)[0], "NEW")
+
+    def test_unnamed_nets_count_when_they_connect_something(self):
+        base = net(AUTO1="A.1 B.1", AUTO2="D.1 E.1")
+        ours, theirs = net(SDA="A.1 B.1", AUTO2="D.1 E.1"), net(AUTO1="A.1 B.1", SDA="D.1 E.1")
+        name, old = self.joined(base, ours, theirs, net(SDA="A.1 B.1 D.1 E.1"))
+        self.assertEqual((name, old), ("SDA", {"ours": {"$自动:A.1": True}, "theirs": {"$自动:D.1": True}}))
+
+    def test_a_few_pins_of_each_net(self):
+        ours = net(X="A.1 B.1", NEW="C.1", Y="D.1 E.1", NC="Q.1 S.1")
+        theirs = net(X="A.1 B.1 C.1", Y="D.1", NEW="E.1", NC="Q.1 S.1")
+        merged = net(X="A.1 B.1", NEW="C.1 E.1", Y="D.1", NC="Q.1 S.1")
+        self.assertEqual(self.joined(BASE, ours, theirs, merged)[1], {"ours": {"X": False}, "theirs": {"Y": False}})
+
     def test_rename_versus_new_connection(self):
         """一边改网络名、另一边往旧名字上接引脚：文本不冲突，电路断开。"""
         ours = net(X2="A.1 B.1 C.1", Y="D.1 E.1", NC="Q.1 S.1")

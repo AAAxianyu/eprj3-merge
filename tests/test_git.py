@@ -237,6 +237,23 @@ class OneCommand(GitCase):
         blob = subprocess.run(["git", "cat-file", "blob", f"HEAD:{self.where}/{cases.PCB}"], cwd=self.repo, env=self.env, capture_output=True).stdout
         self.assertNotIn(b"\r\n", blob)
 
+    def test_attributes_in_the_readme_keep_the_bytes(self):
+        """README 里给的 .gitattributes：检出会换行的仓库里，工程文件仍然逐字节不变。"""
+        text = (ROOT / "README.md").read_text(encoding="utf-8").split("```gitattributes\n")[1].split("```")[0]
+        copies = cases.CASES["both-add"].build()
+        for attributes, same in (("", False), (text, True)):
+            with self.subTest(attributes=attributes):
+                self.git("config", "core.autocrlf", "false")
+                self.put(copies[0])
+                (self.repo / ".gitattributes").write_text(attributes, encoding="utf-8", newline="\n")
+                self.git("add", "-A")
+                self.git("commit", "-q", "--allow-empty", "-m", "工程")
+                self.git("config", "core.autocrlf", "true")
+                self.git("rm", "--cached", "-r", "-q", ".")
+                self.git("reset", "-q", "--hard")
+                root = self.repo / self.where
+                self.assertEqual({rel: (root / rel).read_bytes() for rel in copies[0].files()} == copies[0].files(), same)
+
     def test_two_projects(self):
         copies = cases.CASES["both-add"].build()
         for branch, copy in (("main", copies[0]), ("other", copies[2]), ("main", copies[1])):

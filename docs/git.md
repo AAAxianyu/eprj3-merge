@@ -8,6 +8,20 @@ eprj3-merge git-merge 对方分支
 
 没有装成命令时，写成 `python3 -m eprj3_merge git-merge 对方分支`。当前分支是 ours，对方是 theirs。选项和 `merge` 相同，另有 `-m` 写提交说明、`--base` 指定共同基线。
 
+## 先加上 `.gitattributes`
+
+Windows 上 Git 默认（`core.autocrlf=true`）会在检出时把换行改成 CRLF。官方格式用的是 LF，工程文件应当按字节原样存取。在仓库根目录的 `.gitattributes` 里写上：
+
+```gitattributes
+*.eprj3 -text
+*.esch2 -text
+*.epcb2 -text
+*.epan2 -text
+*.ecfg -text
+```
+
+提交以后，已经检出的副本要重新检出一次才会换回来：确认没有未提交的改动，再运行 `git rm --cached -r -q .` 和 `git reset --hard`。不加这个文件，`git-merge` 也能正确合并，因为它读的是提交里的内容；受影响的是工作区里的文件和编辑器打开的那一份。
+
 ## 做了什么
 
 1. 从提交里直接读出共同基线、当前分支、对方分支三份工程，不经过检出，所以不受换行转换的影响。

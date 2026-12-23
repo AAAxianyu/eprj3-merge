@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """按提交哈希拉取测试用的公开工程到 third_party/projects/。
 
-    python3 scripts/fetch_projects.py              只取测试用的那一次提交
-    python3 scripts/fetch_projects.py --history    再取三个有许可证的工程的提交历史（共约 60 MB），历史重放要用
+    python3 scripts/fetch_projects.py              只取测试用的那一次提交，约 41 MB
+    python3 scripts/fetch_projects.py --history    再取三个有许可证的工程的提交历史，多约 58 MB，合计约 100 MB，历史重放要用
 
 清单在 tests/projects.json。只检出工程所在目录，不执行其中任何代码；历史存成不检出的裸库，放在 third_party/history/。
 这些工程不随本仓库分发，许可证以各自仓库为准。
