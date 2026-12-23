@@ -17,7 +17,8 @@ MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 
 BROKEN_REPLY = "BROKEN_REPLY"       # 输出不是完整的 JSON，这个代码是我们自己定的
-RETRY = {"SESSION_DEAD": "客户端会话崩溃", BROKEN_REPLY: "客户端的输出不完整"}
+# 一个会话崩溃时，同时开着的另一个会话有时会卡住不回应，直到超时
+RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整"}
 
 
 class EdaError(RuntimeError):
@@ -106,7 +107,7 @@ def session(index_file: str | Path):
 
 
 def retry_crashed(work, what: str, log: list[str]):
-    """客户端的会话进程崩溃，或者输出不完整时，重做一次；再失败就报错。work 必须每次都从全新的副本开始。"""
+    """客户端的会话进程崩溃、没有响应，或者输出不完整时，重做一次；再失败就报错。work 必须每次都从全新的副本开始。"""
     try:
         return work()
     except EdaError as exc:

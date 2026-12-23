@@ -41,6 +41,7 @@ class Editor(CommandCase):
         return code, text, json.loads(self.report.read_text(encoding="utf-8"))
 
     def failed(self, report) -> list[str]:
+        self.assertIsNotNone(report["verification"], report["status"])      # 退出码 4：没有做成复验，写出原因
         return [c["name"] for c in report["verification"]["checks"] if not c["ok"]]
 
     def test_sample_project_is_clean(self):
@@ -69,6 +70,21 @@ class Editor(CommandCase):
 
     def test_same_part(self):
         self.assertEqual(self.merge("same-part")[0], 0)
+
+    def test_rule_limits_from_both_sides_take_effect(self):
+        """甲改最小线宽、乙改最大线宽：合并后各画一段过窄和过宽的走线，原生 DRC 按新的限值各报一处，按原来的限值都不报。"""
+        code, _, report = self.merge("rule-limits")
+        self.assertEqual((code, self.failed(report)), (0, []))
+        found = []
+        for project in (Project.load(cases.BASE), Project.load(self.root / "out")):
+            edit = cases.Edit("x")
+            edit.project = project
+            for y, width in ((850, 5.5), (950, 70)):
+                edit.track("GND", 100, y, 200, y)
+                edit.set(cases.PCB, edit.find(cases.PCB, "LINE", startY=y, endY=y)[0], width=width)
+            seen = observe(project, set())
+            found.append(sum(n for counts in seen.pcb_drc.values() for key, n in counts.items() if key[0] == "Track Error"))
+        self.assertEqual(found, [0, 2], seen.pcb_drc)
 
     def test_renumber(self):
         code, _, report = self.merge("same-designator", "--renumber")

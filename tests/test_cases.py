@@ -372,8 +372,14 @@ class CrashedSession(CommandCase):
         self.assertEqual(caught.exception.code, eda.BROKEN_REPLY)
         self.assertRegex(str(caught.exception), r"(?s)退出码 0，共 91\d 个字符.*END")
 
-    def test_other_errors_are_not_retried(self):
+    def test_no_answer_is_retried_like_a_crash(self):
+        """一个会话崩溃时，同时开着的另一个会话有时会卡到超时。"""
         code, text = self.run_with(1, "REQUEST_TIMEOUT")
+        self.assertEqual(code, 0)
+        self.assertIn("客户端没有响应，已重试一次", text)
+
+    def test_other_errors_are_not_retried(self):
+        code, text = self.run_with(1, "INVALID_ARGUMENT")
         self.assertEqual(code, 4)
         self.assertNotIn("重试", text)
 
