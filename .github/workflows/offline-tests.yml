@@ -1,4 +1,5 @@
 # 不需要客户端的测试。需要嘉立创EDA客户端的部分（tests/editor）只能在装有客户端的机器上跑。
+# macOS 的在 offline-tests-macos.yml。
 name: 离线测试
 
 on:
@@ -19,9 +20,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.12", "3.13", "3.14"]
-        include:        # arm64 的 macOS 机器常常排不上，15 分钟没有机器接手，GitHub 就取消任务；用 Intel 的，只跑一个版本
-          - os: macos-15-intel
-            python: "3.13"
     steps:
       - uses: actions/checkout@v7
         with:
