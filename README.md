@@ -1,12 +1,14 @@
 # eprj3-merge（织板）
 
+[![离线测试](https://github.com/AAAxianyu/eprj3-merge/actions/workflows/offline-tests.yml/badge.svg?branch=main)](https://github.com/AAAxianyu/eprj3-merge/actions/workflows/offline-tests.yml)
+
 把同一份嘉立创EDA专业版 `.eprj3` 工程的两份并行改动合成一份，再用编辑器给出的网表逐引脚核对连接关系，用原生 DRC 核对新增违例。
 
-> 状态（v0.2.0）：能合并原理图和 PCB，并用编辑器复验，在三个公开工程的提交历史上重放过。Git 合并驱动、MCP 服务和 Agent Skill 还没有做。本文件只写已经做到并验证过的内容。
+> 状态（v0.3.0）：能合并原理图和 PCB，冲突可以用裁决文件逐条处理，结果用编辑器复验，在三个公开工程的提交历史上重放过。Git 集成、MCP 服务和 Agent Skill 还没有做。本文件只写已经做到并验证过的内容。
 
 ## 用法
 
-需要 Python 3.12 或以上（在 3.12 和 3.14 上测过），没有第三方依赖。复验需要嘉立创EDA专业版客户端 4.1.128 或以上，半离线模式即可，不用登录。
+需要 Python 3.12 或以上，没有第三方依赖。离线部分在 Ubuntu、Windows、macOS 上用 Python 3.12 到 3.14 自动测试；带客户端的复验只在 macOS 上实测过。复验需要嘉立创EDA专业版客户端 4.1.128 或以上，半离线模式即可，不用登录。
 
 ```bash
 git clone https://github.com/AAAxianyu/eprj3-merge.git
@@ -15,9 +17,12 @@ python3 examples/cases.py both-add /tmp/demo      # 写出一个构造的用例�
 python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --theirs /tmp/demo/theirs --out /tmp/demo/out
 ```
 
+Windows 上把 `python3` 换成 `python`，目录换成自己的路径。客户端不在 `PATH` 里时，用环境变量 `LCEDA_CLI` 写明可执行文件的位置。
+
 - `--out` 要是空目录，或者与三份输入之一完全相同的工程目录。
 - `--renumber`：两边新放的器件位号相撞时，保留 ours 的位号，把 theirs 的改成下一个空号。默认报冲突。
 - `--strict`：两边各自新建了同名网络时报冲突。默认放行，在报告里单列「需要确认」。
+- `--resolve 文件`：冲突裁决文件，按报告给出的标识逐条写明取哪一边，或者确认放行。格式见 [docs/resolving.md](docs/resolving.md)。
 - `--json 文件`：另外写一份机器可读的报告。
 - `--no-verify`：没有客户端时只合并、不复验，报告里会写明没有复验。
 
@@ -25,7 +30,7 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 |---|---|---|
 | 0 | 合并完成 | 是 |
 | 1 | 有冲突 | 否 |
-| 2 | 参数或输入有误 | 否 |
+| 2 | 参数、输入或裁决文件有误 | 否 |
 | 3 | 复验不通过 | 否 |
 | 4 | 客户端不可用，或复验中断 | 否 |
 
@@ -35,9 +40,10 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 
 ## 怎么保证合对了
 
-1. **合并**按记录标识和字段做三方比较，规则是确定的，不调用大模型。同一处改成不同的值、一边删一边改、位号相撞、引用失效，都报冲突，并给出位号、字段和两边的值。规则见 [docs/merge-rules.md](docs/merge-rules.md)。
+1. **合并**按记录标识和字段做三方比较，规则是确定的，不调用大模型。同一处改成不同的值、一边删一边改、位号相撞、引用失效、两边的走线碰到一起，都报冲突，并给出位号、字段、坐标和两边的值。规则见 [docs/merge-rules.md](docs/merge-rules.md)。
 2. **复验**在临时副本上用官方 CLI 做五项检查：格式校验、打开时有没有新增改写、逐网络引脚比较、原理图与 PCB 同步、DRC 只看新增。三份输入也各测一遍，单边原有的问题不算在合并头上。判据见 [docs/verification.md](docs/verification.md)。
 3. 有冲突或任何一项检查不过，都不写出文件，输出目录保持原样。
+4. 冲突可以写进**裁决文件**再合并一次。裁决只决定取哪一边，后面的检查和复验照常。
 
 ## 和 `git merge` 的对照
 
@@ -62,7 +68,9 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 | 同一个引脚的导线，甲改接 MID，乙改接 LED_A | 冲突 | 报冲突 |
 | 同一个引脚，甲重画导线接 MID，乙重画导线接 LED_A | 冲突 | 复验不通过：指出引脚和两个网络 |
 | 两边各加一段走线，记录标识碰巧相同 | 冲突 | 报冲突 |
-| 两段不同网络的走线改到了交叉的位置 | **合并成功**，两段走线短路 | 复验不通过：指出间距错误的位置 |
+| 两段不同网络的走线改到了交叉的位置 | **合并成功**，两段走线短路 | 报冲突，指出层、交点和两段走线各来自哪一边 |
+| 两段不同网络的走线靠得太近，没有碰到 | 冲突 | 复验不通过：指出位置、间距和两段走线各来自哪一边 |
+| 甲把一个网络上的两个引脚挪到新网络，乙往原网络上接了一个引脚 | **合并成功** | 复验不通过：列出挪走的和新接的引脚；在裁决文件里确认后通过 |
 
 六类语义冲突各在哪一步拦下，见 [docs/semantic-conflicts.md](docs/semantic-conflicts.md)。
 
@@ -100,10 +108,10 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 ## 已知限制
 
 - 面板文件（`.epan2`）和内嵌的符号、封装不做内部合并，两边都改时报冲突。
-- 空间冲突只报告，不自动消解。目前由复验里的 DRC 发现，不提前分析。
+- 空间冲突只报告，不自动消解。离线时只算两边的走线、过孔之间有没有碰到；间距不足、盲埋孔，以及和焊盘、铺铜之间的，由复验里的 DRC 发现。
 - 复验只能说明连接关系符合预期、没有新增规则违例，不判断电路设计是否合理。
-- 只在 macOS arm64、客户端 4.1.128 上测过。
-- 一边把网络上的几个引脚一起挪到新网络，另一边同时往原网络上接新引脚时，分不清新引脚该跟谁，复验会保守地报不通过。
+- 带客户端的复验只在 macOS arm64、客户端 4.1.128 上实测过。Windows 和 Linux 上只自动测试了离线部分，没有和客户端一起跑过。
+- 一边把网络上的几个引脚一起挪到新网络，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚时，分不清新引脚该跟谁，默认判不通过，要在裁决文件里确认。
 - 复验要同时开几个无界面会话。机器很忙时客户端会话可能崩溃，这时自动重试一次，报告里会写明；仍然失败时退出码是 4，不写出文件。
 - 不调用任何下单接口。
 
@@ -111,8 +119,9 @@ python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --their
 
 ```bash
 python3 -m unittest discover -s tests              # 离线测试，不需要客户端
-python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 5 分钟；客户端不在时跳过并说明
+python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 15 分钟；客户端不在时跳过并说明
 python3 scripts/fetch_projects.py --history        # 可选：拉取 4 个公开工程和其中 3 个的提交历史（约 100 MB），多跑读写测试和历史测试
+python3 scripts/compare_drc.py                     # 可选：离线的碰撞检查与原生 DRC 逐对比较，需要客户端和上一行的工程，约 3 分钟
 ```
 
 案例工程 [examples/sensor-node](examples/sensor-node) 由 [scripts/make_example.py](scripts/make_example.py) 生成，符号和封装都是脚本画的，不是真实产品。

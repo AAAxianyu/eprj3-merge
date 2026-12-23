@@ -1,0 +1,7 @@
+* text=auto eol=lf
+# 工程文件按字节处理，检出和提交时都不换行尾
+*.eprj3 -text
+*.esch2 -text
+*.epcb2 -text
+*.epan2 -text
+*.ecfg -text
