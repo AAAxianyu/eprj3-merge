@@ -15,6 +15,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from eprj3_merge.output import fix_console      # noqa: E402
+
 DEST = ROOT / "third_party" / "projects"
 HISTORY = ROOT / "third_party" / "history"
 
@@ -55,6 +58,7 @@ def fetch_history(item: dict) -> str:
 
 
 def main() -> int:
+    fix_console()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--history", action="store_true", help="同时取提交历史")
     args = parser.parse_args()

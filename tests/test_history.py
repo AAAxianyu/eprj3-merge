@@ -72,7 +72,7 @@ class Reproducible(unittest.TestCase):
     def test_same_input_gives_the_same_bytes_in_another_process(self):
         """换不同的哈希种子各跑一遍，集合的遍历顺序就会不同；结果里若有依赖顺序的地方会在这里露出来。"""
         runs = {subprocess.run([sys.executable, __file__, "digest"], env={**os.environ, "PYTHONHASHSEED": seed},
-                               capture_output=True, text=True, check=True).stdout for seed in ("1", "2", "3")}
+                               capture_output=True, encoding="utf-8", check=True).stdout for seed in ("1", "2", "3")}
         self.assertEqual(len(runs), 1)
 
 

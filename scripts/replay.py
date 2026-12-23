@@ -39,12 +39,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from eprj3_merge import eda                                                     # noqa: E402
-from eprj3_merge.merge import MISSING, OURS, RECORD_DOCS, THEIRS, attributes, change, merge_projects, same   # noqa: E402
+from eprj3_merge.merge import MISSING, OURS, RECORD_DOCS, THEIRS, attributes, change, owner_id, same   # noqa: E402
 from eprj3_merge.netcompare import compare as compare_nets, compare_props        # noqa: E402
 from eprj3_merge.observe import STAMPS, observe, repour                         # noqa: E402
+from eprj3_merge.output import fix_console                                      # noqa: E402
 from eprj3_merge.project import Index, Project                                  # noqa: E402
 from eprj3_merge.records import Document, FormatError, SourceFile               # noqa: E402
-from eprj3_merge.semantics import channels, check, parts                        # noqa: E402
+from eprj3_merge.resolve import settle                                          # noqa: E402
+from eprj3_merge.semantics import channels, parts                               # noqa: E402
 from eprj3_merge.verify import verify                                           # noqa: E402
 
 HISTORY = ROOT / "third_party" / "history"
@@ -147,7 +149,7 @@ def _touching(old: SourceFile, new: SourceFile, key: tuple, objects: set) -> lis
         live = src.by_key()[key].live()
         attrs = attributes(live)
         for rid, rec in live.items():
-            f, unit = rec.fields, _owner_id(rec)
+            f, unit = rec.fields, owner_id(rec)
             if unit not in objects:
                 continue
             if rec.type == "LINE":
@@ -253,16 +255,6 @@ def split_by_file(x: Project, y: Project) -> tuple[Project, Project] | None:
     return _assemble(x, y, sources, others, owner)
 
 
-def _owner_id(rec) -> str:
-    """这条记录属于哪个对象。"""
-    f = rec.fields
-    if rec.type == "ATTR":
-        return f.get("parentId") or rec.id
-    if rec.type in ("PAD_NET", "POURED"):
-        return json.loads(rec.id)[1]
-    return f.get("lineGroup") or rec.id
-
-
 def _position(rec) -> float | None:
     f = rec.fields
     for key in ("x", "centerX", "startX", "dotX1"):
@@ -274,7 +266,7 @@ def _position(rec) -> float | None:
 
 def _assign_objects(old: dict, new: dict, touched: list[str], how: str) -> dict[str, str]:
     """改动过的对象 -> 归哪一边。"""
-    objects = sorted({_owner_id(new.get(r) or old[r]) for r in touched})
+    objects = sorted({owner_id(new.get(r) or old[r]) for r in touched})
     if how == "mix":
         return {o: _half(o) for o in objects}
     places = {}
@@ -282,7 +274,7 @@ def _assign_objects(old: dict, new: dict, touched: list[str], how: str) -> dict[
         for rec in live.values():
             at = _position(rec) if rec.type != "ATTR" else None
             if at is not None:
-                places[_owner_id(rec)] = at
+                places[owner_id(rec)] = at
     placed = sorted((places[o], o) for o in objects if o in places)
     cut = (len(placed) + 1) // 2
     return {**{o: OURS for o in objects}, **{o: THEIRS for _, o in placed[cut:]}}
@@ -304,7 +296,7 @@ def _split_document(old: Document, new: Document, how: str, where: dict) -> dict
     out = {}
     unused = set(nets)
     for side in SIDES:
-        take = {rid for rid in touched if where[new.key, _owner_id(b.get(rid) or a[rid])] == side}
+        take = {rid for rid in touched if where[new.key, owner_id(b.get(rid) or a[rid])] == side}
         take |= {rid for rid, kind in kinds.items() if kind == "client"}        # 保存时的规范化，两边都会有
         live = {rid: r for rid in {**a, **b} for r in [(b if rid in take else a).get(rid)] if r is not None}
         used = {n for r in live.values() for n in [_net_of(r)] if n}
@@ -350,7 +342,7 @@ def _asked_by(old: dict, new: dict, libs: dict, where: dict) -> dict[str, set[st
     for key, doc in new.items():
         if key[0] in RECORD_DOCS and key in old:
             for rec in [*old[key].live().values(), *doc.live().values()]:
-                side = where.get((key, _owner_id(rec)))
+                side = where.get((key, owner_id(rec)))
                 if side:
                     out[side] |= set(re.findall(r"\w{16,}", rec.payload))
     return {side: _reach(words, libs) for side, words in out.items()}
@@ -527,7 +519,7 @@ def editor_differences(merged, real) -> list[str]:
 
 OWN = "真实提交自己打开时就会被编辑器这样改写，网表随之改变"
 HALF = "提交前的工程或拆出来的一半里有重复或缺失的唯一 ID，编辑器打开时临时编了新的，几份对不上"
-FOLLOW = "一边把网络上的引脚挪到别的网络，另一边同时往原网络上接新引脚，分不清该跟谁，保守报警"
+FOLLOW = "一边把网络上的几个引脚一起挪走，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚，分不清该跟谁，按规则拒绝"
 TOGETHER = "同一处改动的两部分分到了两边，合起来才是完整的连接"
 WHY = {"打开时的改写只看新增": OWN,
        "原理图与 PCB 同步": "真实提交自己就不同步，两半各自看不出来",
@@ -563,6 +555,7 @@ def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]
     out = [WHY[c.name] for c in checks if not c.ok and c.name in WHY]
     if all(c.ok for c in checks if c.name == "逐网络引脚比较"):
         return out
+    old = set()         # 提交前就有的引脚
     rekeyed = [_rekeyed(project, one) for project, one in zip(projects, four)]
 
     def findings(ignore: set[str]) -> list:
@@ -571,7 +564,9 @@ def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]
         for kind in ("schematics", "pcbs"):
             for uuid in getattr(four[3], kind):
                 pick = lambda view: {c: v for c, v in view.get(uuid, {}).items() if c not in ignore}
-                found += compare_nets(*(pick(getattr(one, kind)) for one in four)) + compare_props(*(pick(one.props) for one in four))
+                nets = [pick(getattr(one, kind)) for one in four]
+                found += compare_nets(*nets) + compare_props(*(pick(one.props) for one in four))
+                old.update((comp, pin) for comp, pins in nets[0].items() for pin in pins)
         return [f for f in found if f.fatal]
 
     every, own = findings(set()), findings(rekeyed[3])
@@ -583,8 +578,10 @@ def why_rejected(checks: list, projects: list[Project], seen: list) -> list[str]
     for f in rest:
         if f.kind == "property" and re.search(r" 的 (Device|Footprint|Symbol)Name 应为 ", f.text):
             out.append(LIBRARY)
+        elif f.kind == "broken" and not old & set(f.pins):
+            out.append(TOGETHER)        # 都是这次提交新放的引脚：一半里连着，加上另一半的改动又分开了
         else:
-            out.append({"broken": FOLLOW, "shorted": TOGETHER, "reconnected": TOGETHER, "net-name": TOGETHER}.get(f.kind, "待查：" + f.text))
+            out.append({"net-split": FOLLOW, "shorted": TOGETHER, "reconnected": TOGETHER, "net-name": TOGETHER}.get(f.kind, "待查：" + f.text))
     return list(dict.fromkeys(out))
 
 
@@ -605,13 +602,13 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
     if isinstance(halves, str):
         return {**row, "status": "不适用", "reason": halves}
     ours, theirs = halves
-    result = check(merge_projects(x, ours, theirs), x, ours, theirs)
+    result, _ = settle(x, ours, theirs)
     diff = compare(x, y, result.project)
     row |= {
         "ours_records": compare(x, ours, x).changed, "theirs_records": compare(x, theirs, x).changed,
         "status": "冲突" if result.conflicts else "自动合并",
         "conflicts": [{"kind": c.kind, "where": c.where, "what": c.what, "detail": c.detail} for c in result.conflicts],
-        "renames": result.renames, "confirm": [c["text"] for c in result.confirm],
+        "renames": result.renames, "confirm": [c.detail for c in result.confirm],
         "changed_records": diff.changed, "equal_records": diff.equal, "index_equal": diff.index_equal,
         "others_equal": diff.others_equal, "bytes_equal": diff.bytes_equal,
         "differences": [[*k, n] for k, n in sorted(diff.differences.items(), key=str)],
@@ -628,6 +625,12 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
                 seen.checks, [x, ours, theirs, result.project], [observer(p, ()) for p in (x, ours, theirs, result.project, y)])
             row["problems"] = {c.name: c.problems for c in seen.checks if not c.ok}
             row["retries"] = seen.retries
+            if FOLLOW in row["reasons"]:
+                # 合并结果和真实提交一样，新接的引脚确实留在原网络：照实写进裁决文件，再复验一次
+                stay = {c.id: "stay" for c in result.conflicts if c.kind == "net-split"}
+                again, _ = settle(x, ours, theirs, stay)
+                again.project = result.project
+                row["verified_after_stay"] = verify(x, ours, theirs, again, observer).ok
             row["notes"] = result.notes
         except (eda.EdaError, OSError) as exc:
             row["verified"] = None
@@ -654,6 +657,7 @@ def table(rows: list[dict]) -> str:
 
 
 def main() -> int:
+    fix_console()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--project", action="append", help="只跑这个工程，可以重复")
     parser.add_argument("--mode", action="append", choices=MODES, help="只用这种拆法，可以重复")
@@ -687,6 +691,12 @@ def main() -> int:
     if apart:
         print("\n记录与真实提交不同的原因：" + "；".join(f"{mode} {why} {n} 步" for (mode, why), n in sorted(apart.items())))
     causes = Counter((r["mode"], why) for r in rows for why in r.get("reasons") or ())
+    late = [r for r in rows if "verified_after_stay" in r]
+    if late:
+        print("\n按规则拒绝、实际正确的合并（一边拆网络、另一边接新引脚）；在裁决文件里写明新引脚留在原网络之后：")
+        for mode in dict.fromkeys(r["mode"] for r in late):
+            mine = [r for r in late if r["mode"] == mode]
+            print(f"  {mode}：{len(mine)} 步，其中 {sum(r['verified_after_stay'] for r in mine)} 步复验通过，其余还有别的原因")
     if causes:
         print("\n复验不通过的原因（一步可能有几种）：")
         for (mode, why), n in sorted(causes.items(), key=lambda c: (MODES.index(c[0][0]), -c[1])):
