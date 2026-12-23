@@ -2,7 +2,7 @@
 
     python3 -m unittest discover -s tests/editor -v
 
-客户端不在时整个文件跳过。每个用例要开几个无界面会话，全部跑完约 4 分钟。
+客户端不在时整个文件跳过。每个用例要开几个无界面会话，全部跑完约 5 分钟。
 """
 import json
 import sys
@@ -11,10 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import CommandCase, cases, snapshot, tags          # noqa: E402
-from eprj3_merge import eda                                     # noqa: E402
+from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import observe                         # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
+from eprj3_merge.verify import verify                           # noqa: E402
 
 
 def sessions() -> set[str]:
@@ -75,6 +76,15 @@ class Editor(CommandCase):
         self.assertEqual((code, self.failed(report)), (0, []))
         self.assertIn("合并后共 0 条", text)        # 原理图与 PCB 对不上时，DRC 会有一条网表不一致
 
+    def test_auto_numbers_when_both_sides_grow_the_schematic(self):
+        """同一页各加一个器件、各新建一页：后面的自动编号会移动，PCB 里存的要跟着改，否则 DRC 报网表不一致。"""
+        for name in ("same-page-pcb", "new-pages"):
+            with self.subTest(name):
+                code, text, report = self.merge(name, "--renumber", out=self.root / name)
+                self.assertEqual((code, self.failed(report)), (0, []))
+                self.assertIn("合并后共 0 条", text)
+                self.assertIn("Channel ID", text)
+
     def rejected(self, name, check, *words):
         out = self.root / "work"
         cases.CASES[name].build()[0].save(out)
@@ -82,15 +92,44 @@ class Editor(CommandCase):
         code, _, report = self.merge(name, out=out)
         self.assertEqual((code, self.failed(report)), (3, [check]))
         self.assertEqual(snapshot(out), before)
-        problem, = [p for c in report["verification"]["checks"] for p in c["problems"]]
+        problems = " ".join(p for c in report["verification"]["checks"] for p in c["problems"])
         for word in words:
-            self.assertIn(word, problem)
+            self.assertIn(word, problems)
 
     def test_crossing_tracks_fail_drc(self):
         self.rejected("crossing", "DRC 只看新增", "Safe Spacing", "间距 0.000 mm")
 
-    def test_renamed_label_fails_netlist_comparison(self):
-        self.rejected("renamed-label", "逐网络引脚比较", "R4.1", "SENSE")
+    def test_one_pin_wired_to_two_nets(self):
+        """两边各画一根导线把同一个引脚接到不同网络：记录之间没有重叠，靠网表比较拦下。"""
+        self.rejected("pin-two-wires", "逐网络引脚比较", "R4.1", "MID", "LED_A")
+
+    def test_second_line_catches_a_renamed_net_on_its_own(self):
+        """改名和新增连接相撞，合并阶段就会报冲突；这里跳过那道检查，确认复验单独也拦得住。"""
+        copies = cases.CASES["renamed-label"].build()
+        seen = verify(*copies, merge_projects(*copies))
+        self.assertEqual([c.name for c in seen.checks if not c.ok], ["逐网络引脚比较"])
+        text = " ".join(p for c in seen.checks for p in c.problems)
+        self.assertIn("R4.1", text)
+        self.assertIn("SENSE", text)
+
+    def test_same_new_net_lists_the_joined_pins(self):
+        code, text, report = self.merge("same-new-net")
+        self.assertEqual((code, self.failed(report)), (0, []))
+        item, = report["confirm"]
+        self.assertEqual((item["net"], sorted(item["pins"])), ("SCL", ["C1.1", "R4.1"]))
+        self.assertIn("需要确认 1 处", text)
+
+    def test_track_of_a_deleted_part_may_change_its_width(self):
+        code, _, report = self.merge("deleted-widened")
+        self.assertEqual((code, self.failed(report)), (0, []))
+
+    def test_policy_file_travels_with_the_project(self):
+        for side, project in zip(("base", "ours", "theirs"), cases.CASES["same-designator"].build()):
+            project.save(self.root / side)
+            (self.root / side / cli.CONFIG).write_text('{"renumber": true}', encoding="utf-8")
+        code, _, report = self.merge("same-designator")
+        self.assertEqual((code, self.failed(report)), (0, []))
+        self.assertTrue((self.root / "out" / cli.CONFIG).exists())
 
     def test_editor_renumbers_duplicates_when_we_do_not(self):
         """为什么要自己改号：位号和唯一 ID 重复的工程，编辑器一打开图页就把文件改写了。"""

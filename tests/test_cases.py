@@ -8,16 +8,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import CommandCase, cases, snapshot, tags          # noqa: E402
-from eprj3_merge import cli                                     # noqa: E402
+from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
+from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites, _without_id   # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
-from eprj3_merge.semantics import check                         # noqa: E402
+from eprj3_merge.semantics import channels, check, parts        # noqa: E402
+from eprj3_merge.verify import _designators, check_drc, check_untouched, verify     # noqa: E402
 
 
 def merge(name, **options):
@@ -74,7 +78,192 @@ class Offline(unittest.TestCase):
         self.assertEqual(tags(project, cases.P2)["R6"]["Unique ID"].fields["value"], "gge11")
 
 
+class SemanticConflicts(unittest.TestCase):
+    """docs/semantic-conflicts.md 里的六类：在合并阶段拦下的在这里查，留给复验的在 tests/editor/ 里查。"""
+
+    MERGE_STAGE = {
+        "same-field": ("field", "R3 的 Name", "value"),
+        "delete-modify": ("delete-modify", "走线 LED_A 层1 (880,700)-(1020,700)", None),
+        "deleted-pad": ("reference", "器件 R2", "pad"),
+        "same-designator": ("designator", "位号 R5", None),
+        "same-designator-pcb": ("designator", "位号 R5", None),
+        "same-page-pcb": ("designator", "位号 R5", None),
+        "pin-two-nets": ("field", "导线 (740,600)-(780,600) 的网络名", "value"),
+        "renamed-net": ("reference", "网络 MID", "net"),
+        "renamed-label": ("reference", "网络 MID", "net"),
+        "same-id": ("both-added", "走线 GND 层1 (100,850)-(200,850)", "startX,startY"),
+    }
+
+    def test_stopped_while_merging(self):
+        for name, expected in self.MERGE_STAGE.items():
+            with self.subTest(name):
+                first = merge(name).conflicts[0]
+                self.assertEqual((first.kind, first.what, first.field), expected)
+        self.assertEqual(set(self.MERGE_STAGE), {n for n, c in cases.CASES.items() if c.expect == "conflict"})
+
+    def rename(self, count=None, start="VIN", new="VIN_SW"):
+        """甲在第 1 页上把 start 的若干个标签改名，乙在同一页上把 R2 的 1 脚从 MID 改接到 start。"""
+        base, ours, theirs = (cases.Edit(n) for n in ("base", "ours", "theirs"))
+        tags = ours.find(cases.P1, "ATTR", key="NET", value=start)
+        self.assertGreaterEqual(len(tags), 2)
+        for tag in tags[:count]:
+            ours.set(cases.P1, tag, value=new)
+        theirs.set(cases.P1, theirs.wire_of(cases.P1, "R2", 1), value=start)
+        projects = [e.project for e in (base, ours, theirs)]
+        return check(merge_projects(*projects), *projects)
+
+    def test_renamed_on_one_page_only(self):
+        """阶段 0 的真实工程用例 s3：第 1 页全部改名，第 2 页还叫旧名字，另一边在第 1 页上接到旧名字。"""
+        c, = self.rename().conflicts
+        self.assertEqual((c.kind, c.what, c.field), ("reference", "网络 VIN", "net"))
+        self.assertIn("VIN_SW", c.detail)
+        self.assertIn("别的图页还叫 VIN", c.detail)
+
+    def test_moving_one_label_away_is_not_a_rename(self):
+        self.assertEqual(self.rename(1).conflicts, [])
+
+    def test_left_to_the_editor(self):
+        self.assertEqual({n for n, c in cases.CASES.items() if c.expect == "rejected"}, {"pin-two-wires", "crossing"})
+
+    def test_same_new_net_asks_for_confirmation(self):
+        result = merge("same-new-net")
+        self.assertEqual(result.conflicts, [])
+        item, = result.confirm
+        self.assertEqual((item["kind"], item["net"], item["where"]), ("same-new-net", "SCL", "原理图"))
+
+    def test_same_new_net_is_a_conflict_when_strict(self):
+        result = merge("same-new-net", strict=True)
+        c, = result.conflicts
+        self.assertEqual((c.kind, c.what, result.confirm), ("same-new-net", "网络 SCL", []))
+
+    def test_attribute_change_on_a_track_of_a_deleted_part_is_allowed(self):
+        result = merge("deleted-widened")
+        self.assertEqual(result.conflicts, [])
+        note, = result.notes
+        self.assertIn("R2", note)
+        self.assertIn("悬空", note)
+
+
+class NewPages(unittest.TestCase):
+    def test_new_pages_get_different_order_numbers(self):
+        """两边新页的排序号都是「当前最大 + 1」；合并后不能相同，否则编辑器一打开就重写其中一页。"""
+        ours, theirs = cases.CASES["new-pages"].build()[1:]
+        number = lambda p: {s["title"]: s["zIndex"] for s in p.index.data["profile"]["sheets"].values()}
+        self.assertEqual((number(ours)["03_甲"], number(theirs)["04_乙"]), (3, 3))
+        result = merge("new-pages")
+        self.assertEqual(result.conflicts, [])
+        self.assertEqual(list(number(result.project).values()), [1, 2, 3, 4])
+        self.assertEqual(number(result.project)["04_乙"], 4)
+        page = result.project.sources["sch/Schematic1/04_乙.esch2"].documents[-1].live()
+        self.assertEqual(page["META"].fields["zIndex"], 4)
+
+    def test_new_page_gets_the_next_auto_number(self):
+        """两边的新页都以为自己是第 3 页，PCB 上存的都是 $3I1；合并后有一页成了第 4 页。"""
+        result = merge("new-pages")
+        self.assertEqual(sorted(self.stored(result.project, "R5", "R6")), ["$3I1", "$4I1"])
+        self.assertEqual(self.stale(result.project), [])
+        self.assertTrue(any("Channel ID" in n for n in result.notes))
+
+    def test_auto_numbers_follow_parts_added_to_the_same_page(self):
+        result = merge("same-page-pcb", renumber=True)
+        self.assertEqual(self.stored(result.project, "R5", "R6"), ["$1I5", "$1I6"])
+        self.assertEqual(self.stale(result.project), [])
+
+    def test_numbers_that_were_already_stale_are_left_alone(self):
+        base, ours, theirs = (cases.Edit(n) for n in ("base", "ours", "theirs"))
+        for edit in (base, ours, theirs):
+            old = edit.part(cases.PCB, "R1")
+            edit.set(cases.PCB, old, attrs={**old.fields["attrs"], "Channel ID": "$9I9"})
+        ours.add_resistor(cases.P1, 600, 450)
+        theirs.value(cases.P2, "R4", "2k")
+        projects = [e.project for e in (base, ours, theirs)]
+        result = check(merge_projects(*projects), *projects)
+        self.assertEqual(self.stored(result.project, "R1"), ["$9I9"])
+
+    def test_schematic_only_change_does_not_touch_the_board(self):
+        """甲只改了原理图、没有同步，乙只改了 PCB：编号在甲那边就已经对不上，不是合并引起的。"""
+        base, ours, theirs = (cases.Edit(n) for n in ("base", "ours", "theirs"))
+        doc = ours.doc(cases.P1)
+        doc.records.remove(ours.part(cases.P1, "J1"))
+        theirs.via("GND", 350, 850)
+        projects = [e.project for e in (base, ours, theirs)]
+        result = check(merge_projects(*projects), *projects)
+        self.assertNotEqual(self.stale(result.project), [])
+        self.assertEqual(result.project.sources[cases.PCB].dump(), theirs.project.sources[cases.PCB].dump())
+
+    def test_deletion_markers_take_a_number(self):
+        """编辑器删器件时留下标记占住原来的号，后面的器件不用改号。"""
+        edit = cases.Edit("ours")
+        before = channels(edit.project)
+        edit.delete(cases.P1, edit.part(cases.P1, "C1"))
+        after = channels(edit.project)
+        self.assertEqual(after, {k: v for k, v in before.items() if k in after})
+        self.assertEqual(len(before) - len(after), 1)
+
+    @staticmethod
+    def stored(project, *names):
+        return [p.records["channel"][1] for name in names for p in parts(project).values()
+                if p.key[0] == "PCB" and p.designator == name]
+
+    @staticmethod
+    def stale(project):
+        numbers = channels(project)
+        return [p.designator for p in parts(project).values()
+                if p.key[0] == "PCB" and p.records["channel"][1] != numbers.get((p.scope, p.uid))]
+
+    def test_new_pages_with_the_same_file_name_conflict(self):
+        ours, theirs = cases.Edit("ours"), cases.Edit("theirs")
+        ours.add_page("P3", "R5", "gge10")
+        theirs.add_page("P3", "R6", "gge11")
+        c = merge_projects(cases.Edit("base").project, ours.project, theirs.project).conflicts
+        self.assertEqual([(i.kind, i.where) for i in c], [("file", "sch/Schematic1/P3.esch2")])
+
+    def test_file_names_that_differ_only_in_case_conflict(self):
+        ours, theirs = cases.Edit("ours"), cases.Edit("theirs")
+        ours.add_page("Power", "R5", "gge10")
+        theirs.add_page("power", "R6", "gge11")
+        c = merge_projects(cases.Edit("base").project, ours.project, theirs.project).conflicts
+        self.assertEqual([(i.kind, i.where) for i in c], [("file", "sch/Schematic1/power.esch2")])
+
+
 class CommandLine(CommandCase):
+    def configure(self, name, text):
+        """把配置文件放进三份工程的根目录。"""
+        for side, project in zip(("base", "ours", "theirs"), cases.CASES[name].build()):
+            shutil.rmtree(self.root / side, ignore_errors=True)
+            project.save(self.root / side)
+            (self.root / side / cli.CONFIG).write_text(text, encoding="utf-8")
+
+    def test_policy_file_in_the_project(self):
+        self.configure("same-designator", '{"renumber": true}')
+        self.assertEqual(self.run_case("same-designator", "--no-verify")[0], 0)
+        out = Project.load(self.root / "out")
+        self.assertIn("R6", tags(out, cases.P2))
+        self.assertEqual(out.others[cli.CONFIG], b'{"renumber": true}')
+
+    def test_command_line_overrides_the_policy_file(self):
+        self.configure("same-designator", '{"renumber": true}')
+        self.assertEqual(self.run_case("same-designator", "--no-verify", "--no-renumber")[0], 1)
+
+    def test_strict_in_the_policy_file(self):
+        self.configure("same-new-net", '{"strict": true}')
+        self.assertEqual(self.run_case("same-new-net", "--no-verify")[0], 1)
+        self.assertEqual(self.run_case("same-new-net", "--no-verify", "--no-strict")[0], 0)
+
+    def test_bad_policy_file_is_refused(self):
+        for text in ("{", "[]", '{"renumbr": true}', '{"strict": "yes"}'):
+            with self.subTest(text):
+                self.configure("separate", text)
+                self.assertEqual(self.run_case("separate", "--no-verify")[0], 2)
+                self.assertFalse((self.root / "out").exists())
+
+    def test_confirmation_is_listed_in_text_and_json(self):
+        code, text = self.run_case("same-new-net", "--no-verify")
+        self.assertEqual(code, 0)
+        self.assertIn("需要确认 1 处", text)
+        item, = json.loads(self.report.read_text(encoding="utf-8"))["confirm"]
+        self.assertEqual((item["kind"], item["net"]), ("same-new-net", "SCL"))
+
     def test_conflict_leaves_the_output_directory_as_it_was(self):
         out = self.root / "work"
         cases.CASES["same-field"].build()[0].save(out)
@@ -125,6 +314,109 @@ class CommandLine(CommandCase):
         self.assertEqual(snapshot(self.root / "out"), {"笔记.txt": "别的内容".encode()})
 
 
+class CrashedSession(CommandCase):
+    """客户端会话崩溃时换新会话重做一次。这里用假的观测代替客户端。"""
+
+    def run_with(self, crashes, code="SESSION_DEAD"):
+        left = [crashes]
+        lock = threading.Lock()
+
+        def observer(project, pages):
+            with lock:
+                left[0] -= 1
+                if left[0] >= 0:
+                    raise eda.EdaError("render-process-gone", code)
+            return Observation()
+
+        fake = lambda *copies: verify(*copies, observer=observer)
+        with mock.patch.object(cli, "verify", fake):
+            return self.run_case("separate")
+
+    def test_one_crash_is_retried_and_reported(self):
+        code, text = self.run_with(1)
+        self.assertEqual(code, 0)
+        self.assertIn("已重试一次", text)
+        self.assertEqual(len(json.loads(self.report.read_text(encoding="utf-8"))["verification"]["retries"]), 1)
+
+    def test_no_crash_says_nothing(self):
+        code, text = self.run_with(0)
+        self.assertEqual(code, 0)
+        self.assertNotIn("重试", text)
+
+    def test_repeated_crashes_exit_4_without_output(self):
+        code, text = self.run_with(100)
+        self.assertEqual(code, 4)
+        self.assertIn("重试一次后仍然失败", text)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_other_errors_are_not_retried(self):
+        code, text = self.run_with(1, "REQUEST_TIMEOUT")
+        self.assertEqual(code, 4)
+        self.assertNotIn("重试", text)
+
+
+class AutomaticNames(unittest.TestCase):
+    def test_renumbered_name_in_a_schematic_violation_is_not_new(self):
+        """编辑器给没有位号的器件自动编号（$4I2），同一条违例在每份副本里号都不同。"""
+        entry = lambda n: Observation(sch_drc={"s": Counter([f'{{"primitives": [{{"name": "$4I{n}", "primitiveId": "e69"}}]}}'])})
+        self.assertTrue(check_drc([entry(1), entry(2), entry(3), entry(4)]).ok)
+        self.assertFalse(check_drc([Observation(), Observation(), Observation(), entry(4)]).ok)
+
+
+class MissingUniqueId(unittest.TestCase):
+    """真实提交里有没存唯一 ID 的器件，编辑器打开时临时补一个，每份副本补的号可能不同。"""
+
+    def test_part_is_known_by_its_record(self):
+        edit = cases.Edit("t")
+        self.assertEqual(_without_id(edit.project), {})
+        filled = {cases.P1: edit.project.sources[cases.P1].dump()}          # 当作编辑器补号之后的文件
+        tag, page = edit.attr(cases.P1, "R1", "Unique ID"), edit.doc(cases.P1).uuid
+        given, part = tag.fields["value"], tag.fields["parentId"]
+        edit.set(cases.P1, tag, value="")
+        missing = _without_id(edit.project)
+        self.assertEqual(missing, {(cases.P1, page): {part}})
+        seen = Observation(schematics={"s": {given: {"1": "VIN"}}}, props={"s": {given: {"Designator": "R1"}}})
+        _name_by_record(seen, missing, filled, {page: "s"})
+        self.assertEqual((list(seen.schematics["s"]), list(seen.props["s"])), ([f"记录:{part}"], [f"记录:{part}"]))
+
+
+class Names(unittest.TestCase):
+    def test_boards_with_the_same_unique_ids_do_not_share_designators(self):
+        seen = [Observation(props={"a": {"gge1": {"Designator": "C14"}}, "b": {"gge1": {"Designator": "C2"}}}) for _ in range(4)]
+        self.assertEqual((_designators(seen, "a"), _designators(seen, "b")), ({"gge1": "C14"}, {"gge1": "C2"}))
+
+
+class Rewrites(unittest.TestCase):
+    """打开时的改写：单边副本也有的不算，合并后多出来的才算。"""
+
+    def check(self, *sides):
+        seen = [Observation(changed_on_open=sorted({rel for rel, _ in s}), rewrites=Counter(s)) for s in sides]
+        return check_untouched(seen)
+
+    def test_rewrites_already_in_the_inputs(self):
+        old = {("a.esch2", "Designator"): 2}
+        check = self.check(old, old, old, old)
+        self.assertTrue(check.ok)
+        self.assertIn("没有合并引入的改写", check.summary)
+
+    def test_rewrites_brought_by_the_merge_in_the_same_file(self):
+        old = {("a.esch2", "Designator"): 2}
+        check = self.check(old, old, old, {("a.esch2", "Designator"): 3})
+        self.assertFalse(check.ok)
+        self.assertIn("a.esch2（Designator 1 处）", check.problems[0])
+        self.assertIn("位号或唯一 ID 重复", check.problems[0])
+
+    def test_index_time_stamps_are_not_a_problem(self):
+        """真实历史里的例子：索引的时间戳和文档头不一致，编辑器一打开就改成一致的。"""
+        stamp = lambda t, title="P1": json.dumps({"profile": {"sheets": {"s": {"title": title, "version": str(t), "updateTime": t}}}}).encode()
+        self.assertEqual(_rewrites("a.eprj3", stamp(5), stamp(3)), {("a.eprj3", STAMPS): 1})
+        self.assertEqual(_rewrites("a.eprj3", stamp(5), stamp(5, "P2")), {("a.eprj3", "文件"): 1})
+        check = self.check({}, {}, {}, {("a.eprj3", STAMPS): 1})
+        self.assertTrue(check.ok)
+        self.assertIn("时间戳", check.notes[0])
+        self.assertFalse(self.check({}, {}, {}, {("a.eprj3", "文件"): 1}).ok)
+
+
 @unittest.skipUnless(shutil.which("git"), "没有 git")
 class PlainGit(unittest.TestCase):
     """对照：同样的改动交给没有配置合并驱动的 git merge。"""
@@ -148,7 +440,7 @@ class PlainGit(unittest.TestCase):
             return git("merge", "--no-edit", "theirs", ok=False).returncode
 
     def test_outcomes_match_the_readme_table(self):
-        clean = {"separate", "deleted-pad", "same-designator", "renamed-label", "crossing"}
+        clean = {"separate", "deleted-pad", "deleted-widened", "same-designator", "same-new-net", "renamed-label", "crossing"}
         for name in cases.CASES:
             with self.subTest(name):
                 self.assertEqual(self.git_merge(name), 0 if name in clean else 1)

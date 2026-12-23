@@ -161,6 +161,61 @@ class Libraries(unittest.TestCase):
         self.assertEqual((c.kind, c.record), ("library", "f1"))
 
 
+class Deletions(unittest.TestCase):
+    """删除照删的那一边写。自己补一条删除标记会让后面器件的自动编号错位（真实历史重放里发现的）。"""
+
+    def test_a_line_removed_without_a_marker_stays_removed(self):
+        base = pcb(track("t1"), track("t2"), track("t3"))
+        r = merge_projects(base, pcb(track("t1", width=8), track("t2"), track("t3")), pcb(track("t1"), track("t3")))
+        self.assertEqual(r.conflicts, [])
+        self.assertEqual([x.id for x in r.project.sources[REL].documents[-1].records], ["t1", "t3"])
+
+    def test_a_marker_is_copied_as_it_is(self):
+        base = pcb(track("t1"), track("t2"))
+        r = merge_projects(base, pcb(track("t1", width=8), track("t2")), pcb(track("t1"), line("LINE", "t2", None, ticket=9)))
+        self.assertEqual(r.conflicts, [])
+        mark = r.project.sources[REL].documents[-1].records[1]
+        self.assertEqual((mark.id, mark.ticket, mark.deleted), ("t2", 9, True))
+
+
+class Sweeping(unittest.TestCase):
+    """两边各删掉一部分使用者，合起来没人用了：谁都不是最后一个，要由合并来清理。"""
+
+    def net(self, name):
+        return [line("NET", ["NET", name], {"netType": None}), line("RULE_SELECTOR", ["RULE_SELECTOR", ["NET", name]], {"ruleOrder": 4})]
+
+    def test_net_left_without_users(self):
+        make = lambda *tracks: pcb(*self.net("A"), *self.net("B"), track("b1", netName="B"), *tracks)
+        a1, a2 = track("a1"), track("a2", startY=5)
+        r = merge_projects(make(a1, a2), make(a1), make(a2))
+        self.assertEqual((r.conflicts, r.swept), ([], {REL: ["网络 A"]}))
+        self.assertEqual(sorted(live(r)), sorted(['["NET","B"]', '["RULE_SELECTOR",["NET","B"]]', "b1"]))
+
+    def test_idle_net_already_in_an_input_is_not_touched(self):
+        make = lambda *tracks: pcb(*self.net("A"), track("b1", netName="B"), *tracks)
+        r = merge_projects(make(track("a1")), make(), make(track("a1"), track("b2", netName="B", startY=5)))
+        self.assertEqual(r.swept, {})
+        self.assertIn('["NET","A"]', live(r))
+
+    def test_library_with_a_two_part_uuid_is_kept_while_used(self):
+        """有的库文档 uuid 是两段用下划线连起来的，不能当成没人引用。"""
+        uuid = "6c5a30410389ff37_97ea715c9f759166"
+        lib = doc("FOOTPRINT", uuid, line("META", "META", {"title": "0402"}))
+        use = lambda rid: line("COMPONENT", rid, {"attrs": {"Footprint": uuid}})
+        make = lambda *rids: project(lib, doc("PCB", "p1", *map(use, rids)))
+        r = merge_projects(make("c1", "c2", "c3"), make("c1", "c3"), make("c2", "c3"))
+        self.assertEqual((r.conflicts, r.swept), ([], {}))
+        self.assertEqual([d.doc_type for d in r.project.sources[REL].documents], ["FOOTPRINT", "PCB"])
+
+    def test_library_left_without_users(self):
+        lib = doc("FOOTPRINT", "f" * 16, line("META", "META", {"title": "0402"}))
+        use = lambda rid: line("COMPONENT", rid, {"attrs": {"Footprint": "f" * 16}})
+        make = lambda *rids: project(lib, doc("PCB", "p1", *map(use, rids)))
+        r = merge_projects(make("c1", "c2"), make("c1"), make("c2"))
+        self.assertEqual((r.conflicts, r.swept), ([], {REL: ["FOOTPRINT 0402"]}))
+        self.assertEqual([d.doc_type for d in r.project.sources[REL].documents], ["PCB"])
+
+
 class IndexAndFiles(unittest.TestCase):
     def index(self, **kw):
         page = {"uuid": "s1", "title": kw.pop("title", "P1"), "version": str(kw.get("time", 1)), "updateTime": kw.pop("time", 1)}
@@ -172,6 +227,13 @@ class IndexAndFiles(unittest.TestCase):
         self.assertEqual(r.conflicts, [])
         data = r.project.index.data
         self.assertEqual((data["profile"]["sheets"]["s1"]["updateTime"], data["content"]), (7, "说明"))
+
+    def test_a_single_sided_older_time_stamp_is_kept(self):
+        """真实历史里有时间戳变旧的提交：只有一边改过，就照那一边写，合并才等于那一边。"""
+        make = lambda **kw: pcb(track(), index=self.index(**kw))
+        base, older = make(time=5), make(time=3)
+        for ours, theirs in ((older, base), (base, older), (older, older)):
+            self.assertEqual(merge_projects(base, ours, theirs).project.files(), older.files())
 
     def test_other_index_fields_merge_one_by_one(self):
         make = lambda **kw: pcb(track(), index=self.index(**kw))

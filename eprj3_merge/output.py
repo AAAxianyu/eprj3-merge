@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import shlex
 from collections import Counter
-from dataclasses import asdict
 from pathlib import Path
 
 from .merge import Result
@@ -47,28 +46,38 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
 
 def as_dict(result: Result, verification: Verification | None, status: str, exit_code: int, inputs: dict,
             argv: list[str]) -> dict:
-    clean = lambda v: v if isinstance(v, (str, int, float, bool, type(None), dict, list)) else str(v)
     return {
         "status": status,
         "exit_code": exit_code,
         "inputs": inputs,
         "changes": result.stats,
         "normalized": result.normalized,
-        "conflicts": [{k: clean(v) for k, v in asdict(c).items() if v is not None} for c in result.conflicts],
+        "conflicts": [{k: _plain(v) for k, v in vars(c).items() if v is not None} for c in result.conflicts],
+        "swept": result.swept,
         "renames": result.renames,
         "renumber_command": (shlex.join(["eprj3-merge", *argv, "--renumber"])
                              if any(c.kind == "designator" for c in result.conflicts) else None),
         "repoured": result.stale_pours,
+        "confirm": result.confirm,
         "notes": result.notes,
         "verification": None if verification is None else {
-            "ok": verification.ok, "seconds": verification.seconds,
+            "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
             "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes}
                        for c in verification.checks]},
     }
 
 
+def _plain(value):
+    """换成 JSON 能表示的值；「这一边没有这个字段」写成文字。"""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value if isinstance(value, (str, int, float, bool, type(None))) else str(value)
+
+
 def _value(value) -> str:
-    text = str(value)
+    text = "、".join(map(str, value)) if isinstance(value, list) else str(value)
     return text if len(text) <= 80 else text[:77] + "…"
 
 
@@ -83,6 +92,8 @@ def as_text(report: dict) -> str:
         lines.append("客户端规范化（客户端保存时的改写，不是用户改动，按普通改动合并）：")
         for rel, n in report["normalized"].items():
             lines.append(f"  {rel}：" + "，".join(f"{k} {v} 处" for k, v in n.items()))
+    for rel, what in report["swept"].items():
+        lines.append(f"合并后没人再用、已清理（{rel}）：" + "、".join(what[:10]) + (f" 等 {len(what)} 个" if len(what) > 10 else ""))
     for item in report["renames"]:
         lines.append(f"  {item['kind']}：theirs 的 {item['designator']} 由 {item['from']} 改为 {item['to']}（{'、'.join(item['places'])}）")
     if report["conflicts"]:
@@ -109,6 +120,13 @@ def as_text(report: dict) -> str:
             if len(c["problems"]) > 20:
                 lines.append(f"      - 其余 {len(c['problems']) - 20} 条见 JSON 报告")
             lines += [f"      提示：{p}" for p in c["notes"]]
+        lines += [f"  注意：{r}" for r in check["retries"]]
+    if report["confirm"]:
+        lines.append(f"\n需要确认 {len(report['confirm'])} 处（没有拦下；加 --strict 时按冲突处理）：")
+        for n, item in enumerate(report["confirm"], 1):
+            lines.append(f"  {n}. {item['text']}")
+            if item["pins"]:
+                lines.append(f"     相连的引脚：{'、'.join(item['pins'][:12])}" + (f" 等 {len(item['pins'])} 个" if len(item["pins"]) > 12 else ""))
     lines += [f"提示：{n}" for n in report["notes"]]
     lines.append(f"\n{report['status']}")
     return "\n".join(lines).lstrip("\n")

@@ -1,9 +1,11 @@
 """合并后的复验。基线、ours、theirs 先各测一遍，合并结果只看新增的问题。判据见 docs/verification.md。"""
 from __future__ import annotations
 
+import copy
+import re
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,11 +13,14 @@ from pathlib import Path
 from . import eda
 from .merge import Result
 from .netcompare import compare, compare_props, desync
-from .observe import Observation, observe
+from .observe import STAMPS, Observation, observe
 from .project import Project
 
 
 DRC_UNIT = 0.254        # 违例明细里的距离以 10 mil 为单位：规则写 4.0157 mil，明细给 0.40157
+
+
+COPY_NAMES = ("基线", " ours ", " theirs ", "合并结果")
 
 
 @dataclass
@@ -24,6 +29,7 @@ class Check:
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     summary: str = ""
+    joined: list[tuple] = field(default_factory=list)      # (原理图或 PCB, 网络, 引脚)：两边各自新建的同名网络
 
     @property
     def ok(self) -> bool:
@@ -34,6 +40,7 @@ class Check:
 class Verification:
     checks: list[Check]
     seconds: float
+    retries: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -51,8 +58,10 @@ def added(base: Counter, ours: Counter, theirs: Counter, merged: Counter) -> Cou
     return out
 
 
-def verify(base: Project, ours: Project, theirs: Project, result: Result) -> Verification:
+def verify(base: Project, ours: Project, theirs: Project, result: Result, observer=observe) -> Verification:
+    """observer 可以换成带缓存的版本；历史重放时同一份工程会反复出现。"""
     start = time.time()
+    retries: list[str] = []
     merged = result.project
     copies = (base, ours, theirs, merged)
     files = [p.files() for p in copies]
@@ -61,12 +70,13 @@ def verify(base: Project, ours: Project, theirs: Project, result: Result) -> Ver
     unique = [next(i for i in range(4) if files[i] == files[n]) for n in range(4)]     # 内容相同的副本只测一次
     with ThreadPoolExecutor(4) as pool:
         formats = pool.submit(check_format, *copies)
-        jobs = {i: pool.submit(observe, copies[i], pages) for i in set(unique)}
+        jobs = {i: pool.submit(eda.retry_crashed, lambda i=i: observer(copies[i], pages), f"打开{COPY_NAMES[i]}", retries)
+                for i in set(unique)}
         seen = [jobs[i].result() for i in unique]
+        _apply_renames(seen, result, merged, unique)
         checks = [formats.result(), check_untouched(seen)]
-    _apply_renames(seen, result, merged, unique)
     checks += [check_connections(seen), check_sync(seen, merged), check_drc(seen)]
-    return Verification(checks, round(time.time() - start, 1))
+    return Verification(checks, round(time.time() - start, 1), retries)
 
 
 def _boards(project: Project) -> dict[str, str]:
@@ -80,7 +90,7 @@ def _apply_renames(seen: list[Observation], result: Result, merged: Project, uni
     if not result.renames:
         return
     boards = _boards(merged)
-    theirs = seen[2]
+    theirs = seen[2] = copy.deepcopy(seen[2])
     for item in result.renames:
         for uuid, props in theirs.props.items():
             if boards.get(uuid, uuid) != item["scope"]:
@@ -131,27 +141,53 @@ def check_format(*copies: Project) -> Check:
 
 
 def check_untouched(seen: list[Observation]) -> Check:
-    check = Check("打开后文件未被改写")
-    before = set(seen[1].changed_on_open) | set(seen[2].changed_on_open)
-    for rel in seen[3].changed_on_open:
-        (check.notes if rel in before else check.problems).append(
-            f"编辑器打开工程时改写了 {rel}" + ("（单边副本也会这样）" if rel in before else "，多半是位号或唯一 ID 重复"))
-    check.summary = "无界面打开后，文件与写出的一致" if not seen[3].changed_on_open else f"{len(seen[3].changed_on_open)} 个文件被改写"
+    """编辑器打开工程时会不会改写文件。单边副本打开时同样会有的改写，不算合并引入的；只更新索引时间戳的也不算。"""
+    check = Check("打开时的改写只看新增")
+    files = seen[3].changed_on_open
+    harmless = {rel for rel, kind in seen[3].rewrites if kind == STAMPS}
+    fresh = defaultdict(dict)
+    for (rel, kind), n in sorted(added(*(s.rewrites for s in seen)).items()):
+        if kind != STAMPS:
+            fresh[rel][kind] = n
+    for rel, kinds in fresh.items():
+        why = "，多半是位号或唯一 ID 重复" if kinds.keys() & {"Designator", "Unique ID"} else ""
+        what = "、".join(f"{kind} {n} 处" for kind, n in kinds.items())
+        check.problems.append(f"编辑器打开合并结果时改写了 {rel}（{what}），单边副本没有这个现象{why}")
+    known = [rel for rel in files if rel not in fresh and rel not in harmless]
+    if not files:
+        check.summary = "打开后文件与写出的完全一致"
+    elif fresh:
+        check.summary = f"合并引入的改写 {sum(sum(kinds.values()) for kinds in fresh.values())} 处"
+    else:
+        check.summary = "没有合并引入的改写"
+        check.summary += f"；{len(known)} 个文件打开时会被编辑器改写，单边副本打开时同样如此" if known else ""
+    check.notes += [f"{rel} 打开时会被编辑器改写，合并前的副本就是这样" for rel in known]
+    check.notes += [f"{rel} 打开时编辑器会更新里面的时间戳，内容不变" for rel in files if rel in harmless]
     return check
+
+
+def _designators(seen: list[Observation], uuid: str) -> dict[str, str]:
+    """唯一 ID -> 位号，只在这一张原理图或 PCB 内有效：不同板子会用同样的唯一 ID。"""
+    return {comp: props.get("Designator") or comp for n in (0, 2, 1, 3) for comp, props in seen[n].props.get(uuid, {}).items()}
 
 
 def check_connections(seen: list[Observation]) -> Check:
     check = Check("逐网络引脚比较")
-    names = {**seen[0].names, **seen[2].names, **seen[1].names, **seen[3].names}
     pins = 0
     for kind, title in (("schematics", "原理图"), ("pcbs", "PCB")):
         maps = [getattr(s, kind) for s in seen]
         for uuid in sorted(set().union(*maps)):
+            names = _designators(seen, uuid)
             findings = compare(*(m.get(uuid, {}) for m in maps), names)
             findings += compare_props(*(s.props.get(uuid, {}) for s in seen), names)
             pins += sum(map(len, maps[3].get(uuid, {}).values()))
             for f in findings:
-                (check.problems if f.fatal else check.notes).append(f"{title}：{f.text}")
+                if f.kind == "joined":
+                    check.joined.append((title, f.net, [f"{names.get(c, c)}.{p}" for c, p in f.pins]))
+                elif f.fatal:
+                    check.problems.append(f"{title}：{f.text}")
+                else:
+                    check.notes.append(f"{title}：{f.text}")
     check.summary = f"核对 {pins} 个引脚，不符 {len(check.problems)} 处"
     return check
 
@@ -171,7 +207,8 @@ def check_sync(seen: list[Observation], merged: Project) -> Check:
                     known += 1
                 else:
                     comp, pin = key
-                    check.problems.append(f"{seen[3].names.get(comp, comp)}" + (f".{pin}" if pin != "*" else "") + f"：{text}")
+                    names = {**_designators(seen, pcb), **_designators(seen, sch)}
+                    check.problems.append(names.get(comp, comp) + (f".{pin}" if pin != "*" else "") + f"：{text}")
     if known:
         check.notes.append(f"有 {known} 处原理图与 PCB 不一致，合并前的副本里就有")
     check.summary = f"新增不一致 {len(check.problems)} 处，原有 {known} 处"
@@ -204,10 +241,18 @@ def check_drc(seen: list[Observation]) -> Check:
         for net, n in added(*lines, seen[3].ratlines[pcb]).items():
             check.problems.append(f"网络 {net} 多了 {n} 条飞线（未布通）")
     for sch in sorted(seen[3].sch_drc):
-        for key, n in added(*(s.sch_drc.get(sch, none) for s in seen)).items():
+        for key, n in added(*(_stable_names(s.sch_drc.get(sch, none)) for s in seen)).items():
             check.problems.append(f"原理图 {key}")
     check.summary = f"合并后共 {total} 条，新增 {len(check.problems)} 条"
     return check
+
+
+def _stable_names(items: Counter) -> Counter:
+    """去掉条目里编辑器自动编的名字（$4I2 一类）：它随页面内容变，同一条违例在各副本里会编成不同的号。"""
+    out = Counter()
+    for key, n in items.items():
+        out[re.sub(r'"\$\w+"', '"$"', key)] += n
+    return out
 
 
 def _net_alias(side: dict, merged: dict) -> dict[str, str]:

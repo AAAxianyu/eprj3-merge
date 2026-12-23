@@ -10,9 +10,11 @@ from pathlib import Path
 
 from . import eda
 from .netcompare import Netlist
-from .project import Project
-from .records import Record
+from .merge import STAMP_FIELDS, attributes, same
+from .project import SOURCE_SUFFIXES, Project
+from .records import Record, SourceFile
 
+STAMPS = "时间戳"
 LIST = """
 await eda.dmt_Project.waitForReady();
 const pcbs = await eda.dmt_Pcb.getAllPcbsInfo(), schs = await eda.dmt_Schematic.getAllSchematicsInfo();
@@ -57,22 +59,47 @@ return (await eda.pcb_Document.save()) ? 'ok' : null;
 class Observation:
     schematics: dict[str, Netlist] = field(default_factory=dict)    # 原理图 uuid -> 网表
     pcbs: dict[str, Netlist] = field(default_factory=dict)          # PCB uuid -> 网表
-    names: dict[str, str] = field(default_factory=dict)             # 唯一 ID -> 位号
     props: dict[str, dict] = field(default_factory=dict)            # 原理图或 PCB uuid -> {唯一 ID: 器件属性}
     pcb_drc: dict[str, Counter] = field(default_factory=dict)       # PCB uuid -> {违例键: 次数}
     pcb_drc_items: dict[str, dict] = field(default_factory=dict)    # PCB uuid -> {违例键: 原始条目}
     sch_drc: dict[str, Counter] = field(default_factory=dict)
     ratlines: dict[str, Counter] = field(default_factory=dict)      # PCB uuid -> {网络: 飞线数}
-    changed_on_open: list[str] = field(default_factory=list)
+    changed_on_open: list[str] = field(default_factory=list)        # 打开时被编辑器改写的文件
+    rewrites: Counter = field(default_factory=Counter)              # {(文件, 记录种类): 被改写的条数}
 
 
-def _netlist(text: str, names: dict, props: dict) -> Netlist:
+def _netlist(text: str, props: dict) -> Netlist:
     out = {}
     for key, comp in (json.loads(text).get("components") or {}).items():
         props[key] = {k: v for k, v in (comp.get("props") or {}).items() if k != "Unique ID"}
-        names[key] = props[key].get("Designator") or key
         out[key] = {str(pin.get("number") or n): pin.get("net") or "" for n, pin in (comp.get("pinInfoMap") or {}).items()}
     return out
+
+
+def _without_id(project: Project) -> dict[tuple[str, str], set[str]]:
+    """没有存唯一 ID 的器件：{(文件, 图页 uuid): {器件记录 id}}。真实工程里见过，编辑器打开图页时才补上。"""
+    out = {}
+    for rel, src in project.sources.items():
+        for doc in src.documents:
+            if doc.doc_type == "SCH_PAGE":
+                value = lambda attrs, key: key in attrs and attrs[key].fields.get("value")
+                found = {comp for comp, attrs in attributes(doc.live()).items()
+                         if comp and value(attrs, "Designator") and not value(attrs, "Unique ID")}
+                if found:
+                    out[rel, doc.uuid] = found
+    return out
+
+
+def _name_by_record(out: Observation, missing: dict, after: dict[str, bytes], owner: dict[str, str]) -> None:
+    """编辑器临时补的唯一 ID 随内容变，同一个器件在各副本里对不上；网表里改用器件的记录 id 称呼它。"""
+    for (rel, page), comps in missing.items():
+        docs = SourceFile.parse(after[rel]).by_key() if rel in after else {}
+        attrs = attributes(docs["SCH_PAGE", page].live()) if ("SCH_PAGE", page) in docs else {}
+        for comp in comps:
+            given = attrs.get(comp, {}).get("Unique ID")
+            for table in (out.schematics.get(owner.get(page)), out.props.get(owner.get(page))):
+                if given and table and given.fields.get("value") in table:
+                    table[f"记录:{comp}"] = table.pop(given.fields["value"])
 
 
 def _fill_owner(project: Project) -> dict[str, str]:
@@ -97,27 +124,21 @@ def observe(project: Project, pages: set[str] = frozenset()) -> Observation:
     """pages 是要逐一打开的图页；编辑器只在打开图页时才会改写重复的位号。"""
     out = Observation()
     fills = _fill_owner(project)
+    missing = _without_id(project)
+    pages = {*pages, *(page for _, page in missing)}
     with tempfile.TemporaryDirectory(prefix="eprj3-merge-") as tmp:
         root = Path(tmp) / "project"
         project.save(root)
         with eda.session(root / project.index_name) as session:
             listing = session.retry(LIST)
-            for sch in listing["schs"]:
-                for page in [p for p in sch["pages"] if p in pages] or sch["pages"][:1]:
-                    session.retry(OPEN, {"uuid": page})
-                if sch["pages"]:
-                    got = session.retry(SCHEMATIC)
-                    out.schematics[sch["uuid"]] = _netlist(got["netlist"], out.names, out.props.setdefault(sch["uuid"], {}))
-                    out.sch_drc[sch["uuid"]] = Counter(
-                        json.dumps({k: v for k, v in e.items() if k != "globalIndex"}, ensure_ascii=False, sort_keys=True)
-                        for e in got["drc"] if e.get("type") != "warn")
+            # 先读 PCB：有的工程先把图页全打开之后，PCB 的 getNetlist 会一直不返回（4.1.128 实测）
             for uuid in listing["pcbs"]:
                 tab = session.retry(OPEN, {"uuid": uuid})
                 got = session.retry(PCB)
                 session.run(CLOSE, {"tab": tab})
                 if len(got["violations"]) != got["total"]:
                     raise eda.EdaError(f"DRC 明细不完整：{len(got['violations'])}/{got['total']}")
-                out.pcbs[uuid] = _netlist(got["netlist"], out.names, out.props.setdefault(uuid, {}))
+                out.pcbs[uuid] = _netlist(got["netlist"], out.props.setdefault(uuid, {}))
                 # 每条飞线的两端都会再报一次「未连接」，由谁代表一片铜并不固定；这类只按飞线数比较
                 ends = {end for _, *pair in got["ratlines"] for end in pair}
                 keys = [(violation_key(v, fills), v) for v in got["violations"]
@@ -125,10 +146,46 @@ def observe(project: Project, pages: set[str] = frozenset()) -> Observation:
                 out.pcb_drc[uuid] = Counter(k for k, _ in keys)
                 out.pcb_drc_items[uuid] = dict(keys)
                 out.ratlines[uuid] = Counter(net for net, *_ in got["ratlines"])
+            for sch in listing["schs"]:
+                for page in [p for p in sch["pages"] if p in pages] or sch["pages"][:1]:
+                    session.retry(OPEN, {"uuid": page})
+                if sch["pages"]:
+                    got = session.retry(SCHEMATIC)
+                    out.schematics[sch["uuid"]] = _netlist(got["netlist"], out.props.setdefault(sch["uuid"], {}))
+                    out.sch_drc[sch["uuid"]] = Counter(
+                        json.dumps({k: v for k, v in e.items() if k != "globalIndex"}, ensure_ascii=False, sort_keys=True)
+                        for e in got["drc"] if e.get("type") != "warn")
         after = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        _name_by_record(out, missing, after, {page: sch["uuid"] for sch in listing["schs"] for page in sch["pages"]})
         before = project.files()
         out.changed_on_open = sorted(k for k in {*before, *after} if before.get(k) != after.get(k))
+        for rel in out.changed_on_open:
+            out.rewrites.update(_rewrites(rel, before.get(rel), after.get(rel)))
     return out
+
+
+def _without_stamps(value):
+    if isinstance(value, dict):
+        return {k: _without_stamps(v) for k, v in value.items() if k not in STAMP_FIELDS}
+    return value
+
+
+def _rewrites(rel: str, before: bytes | None, after: bytes | None) -> Counter:
+    """编辑器改写了哪些记录；不是记录流的文件整份算一处。
+    索引里的时间戳和文档头不一致时，编辑器会把索引改成一致的，这种单独标成 STAMPS。"""
+    if before and after and rel.endswith(".eprj3") and _without_stamps(json.loads(before)) == _without_stamps(json.loads(after)):
+        return Counter({(rel, STAMPS): 1})
+    if before is None or after is None or Path(rel).suffix not in SOURCE_SUFFIXES:
+        return Counter({(rel, "文件"): 1})
+    out = Counter()
+    old, new = (SourceFile.parse(data).by_key() for data in (before, after))
+    for key in {*old, *new}:
+        x, y = (docs[key].live() if key in docs else {} for docs in (old, new))
+        for rid in {*x, *y}:
+            if not same(x.get(rid), y.get(rid)):
+                rec = y.get(rid) or x[rid]
+                out[rel, str(rec.fields.get("key") or rec.type)] += 1
+    return out or Counter({(rel, "行序或写法"): 1})
 
 
 def repour(project: Project, rels: list[str]) -> None:

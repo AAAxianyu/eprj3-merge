@@ -1,7 +1,7 @@
 """逐网络引脚比较的判据。网表都是为测试构造的。"""
 import unittest
 
-from eprj3_merge.netcompare import compare, desync
+from eprj3_merge.netcompare import compare, compare_props, desync
 
 
 def net(**nets):
@@ -54,6 +54,26 @@ class Passes(unittest.TestCase):
         theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
         self.assertEqual(kinds(ours, theirs, net(X="A.1 B.1 Q.1", Y="D.1 E.1 C.1", NC="S.1")), [])
 
+    def test_pin_leaving_alone_for_a_new_net_with_new_pins(self):
+        """真实历史里的例子：C 离开 X，和新放的 T 组成新网络；X 上的老引脚都还在，另一边接上来的 Q 跟着它们。"""
+        ours = net(X="A.1 B.1", NEW="C.1 T.1", Y="D.1 E.1", NC="Q.1 S.1")
+        theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
+        self.assertEqual(kinds(ours, theirs, net(X="A.1 B.1 Q.1", NEW="C.1 T.1", Y="D.1 E.1", NC="S.1")), [])
+
+    def test_whole_net_renamed_while_two_pins_join_it(self):
+        """X 上只有一个引脚，整个改名；另一边往 X 上接了两个引脚。它们互相连着，但都没接到该接的地方。"""
+        base = net(X="A.1", Y="K.1 L.1", NC="Q.1")
+        ours = net(X2="A.1", Y="K.1 L.1", NC="Q.1")
+        theirs = net(X="A.1 K.1 Q.1", Y="L.1")
+        found = {f.kind for f in compare(base, ours, theirs, net(X2="A.1", X="K.1 Q.1", Y="L.1")) if f.fatal}
+        self.assertIn("broken", found)
+
+    def test_pin_moved_alone_to_a_new_net_counts_as_detached(self):
+        """真实历史里的例子：C 单独挪到一个还没有别的引脚的新网络，另一边往原网络上接了 Q。"""
+        ours = net(X="A.1 B.1", NEW="C.1", Y="D.1 E.1", NC="Q.1 S.1")
+        theirs = net(X="A.1 B.1 C.1 Q.1", Y="D.1 E.1", NC="S.1")
+        self.assertEqual(kinds(ours, theirs, net(X="A.1 B.1 Q.1", NEW="C.1", Y="D.1 E.1", NC="S.1")), [])
+
     def test_same_new_net_name_is_only_a_notice(self):
         ours = net(X="A.1 B.1 C.1", Y="D.1 E.1", SDA="Q.1", NC="S.1")
         theirs = net(X="A.1 B.1 C.1", Y="D.1 E.1", SDA="S.1", NC="Q.1")
@@ -62,6 +82,14 @@ class Passes(unittest.TestCase):
         base, ours, theirs = new(BASE, "Q", "S"), new(ours, "S"), new(theirs, "Q")
         self.assertEqual(kinds(ours, theirs, merged, base), [])
         self.assertEqual(kinds(ours, theirs, merged, base, fatal=False), ["joined"])
+
+
+    def test_pins_moved_from_old_nets_to_the_same_new_net(self):
+        ours = net(X="A.1 B.1", Y="D.1 E.1", SCL="C.1", NC="Q.1 S.1")
+        theirs = net(X="A.1 C.1", Y="D.1 E.1", SCL="B.1", NC="Q.1 S.1")
+        merged = net(X="A.1", Y="D.1 E.1", SCL="B.1 C.1", NC="Q.1 S.1")
+        self.assertEqual(kinds(ours, theirs, merged), [])
+        self.assertEqual(kinds(ours, theirs, merged, fatal=False), ["joined"])
 
 
 class Failures(unittest.TestCase):
@@ -111,6 +139,18 @@ class Failures(unittest.TestCase):
     def test_wrong_name(self):
         merged = net(Z="A.1 B.1 C.1", Y="D.1 E.1", NC="Q.1 S.1")
         self.assertEqual(kinds(BASE, BASE, merged), ["net-name"])
+
+
+class Properties(unittest.TestCase):
+    def test_a_property_dropped_by_one_side_is_not_a_clash(self):
+        base, gone = {"U": {"Noise": "42uV", "Name": "A"}}, {"U": {"Noise": None, "Name": "A"}}
+        self.assertEqual(compare_props(base, base, gone, gone), [])
+        self.assertEqual([f.kind for f in compare_props(base, base, gone, base)], ["property"])
+
+    def test_two_different_values_clash(self):
+        make = lambda name: {"R": {"Name": name}}
+        self.assertEqual([f.kind for f in compare_props(make("1k"), make("2k"), make("3k"), make("2k"))], ["both-changed"])
+        self.assertEqual(compare_props(make("1k"), make("2k"), make("1k"), make("2k")), [])
 
 
 class Desync(unittest.TestCase):

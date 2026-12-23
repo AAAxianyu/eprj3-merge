@@ -32,6 +32,13 @@ class Index:
     def dump(self) -> bytes:
         return self.raw
 
+    def with_data(self, data: dict) -> "Index":
+        """换一份内容，缩进和结尾照原文件的写法。"""
+        text = self.raw.decode("utf-8-sig")
+        indent = None if "\n" not in text.strip() else len(text.split("\n")[1]) - len(text.split("\n")[1].lstrip(" "))
+        raw = json.dumps(data, ensure_ascii=False, indent=indent) + text[len(text.rstrip()):]
+        return Index(raw.encode("utf-8"), data)
+
 
 @dataclass
 class Project:
@@ -44,29 +51,37 @@ class Project:
     def load(cls, path: str | Path) -> "Project":
         """path 可以是工程目录，也可以是其中的 .eprj3 索引文件。"""
         path = Path(path)
-        if path.is_dir():
-            found = sorted(p for p in path.glob("*.eprj3") if p.is_file())
-            if len(found) != 1:
-                raise FormatError(f"{path} 下应有且只有一个 .eprj3 索引，实际 {len(found)} 个")
-            path = found[0]
-        root = path.parent
-        project = cls(path.name, Index.parse(path.read_bytes()))
+        root = path if path.is_dir() else path.parent
+        files = {}
         for file in sorted(root.rglob("*")):
             rel = file.relative_to(root)
-            if IGNORED_DIRS & set(rel.parts) or file == path:
+            if IGNORED_DIRS & set(rel.parts):
                 continue
             if file.is_symlink():
                 raise FormatError(f"工程目录里有符号链接，不处理：{rel}")
-            if not file.is_file():
+            if file.is_file():
+                files[rel.as_posix()] = file.read_bytes()
+        return cls.from_files(files, None if path.is_dir() else path.name, str(path))
+
+    @classmethod
+    def from_files(cls, files: dict[str, bytes], index_name: str | None = None, where: str = "工程") -> "Project":
+        """files 是相对路径 -> 内容。没有指明索引时，顶层应有且只有一个 .eprj3。"""
+        if index_name is None:
+            found = [rel for rel in files if rel.endswith(".eprj3") and "/" not in rel]
+            if len(found) != 1:
+                raise FormatError(f"{where} 下应有且只有一个 .eprj3 索引，实际 {len(found)} 个")
+            index_name = found[0]
+        project = cls(index_name, Index.parse(files[index_name]))
+        for rel, data in files.items():
+            if rel == index_name:
                 continue
-            data = file.read_bytes()
-            if file.suffix in SOURCE_SUFFIXES:
+            if Path(rel).suffix in SOURCE_SUFFIXES:
                 try:
-                    project.sources[rel.as_posix()] = SourceFile.parse(data)
+                    project.sources[rel] = SourceFile.parse(data)
                 except FormatError as exc:
                     raise FormatError(f"{rel}：{exc}") from None
             else:
-                project.others[rel.as_posix()] = data
+                project.others[rel] = data
         return project
 
     def files(self) -> dict[str, bytes]:

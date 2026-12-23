@@ -10,14 +10,16 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 
 class EdaError(RuntimeError):
-    pass
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 def locate() -> str:
@@ -39,7 +41,8 @@ def call(*args: str, stdin: str | None = None, timeout: float = 180):
     except ValueError:
         raise EdaError(f"CLI 没有返回 JSON：{(proc.stdout or proc.stderr)[:300]}") from None
     if not reply.get("ok"):
-        raise EdaError(json.dumps(reply.get("error"), ensure_ascii=False))
+        error = reply.get("error")
+        raise EdaError(json.dumps(error, ensure_ascii=False), error.get("code") if isinstance(error, dict) else None)
     return reply.get("value")
 
 
@@ -89,5 +92,22 @@ def session(index_file: str | Path):
     sid = value["sessionId"]
     try:
         yield Session(sid)
-    finally:
-        call("session", "close", "--session", sid, "--destroy", "true")
+    except BaseException:
+        with suppress(EdaError, OSError, subprocess.SubprocessError):     # 会话可能已经不在了，不要盖住原来的错误
+            call("session", "close", "--session", sid, "--destroy", "true")
+        raise
+    call("session", "close", "--session", sid, "--destroy", "true")
+
+
+def retry_crashed(work, what: str, log: list[str]):
+    """客户端的会话进程崩溃时换新会话重做一次；再崩就报错。work 必须每次都从全新的副本开始。"""
+    try:
+        return work()
+    except EdaError as exc:
+        if exc.code != "SESSION_DEAD":
+            raise
+        log.append(f"{what}时客户端会话崩溃，已重试一次")
+        try:
+            return work()
+        except EdaError as again:
+            raise EdaError(f"{what}时客户端会话崩溃，重试一次后仍然失败：{again}", again.code) from None

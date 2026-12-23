@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import combinations
 
@@ -22,6 +22,7 @@ class Finding:
     text: str
     pins: list[Pin] = field(default_factory=list)
     fatal: bool = True  # False 为提示，不影响是否通过
+    net: str | None = None      # joined：相连的网络名
 
 
 def is_auto(net: str | None) -> bool:
@@ -123,20 +124,24 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
         if want:
             parent[root(i)] = root(j)
 
+    left = [Counter((state[BASE], state[side]) for state in present.values()) for side in range(4)]    # 从哪个网络去了哪个网络，各几个引脚
     old_nets = {state[BASE] for state in states if state[BASE] is not None}
     broken, shorted, reconnected, met = defaultdict(set), defaultdict(set), defaultdict(set), defaultdict(set)
     for (i, j), want in sorted(expected.items()):
         got = joined(MERGED, i, j)
         both = groups[states[i]] + groups[states[j]]
         if want and not got:
-            if not _excused(states, expected, i, j, old_nets):
+            if not _excused(states, expected, i, j, old_nets, left):
                 broken[_pair(states[i][MERGED], states[j][MERGED])].update(both)
-        elif got and want is False and joined(BASE, i, j):
-            reconnected[states[i][MERGED]].update(both)
         elif got and not want and root(i) != root(j):
-            # 两边各自新建、用户起了同一个名字：按名字相连是 EDA 的本意，只提示
             net = states[i][MERGED]
-            (met if want is None and _named(net) and net not in old_nets else shorted)[net].update(both)
+            meant = want is None or all(_expected_net(states[k]) == net for k in (i, j))
+            if meant and _named(net) and net not in old_nets:
+                met[net].update(both)           # 两边各自接到新网络、用户起了同一个名字：按名字相连是 EDA 的本意，只提示
+            elif want is False and joined(BASE, i, j):
+                reconnected[net].update(both)
+            else:
+                shorted[net].update(both)
     for (a, b), pins in broken.items():
         here = [listing([p for p in pins if present[p][MERGED] == net]) for net in (a, b)]
         out.append(Finding("broken", f"本应连通的引脚被分到两个网络：{_net(a)} 上的 {here[0]}；{_net(b)} 上的 {here[1]}",
@@ -146,12 +151,13 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
     for net, pins in reconnected.items():
         out.append(Finding("reconnected", f"有一边断开的连接在 {_net(net)} 上又连上了：{listing(pins)}", sorted(pins)))
     for net, pins in met.items():
-        out.append(Finding("joined", f"两边各自新建了同名网络 {net}，合并后相连：{listing(pins)}", sorted(pins), fatal=False))
+        out.append(Finding("joined", f"两边各自新建了同名网络 {net}，合并后相连：{listing(pins)}", sorted(pins), fatal=False, net=net))
 
     # 3. 网络名
     renamed, clash = defaultdict(list), defaultdict(list)
-    for pin, (b, o, t, m) in present.items():
-        want = _three_way(b, o, t) if None not in (o, t) else (o if t is None else t)
+    for pin, state in present.items():
+        _, o, t, m = state
+        want = _expected_net(state)
         if want is None:
             clash[o, t].append(pin)
         elif want != m and (_named(want) or _named(m)):
@@ -164,11 +170,17 @@ def compare(base: Netlist, ours: Netlist, theirs: Netlist, merged: Netlist,
     return out
 
 
-def _excused(states, expected, i, j, old_nets) -> bool:
+def _expected_net(state: tuple) -> str | None:
+    """按三方规则，这个引脚应当在哪个网络上；两边改得不同时为 None。"""
+    b, o, t, _ = state
+    return _three_way(b, o, t) if None not in (o, t) else (o if t is None else t)
+
+
+def _excused(states, expected, i, j, old_nets, left) -> bool:
     """一边把引脚 p 从网络 X 上摘走，另一边同时往 X 上接了 q：q 留在 X 上，p 不必跟 q 相连。
 
-    只有 p 去了「未连接」或基线里已有的别的网络，并且 q 仍然连着 X 上的其他老引脚时才成立。
-    p 去的是新名字时，可能是 X 被改名，分不清 q 该跟谁，不予豁免。
+    q 必须仍然连着原来就在 X 上的其他引脚；并且 p 去了「未连接」、基线里已有的别的网络，或者它是 X 上
+    唯一去那个新网络的引脚。X 上有几个引脚一起去了同一个新名字时，可能是 X 被改名，分不清 q 该跟谁，不予豁免。
     """
     for p, q in ((i, j), (j, i)):
         for side, other in ((OURS, THEIRS), (THEIRS, OURS)):
@@ -178,10 +190,10 @@ def _excused(states, expected, i, j, old_nets) -> bool:
             if states[p][other] != states[q][other]:
                 continue        # p、q 不是另一边接到一起的
             target = states[p][side]
-            if not (target.startswith("未连接:") or _named(target) and target in old_nets):
+            if not (target.startswith("未连接:") or _named(target) and (target in old_nets or left[side][states[p][BASE], target] == 1)):
                 continue
             for k in range(len(states)):
-                if k in (p, q) or states[k][BASE] is None:
+                if k in (p, q) or states[k][BASE] != states[p][BASE]:
                     continue
                 if (states[k][other] == states[q][other] and states[k][MERGED] == states[q][MERGED]
                         and expected.get((min(k, q), max(k, q)))):
@@ -208,14 +220,14 @@ def compare_props(base: dict, ours: dict, theirs: dict, merged: dict, names: dic
         if o is None and t is None:
             continue        # 多出来的器件由引脚比较报告
         for key in sorted({*now, *(o or {}), *(t or {})}):
-            x, y, z = ((side or {}).get(key) for side in (b, o, t))
-            if any(str(v or "").startswith("$") for v in (x, y, z, now.get(key))):
+            x, y, z, m = ((side or {}).get(key) or "" for side in (b, o, t, now))      # 没有这个属性和值为空一样看待
+            if any(str(v).startswith("$") for v in (x, y, z, m)):
                 continue        # Channel ID 一类由编辑器按页内顺序自动编号，会随改动漂移
             want = z if o is None else y if t is None else _three_way(x, y, z)
-            if want is None and y != z:
-                out.append(Finding("both-changed", f"两边把 {names.get(comp, comp)} 的 {key} 改成了不同的值：{y}、{z}"))
-            elif want != now.get(key):
-                out.append(Finding("property", f"{names.get(comp, comp)} 的 {key} 应为 {want}，合并结果是 {now.get(key)}"))
+            if want is None:
+                out.append(Finding("both-changed", f"两边把 {names.get(comp, comp)} 的 {key} 改成了不同的值：{y}、{z}", [(comp, "*")]))
+            elif want != m:
+                out.append(Finding("property", f"{names.get(comp, comp)} 的 {key} 应为 {want or '空'}，合并结果是 {m or '空'}", [(comp, "*")]))
     return out
 
 

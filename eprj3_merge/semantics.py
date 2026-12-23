@@ -4,10 +4,11 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from .merge import COUPLED, MAIN_DOCS, OURS, THEIRS, VIEW_TYPES, Conflict, Result, attributes, label
@@ -17,6 +18,7 @@ from .records import Document, Record, SourceFile
 # 改了不影响铜皮形状的记录
 NOT_COPPER = VIEW_TYPES | {"META", "ATTR", "NET", "STRING", "CANVAS", "LAYER", "LAYER_PHYS", "SILK_OPTS", "D3_ATTRIBUTE",
                            "PANELIZE", "POURED"}
+OLD_ID = re.compile(r"e\d+")
 LIBRARY_KEYS = {"Device": "器件", "Symbol": "符号", "Footprint": "封装"}
 
 
@@ -29,11 +31,15 @@ class Part:
     scope: str          # 同一块板的原理图和 PCB 属于同一范围
     designator: str
     uid: str
-    records: dict       # {"designator": 记录, "uid": 记录}
+    records: dict       # {"designator": 记录, "uid": [记录], "channel": (记录, 自动编号)}
 
     @property
     def place(self):
         return self.rel, self.key, self.rid
+
+
+def _sheets(project: Project) -> dict:
+    return (project.index.data.get("profile") or {}).get("sheets") or {}
 
 
 def parts(project: Project) -> dict[tuple, Part]:
@@ -61,6 +67,10 @@ def parts(project: Project) -> dict[tuple, Part]:
                             inner or (uid.fields.get("value") if uid else "") or "", {})
                 if des:
                     part.records["designator"] = des
+                kept = (rec.fields.get("attrs") or {}).get("Channel ID")
+                tag = mine.get("Channel ID")
+                if kept or tag:
+                    part.records["channel"] = (rec, kept) if kept else (tag, tag.fields.get("value"))
                 part.records["uid"] = [r for r, has in ((rec, inner), (uid, uid and uid.fields.get("value"))) if has]
                 out[part.place] = part
     return out
@@ -160,6 +170,79 @@ def resolve_identity(result: Result, base: Project, ours: Project, theirs: Proje
         replace_records(result.project, edits)
 
 
+def order_new_pages(result: Result, base: Project, ours: Project, theirs: Project) -> None:
+    """两边各新建了图页时，排序号 zIndex 会相同，编辑器一打开就要重写其中一页。把 theirs 的往后排。"""
+    data = copy.deepcopy(result.project.index.data)
+    pages = _sheets(result.project)
+    fresh = lambda side: [u for u in _sheets(side) if u in pages and u not in _sheets(base)]
+    number = lambda u: pages[u].get("zIndex")
+    family = lambda u: [v for v in pages if pages[v].get("schematic_uuid") == pages[u].get("schematic_uuid")
+                        and isinstance(number(v), (int, float))]
+    moved = {}
+    for uuid in sorted(set(fresh(theirs)) - set(fresh(ours)), key=lambda u: (number(u) or 0, u)):
+        if any(number(uuid) == number(other) for other in set(fresh(ours)) & set(family(uuid))):
+            moved[uuid] = int(max(moved.get(v, number(v)) for v in family(uuid))) + 1
+            data["profile"]["sheets"][uuid]["zIndex"] = moved[uuid]
+    if not moved:
+        return
+    result.project.index = result.project.index.with_data(data)
+    edits: dict[tuple, dict] = defaultdict(dict)
+    for rel, src in result.project.sources.items():
+        for doc in src.documents:
+            for rec in doc.live().values() if doc.uuid in moved else ():
+                if rec.type == "META" and "zIndex" in rec.fields:
+                    edits[rel, doc.key][rec.id] = rec.replace(body={**rec.body, "zIndex": moved[doc.uuid]})
+    replace_records(result.project, edits)
+    result.notes.append("两边都新建了图页，theirs 的排在后面：" + "、".join(str(pages[u].get("title") or u) for u in moved))
+
+
+def channels(project: Project) -> dict[tuple, str]:
+    """编辑器给原理图器件的自动编号：{(范围, 唯一 ID): "$2I5"}，意思是第 2 页的第 5 个。
+
+    页按页内 META 记录的 ticket 排，相同时按 uuid；器件按 ticket 排，删除标记也占一个号。
+    旧格式的记录标识是 e69 这种，编号里直接用它：$1e69。
+    规则是黑盒测出来的，见 docs/format-notes.md。几个部件共用一个唯一 ID 时不给编号。
+    """
+    pages = defaultdict(list)
+    for rel, src in project.sources.items():
+        for doc in src.documents:
+            if doc.doc_type == "SCH_PAGE":
+                meta = next((r.ticket for r in doc.live().values() if r.type == "META"), 0)
+                sheet = _sheets(project).get(doc.uuid) or {}
+                pages[sheet.get("schematic_uuid") or rel.rsplit("/", 1)[0]].append((meta, doc.uuid, rel, doc))
+    known = parts(project)
+    out: dict[tuple, set] = defaultdict(set)
+    for group in pages.values():
+        for page, (_, _, rel, doc) in enumerate(sorted(group, key=lambda g: g[:2]), 1):
+            placed = sorted((r for r in doc.effective().values() if r.type == "COMPONENT"), key=lambda r: r.ticket)
+            for n, rec in enumerate(placed, 1):
+                part = known.get((rel, doc.key, rec.id))
+                if part and part.uid:
+                    out[part.scope, part.uid].add(f"${page}{rec.id}" if OLD_ID.fullmatch(rec.id) else f"${page}I{n}")
+    return {at: min(found) for at, found in out.items() if len(found) == 1}
+
+
+def update_channels(result: Result, ours: Project, theirs: Project) -> None:
+    """PCB 上的器件存着原理图里的自动编号。两边都加过器件或图页时，后面的编号会移动，PCB 里存的跟着改，
+    否则 DRC 报「网表不一致」。只改合并才引起的：某一边自己就已经对不上的，不动。"""
+    now, was = channels(result.project), [(channels(p), parts(p)) for p in (ours, theirs)]
+    edits: dict[tuple, dict] = defaultdict(dict)
+    stored = lambda part: (part.records.get("channel") or (None, None))[1]
+    for part in parts(result.project).values():
+        have, want = stored(part), now.get((part.scope, part.uid))
+        if part.key[0] != "PCB" or not have or not want or have == want:
+            continue
+        sides = [(numbers, side[part.place]) for numbers, side in was if part.place in side]
+        if sides and all(stored(p) and stored(p) == numbers.get((p.scope, p.uid)) for numbers, p in sides):
+            rec = part.records["channel"][0]
+            body = ({**rec.body, "attrs": {**rec.body["attrs"], "Channel ID": want}} if rec.type == "COMPONENT"
+                    else {**rec.body, "value": want})
+            edits[part.rel, part.key][rec.id] = rec.replace(body=body)
+    if edits:
+        replace_records(result.project, edits)
+        result.notes.append(f"原理图器件的自动编号后移，已更新 PCB 上 {sum(map(len, edits.values()))} 个器件的 Channel ID")
+
+
 def _dangling(src: SourceFile, doc: Document) -> dict[tuple, str]:
     """{(记录 id, 引用种类): 指向的目标}，只列目标不存在的。"""
     live = doc.live()
@@ -229,6 +312,93 @@ def _renamed_to(net: str, lives: list, side: int) -> str | None:
     return best if best != net else None
 
 
+def _is_named(net) -> bool:
+    return bool(net) and not str(net).startswith("$")
+
+
+def net_labels(project: Project) -> dict[tuple, dict[tuple, str]]:
+    """原理图 -> {(文件, 文档键, 记录 id): 网络名}。
+
+    网络名来自导线的 NET 属性，以及电源、地、端口一类网络标识器件（没有位号）的名字。
+    """
+    sheets = _sheets(project)
+    out: dict[str, dict] = defaultdict(dict)
+    for rel, src in project.sources.items():
+        for doc in src.documents:
+            if doc.doc_type != "SCH_PAGE":
+                continue
+            sch = (sheets.get(doc.uuid) or {}).get("schematic_uuid") or rel.rsplit("/", 1)[0]
+            live = doc.live()
+            for owner, attrs in attributes(live).items():
+                if owner not in live:
+                    continue
+                rec = attrs.get("NET") if live[owner].type == "WIRE" else None
+                if live[owner].type == "COMPONENT" and "Designator" not in attrs and not any(str(k).startswith("@") for k in attrs):
+                    rec = next((attrs[k] for k in ("Global Net Name", "Name") if k in attrs and attrs[k].fields.get("value")), None)
+                if rec is not None and _is_named(rec.fields.get("value")):
+                    out[sch][rel, doc.key, rec.id] = rec.fields["value"]
+    return out
+
+
+def check_renamed_labels(result: Result, base: Project, ours: Project, theirs: Project) -> None:
+    """原理图上一边把网络改名或删掉，另一边又新接到旧名字上：接上去的引脚会和原来的网络分家。
+
+    整个网络都改了名或删掉了，一定报。只在某一页上改名、别的页还叫旧名字时，这一页上至少有两处一起改成
+    同一个新名字才报；只改一处更像是把一个引脚挪走，不是改名。
+    """
+    everyone = [net_labels(p) for p in (base, ours, theirs, result.project)]
+    for sch, before in everyone[0].items():
+        sides = [labels.get(sch, {}) for labels in everyone[1:]]
+        final = set(sides[2].items())
+        for mover, user, who, other in ((sides[0], sides[1], OURS, THEIRS), (sides[1], sides[0], THEIRS, OURS)):
+            names = set(before.values())
+            for net, page in [(n, p) for n in sorted(names) for p in (None, *sorted({at[0] for at in before}))]:
+                if page and net not in mover.values():
+                    continue        # 整个网络都改了，已经报过
+                on_page = lambda labels: [at for at, name in labels.items() if name == net and page in (None, at[0])]
+                fresh = [at for at in on_page(user) if before.get(at) != net and (at, net) in final]
+                if not fresh or not on_page(before) or on_page(mover):
+                    continue
+                renamed = Counter(mover[at] for at in on_page(before) if at in mover)
+                new, count = renamed.most_common(1)[0] if renamed else (None, 0)
+                if page and (count < 2 or new in names):
+                    continue
+                pages = "、".join(sorted({at[0] for at in fresh}))
+                result.conflicts.append(Conflict(
+                    "reference", fresh[0][0], f"网络 {net}",
+                    f"{other} 在 {pages} 上新接到网络 {net}（{len(fresh)} 处），{who} 已经把{'这一页上的' if page else ''}它"
+                    + (f"改名为 {new}" if new else "删除") + (f"，别的图页还叫 {net}" if page else ""),
+                    record=fresh[0][2], field="net",
+                    hint=f"确认新接的该属于 {net} 还是 {new}，让两边一致后重新合并" if page else f"让 {other} 改用 {new or '现有网络'} 后重新合并"))
+
+
+def find_same_new_nets(result: Result, base: Project, ours: Project, theirs: Project, strict: bool) -> None:
+    """两边各自新建了同名网络。按名字相连是 EDA 的规则，多半有意为之，但要让人看见。"""
+    def nets(project: Project) -> dict[tuple, dict]:
+        out = {("原理图", sch): places for sch, places in net_labels(project).items()}
+        for rel, src in project.sources.items():
+            for doc in src.documents:
+                if doc.doc_type == "PCB":
+                    out["PCB", doc.uuid] = {
+                        (rel, doc.key, rid): net for rid, rec in doc.live().items()
+                        for net in [rec.fields.get("padNet") or rec.fields.get("netName")] if _is_named(net)}
+        return out
+
+    before, mine, other = nets(base), nets(ours), nets(theirs)
+    for scope in sorted({*mine} & {*other}):
+        old = set(before.get(scope, {}).values())
+        for net in sorted((set(mine[scope].values()) & set(other[scope].values())) - old):
+            a, b = ({at for at, name in side[scope].items() if name == net} for side in (mine, other))
+            if not (a - b and b - a):
+                continue        # 两边做的是同一处改动
+            text = f"两边各自新建了同名网络 {net}，合并后按名字相连（{scope[0]}：ours {len(a)} 处，theirs {len(b)} 处）"
+            if strict:
+                result.conflicts.append(Conflict("same-new-net", min(b - a)[0], f"网络 {net}", text, record=min(b - a)[2], field="net",
+                                                 hint="确实是同一个网络就去掉 --strict；不是就让一边换个名字"))
+            else:
+                result.confirm.append({"kind": "same-new-net", "net": net, "where": scope[0], "scope": scope[1], "text": text, "pins": []})
+
+
 def pads(doc: Document, footprints: dict[str, dict[str, Record]], component: str) -> list[tuple]:
     """器件各焊盘的 (焊盘号, 网络, x, y, 半径)，坐标是板上坐标。底层器件的封装沿 y 方向镜像。"""
     live = doc.live()
@@ -256,8 +426,19 @@ def pads(doc: Document, footprints: dict[str, dict[str, Record]], component: str
     return out
 
 
+def _ends(rec: Record | None) -> list[tuple]:
+    """走线两端或过孔中心，连同网络名。"""
+    if rec is None:
+        return []
+    f = rec.fields
+    return [(f.get(a), f.get(b), f.get("netName") or "") for a, b in COUPLED[1:] if a in f]
+
+
 def check_deleted_pads(result: Result, base: Project) -> None:
-    """一边删了器件，另一边把新的走线或过孔接到了它的焊盘上。"""
+    """一边删了器件，另一边把走线或过孔新接到了它的焊盘上。
+
+    原来就接在焊盘上、另一边只改了线宽一类属性的，悬空是删器件的那一边带来的，只提示。
+    """
     for rel, src in result.project.sources.items():
         if rel not in base.sources:
             continue
@@ -276,12 +457,16 @@ def check_deleted_pads(result: Result, base: Project) -> None:
                     rec = live.get(rid)
                     if who == side or rec is None or rec.type not in ("LINE", "ARC", "VIA"):
                         continue
-                    f = rec.fields
-                    ends = [(f.get(a), f.get(b)) for a, b in COUPLED[1:] if a in f]
-                    hit = next((n for n, net, x, y, radius in places for ex, ey in ends
-                                if net and net == f.get("netName") and math.hypot(ex - x, ey - y) <= radius), None)
-                    if hit:
+                    touching = lambda r: {n for n, net, x, y, radius in places for ex, ey, own in _ends(r)
+                                          if net and net == own and math.hypot(ex - x, ey - y) <= radius}
+                    now, old_hits = touching(rec), touching(before.get(rid))
+                    if now:
                         name = label(before[cid], before)
+                        hit = "、".join(sorted(now - old_hits))
+                        if not hit:
+                            result.notes.append(f"{side} 删除了{name}，{who} 改过的 {label(rec, live)} 原来就接在它上面，"
+                                                f"现在这一端悬空（{rel}）")
+                            continue
                         result.conflicts.append(Conflict(
                             "reference", rel, name, f"{side} 删除了{name}，{who} 又把 {label(rec, live)} 接到了它的 {hit} 脚",
                             record=rid, field="pad", hint=f"确认要不要保留{name}；要删的话，在 {who} 里去掉这段连接"))
@@ -304,9 +489,13 @@ def find_stale_pours(result: Result) -> None:
                 result.stale_pours.append(rel)
 
 
-def check(result: Result, base: Project, ours: Project, theirs: Project, renumber: bool = False) -> Result:
+def check(result: Result, base: Project, ours: Project, theirs: Project, renumber: bool = False, strict: bool = False) -> Result:
     resolve_identity(result, base, ours, theirs, renumber)
+    order_new_pages(result, base, ours, theirs)
+    update_channels(result, ours, theirs)
     check_references(result, base, ours, theirs)
+    check_renamed_labels(result, base, ours, theirs)
     check_deleted_pads(result, base)
+    find_same_new_nets(result, base, ours, theirs, strict)
     find_stale_pours(result)
     return result

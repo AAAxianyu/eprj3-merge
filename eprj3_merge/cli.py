@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import __version__, eda, output
-from .merge import merge_projects
+from .merge import Conflict, merge_projects
 from .observe import repour
 from .project import Project
 from .records import FormatError
@@ -47,13 +47,47 @@ def cmd_roundtrip(args) -> int:
     return 1 if bad else 0
 
 
+CONFIG = "eprj3-merge.json"
+
+
+def load_policy(project: Project, args) -> dict:
+    """合并策略：命令行优先，其次是工程目录里的 eprj3-merge.json。配置文件随工程一起合并，读合并后的那份。"""
+    policy = {"renumber": False, "strict": False}
+    raw = project.others.get(CONFIG)
+    if raw is not None:
+        try:
+            data = json.loads(raw.decode("utf-8-sig"))
+        except ValueError as exc:
+            raise FormatError(f"{CONFIG} 不是合法 JSON：{exc}") from None
+        if not isinstance(data, dict) or any(k not in policy or not isinstance(v, bool) for k, v in data.items()):
+            raise FormatError(f"{CONFIG} 只接受 {'、'.join(policy)}，取值为 true 或 false")
+        policy.update(data)
+    policy.update({k: getattr(args, k) for k in policy if getattr(args, k) is not None})
+    return policy
+
+
+def note_joined(result, verification, strict: bool) -> None:
+    """把复验里看到的同名新网络并进「需要确认」；strict 时记为冲突。"""
+    for title, net, pins in (j for c in verification.checks for j in c.joined):
+        known = [i for i in result.confirm if i["net"] == net and i["where"] == title]
+        text = f"两边各自新建了同名网络 {net}，合并后按名字相连（{title}）"
+        if strict:
+            result.conflicts.append(Conflict("same-new-net", title, f"网络 {net}", text + "：" + "、".join(pins), field="net"))
+        elif known:
+            known[0]["pins"] = pins
+        else:
+            result.confirm.append({"kind": "same-new-net", "net": net, "where": title, "scope": None, "text": text, "pins": pins})
+
+
 def cmd_merge(args) -> int:
     """三方合并两份改动，复验通过才写出结果。"""
     base, ours, theirs = (Project.load(p) for p in (args.base, args.ours, args.theirs))
     out = Path(args.out)
     current = output.check_target(out, [base, ours, theirs])
-    result = check(merge_projects(base, ours, theirs), base, ours, theirs, renumber=args.renumber)
-    verification = None
+    result = merge_projects(base, ours, theirs)
+    policy = load_policy(result.project, args)
+    check(result, base, ours, theirs, **policy)
+    verification, retries = None, []
     if result.conflicts:
         code, status = CONFLICT, f"有 {len(result.conflicts)} 处冲突，没有写出任何文件。"
     elif args.no_verify:
@@ -63,11 +97,14 @@ def cmd_merge(args) -> int:
     else:
         try:
             if result.stale_pours:
-                repour(result.project, result.stale_pours)
+                eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries)
                 result.notes.append("两边都动过铜，已用编辑器重铺：" + "、".join(result.stale_pours))
             verification = verify(base, ours, theirs, result)
-            code, status = ((OK, f"已合并到 {out}，复验通过。") if verification.ok
-                            else (NOT_VERIFIED, "复验不通过，没有写出任何文件。"))
+            verification.retries[:0] = retries
+            note_joined(result, verification, policy["strict"])
+            code, status = ((NOT_VERIFIED, "复验不通过，没有写出任何文件。") if not verification.ok
+                            else (CONFLICT, f"有 {len(result.conflicts)} 处冲突，没有写出任何文件。") if result.conflicts
+                            else (OK, f"已合并到 {out}，复验通过。"))
         except (eda.EdaError, OSError) as exc:
             code, status = NO_CLIENT, f"无法完成复验，没有写出任何文件：{exc}"
     if code == OK:
@@ -100,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument("--ours", required=True, help="第一份改动；位号相撞时保留这一侧")
     cmd.add_argument("--theirs", required=True, help="第二份改动")
     cmd.add_argument("--out", required=True, help="输出目录：空目录，或与三份输入之一完全相同的工程目录")
-    cmd.add_argument("--renumber", action="store_true", help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
+    cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
+    cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
     cmd.add_argument("--no-verify", action="store_true", help="不用编辑器复验，直接写出")
     cmd.add_argument("--json", metavar="文件", help="把机器可读的报告写到这个文件")
     cmd.set_defaults(func=cmd_merge)

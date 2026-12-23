@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from .project import Index, Project
-from .records import Document, FormatError, Record, SourceFile
+from .records import Document, FormatError, Record, SourceFile, dumps
 
 MAIN_DOCS = {"SCH_PAGE", "PCB"}             # 图页和 PCB
 RECORD_DOCS = MAIN_DOCS | {"SCH"}           # 按记录合并的文档；其余内嵌文档整份比较
@@ -33,7 +35,7 @@ MISSING = type("Missing", (), {"__repr__": lambda self: "（无）", "__bool__":
 
 @dataclass
 class Conflict:
-    kind: str           # field / delete-modify / both-added / file / library / designator / reference
+    kind: str           # field / delete-modify / both-added / file / library / designator / reference / same-new-net
     where: str          # 文件相对路径
     what: str           # 人能看懂的对象名
     detail: str
@@ -57,6 +59,8 @@ class Result:
     notes: list[str] = field(default_factory=list)
     renames: list[dict] = field(default_factory=list)       # 位号、唯一 ID 的改动
     stale_pours: list[str] = field(default_factory=list)    # 需要重铺铜的 PCB 文件
+    swept: dict[str, list[str]] = field(default_factory=dict)   # 合并后没人再用、已清理的网络和库文档
+    confirm: list[dict] = field(default_factory=list)       # 没有拦下、但需要人确认的事
 
 
 # ---------- 值的比较 ----------
@@ -163,6 +167,9 @@ def label(rec: Record, *lives: dict[str, Record]) -> str:
             break
     if rec.type == "COMPONENT":
         return f"器件 {name or rec.id}"
+    if rec.type == "ATTR" and body.get("key") == "NET":
+        line = next((r for live in lives for r in live.values() if r.fields.get("lineGroup") == owner), None)
+        return f"{label(line)} 的网络名" if line else f"导线 {owner} 的网络名"
     if rec.type == "ATTR":
         return f"{name or owner} 的 {body.get('key')}"
     if rec.type == "PAD_NET":
@@ -182,6 +189,19 @@ def label(rec: Record, *lives: dict[str, Record]) -> str:
 
 def _short(rec: Record | None):
     return "已删除" if rec is None else rec.body
+
+
+def _reachable(docs: dict[tuple, Document]) -> set[tuple]:
+    """从图页和 PCB 出发引用得到的库文档；器件文档还会引用符号和封装，所以逐层找。"""
+    words = lambda doc: {w for r in doc.live().values() for w in re.findall(r"\w{16,}", r.payload)}     # 有的 uuid 是两段用下划线连起来的
+    todo = [d for k, d in docs.items() if k[0] in RECORD_DOCS]
+    seen: set[tuple] = set()
+    while todo:
+        named = set().union(*map(words, todo))
+        fresh = [k for k in docs if k[1] in named and k not in seen and k[0] not in RECORD_DOCS]
+        seen.update(fresh)
+        todo = [docs[k] for k in fresh]
+    return seen
 
 
 # ---------- 合并 ----------
@@ -228,11 +248,16 @@ class Merger:
             if data == side.index.data:
                 self.result.project.index = side.index
                 return
-        text = ours.index.raw.decode("utf-8-sig")
-        indent = None if "\n" not in text.strip() else len(text.split("\n")[1]) - len(text.split("\n")[1].lstrip(" "))
-        tail = text[len(text.rstrip()):]
-        raw = json.dumps(data, ensure_ascii=False, indent=indent) + tail
-        self.result.project.index = Index(raw.encode("utf-8"), data)
+        self.result.project.index = ours.index.with_data(data)
+
+    @staticmethod
+    def _pick_stamp(key, base, ours, theirs, newer):
+        """时间戳也先按三方规则；两边都改过才取较新的一边。"""
+        if ours == theirs or theirs == base:
+            return ours
+        if ours == base:
+            return theirs
+        return max(ours, theirs) if key in ("ticket", "g_ticket") else newer.get(key, ours)
 
     def _merge_tree(self, path: tuple, base, ours, theirs):
         base = base if isinstance(base, dict) else {}
@@ -241,7 +266,7 @@ class Merger:
         for key in [*ours, *(k for k in theirs if k not in ours)]:
             b, o, t = (d.get(key, MISSING) for d in (base, ours, theirs))
             if key in STAMP_FIELDS and o is not MISSING and t is not MISSING:
-                out[key] = max(o, t) if key in ("ticket", "g_ticket") else newer.get(key, o)
+                out[key] = self._pick_stamp(key, b, o, t, newer)
                 continue
             if isinstance(o, dict) and isinstance(t, dict):
                 out[key] = self._merge_tree(path + (key,), b, o, t)
@@ -301,7 +326,34 @@ class Merger:
             for key in dropped:
                 if key[1] not in used:
                     del merged[key]
+        self._sweep_libraries(rel, merged, maps[1], maps[2])
+        mains = [sum(k[0] in RECORD_DOCS for k in keys) for keys in (merged, maps[1], maps[2])]
+        if mains[0] > max(mains[1:]):
+            self.conflict("file", rel, rel, "两边各新建了一份同名的文件，里面是不同的图页或 PCB", hint="让其中一边换个名字再合并")
         return SourceFile(self._order(merged, maps[1]), ours.tail, ours.bom, ours.end)
+
+    # 甲删掉一个网络或封装的一部分使用者，乙删掉其余的：谁都不是最后一个，所以谁都没有清掉它。
+    # 编辑器不会留下没人用的网络和库文档，这里照样清理；某一份输入里本来就闲置的不动。
+
+    def _sweep_libraries(self, rel: str, merged: dict, ours: dict, theirs: dict):
+        now, mine, other = map(_reachable, (merged, ours, theirs))
+        for key in [k for k in merged if k[0] not in RECORD_DOCS and k not in now and k in mine and k in other]:
+            title = next((r.fields.get("title") for r in merged[key].live().values() if r.type == "META"), None)
+            self.result.swept.setdefault(rel, []).append(f"{key[0]} {title or key[1]}")
+            del merged[key]
+
+    def _sweep_nets(self, rel: str, doc: Document, ours: dict, theirs: dict) -> Document:
+        live = doc.live()
+        nets = {rid: json.loads(rid)[1] for rid, r in live.items() if r.type == "NET" and rid in ours and rid in theirs}
+        idle = [rid for rid, net in nets.items() if net]
+        for side in (live, ours, theirs):
+            text = "\n".join(r.payload for r in side.values() if r.type not in ("NET", "RULE_SELECTOR"))
+            idle = [rid for rid in idle if (dumps(nets[rid]) in text) != (side is live)]
+        if not idle:
+            return doc
+        gone = {*idle, *(dumps(["RULE_SELECTOR", ["NET", nets[rid]]]) for rid in idle)}
+        self.result.swept.setdefault(rel, []).extend(f"网络 {nets[rid]}" for rid in idle)
+        return Document(doc.head, [r.replace(body=None) if r.id in gone and not r.deleted else r for r in doc.records])
 
     @staticmethod
     def _order(merged: dict, ours: dict) -> list[Document]:
@@ -379,8 +431,16 @@ class Merger:
                 continue
             changed[rid] = self._merge_record(rel, b, o, t, (lo, lt, lb))
             stats["字段级合并"] += all(touched)
-        head = max((ours.head, theirs.head), key=lambda h: h.body.get("updateTime") or 0)
-        return Document(head, self._write(ours, theirs, changed))
+        doc = Document(self._pick_head(base.head, ours.head, theirs.head), self._write(ours, theirs, changed))
+        return self._sweep_nets(rel, doc, lo, lt) if doc.doc_type == "PCB" else doc
+
+    @staticmethod
+    def _pick_head(base: Record, ours: Record, theirs: Record) -> Record:
+        if same(theirs, base) or same(ours, theirs):
+            return ours
+        if same(ours, base):
+            return theirs
+        return max((ours, theirs), key=lambda h: h.body.get("updateTime") or 0)
 
     def _merge_record(self, rel, b, o, t, lives):
         if (o or t).type == "POURED":
@@ -415,7 +475,9 @@ class Merger:
 
     @staticmethod
     def _write(ours: Document, theirs: Document, changed: dict) -> list[Record]:
-        """未变的行原样保留在原位；改动原地替换，删除原地变成删除标记，新增追加到末尾。"""
+        """未变的行原样保留在原位；改动原地替换，新增追加到末尾。
+        删除照删的那一边写：留了删除标记就换成标记，整行去掉了就整行去掉。标记不能自己补，
+        编辑器给器件编号时把标记也数进去，多一条，后面的器件就和 PCB 里存的编号对不上。"""
         out, done = [], set()
         their = theirs.effective()
         for rec in ours.records:
@@ -424,7 +486,8 @@ class Merger:
             elif rec.id not in done:
                 done.add(rec.id)
                 new = changed[rec.id]
-                out.append(new if new is not None else their.get(rec.id) if rec.id in their else rec.replace(body=None))
+                if new is not None or rec.id in their:
+                    out.append(new or their[rec.id])
         out += [r for i, r in their.items() if i in changed and i not in done and changed[i] is not None
                 for r in [changed[i]]]
         return out
@@ -452,6 +515,12 @@ class Merger:
                         self.conflict("file", rel, f"{doc.doc_type} {doc.uuid}",
                                       f"同一个文档同时出现在 {seen[doc.key]} 和 {rel}，两边对它的改名不一致")
                     seen[doc.key] = rel
+        names: dict[str, str] = {}
+        for rel in self.result.project.files():
+            other = names.setdefault(unicodedata.normalize("NFC", rel).casefold(), rel)
+            if other != rel and not any({rel, other} <= p.files().keys() for p in self.sides):
+                self.conflict("file", rel, rel, f"和 {other} 只有大小写或字符编码的差别，在 macOS 和 Windows 上是同一个文件",
+                              hint="让其中一边换个名字再合并")
 
 
 def merge_projects(base: Project, ours: Project, theirs: Project) -> Result:
