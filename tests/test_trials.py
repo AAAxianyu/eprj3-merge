@@ -342,7 +342,7 @@ class Publishing(unittest.TestCase):
         everything = "".join(files.values())
         for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现"):
             self.assertNotIn(secret, everything)
-        self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": "<工作区>/runs/x/ours"}}])
+        self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": f"<工作区>{os.sep}{Path('runs/x/ours')}"}}])
         self.assertIn('"input": {"uuid": "u1", "at": "~/a b"}', files["host.jsonl"])
         self.assertIn('"model": "m"', files["host.jsonl"])
 
