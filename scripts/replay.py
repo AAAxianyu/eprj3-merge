@@ -720,15 +720,16 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
     }
     if observer and not result.conflicts:
         try:
-            if result.stale_pours:
-                repour(result.project, result.stale_pours)
+            retries = []
+            if result.stale_pours:          # 和合并命令一样，客户端没有响应时重做一次
+                eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries)
             seen = verify(x, ours, theirs, result, observer)
             row["editor_differences"] = editor_differences(observer(result.project, ()), observer(y, ()))
             row["verified"] = seen.ok
             row["reasons"] = [] if seen.ok else why_rejected(
                 seen.checks, [x, ours, theirs, result.project], [observer(p, ()) for p in (x, ours, theirs, result.project, y)], result.resolved)
             row["problems"] = {c.name: c.problems for c in seen.checks if not c.ok}
-            row["retries"] = seen.retries
+            row["retries"] = retries + seen.retries
             row["footprints"] = [f for c in seen.checks for f in c.footprints]      # 原理图和 PCB 上封装不同的器件，起点就有的不在里面
             if {FOLLOW, JOINED} & set(row["reasons"]):
                 # 合并结果和真实提交一样，新接的引脚确实留在原网络、两个网络确实连了起来：照实写进裁决文件，再复验一次

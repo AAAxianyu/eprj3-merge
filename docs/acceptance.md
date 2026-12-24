@@ -5,7 +5,7 @@
 ```bash
 python3 scripts/fetch_projects.py --history     # 先拉取公开工程和提交历史，约 100 MB
 python3 scripts/acceptance.py                   # 离线档，不需要客户端，约 10 分钟
-python3 scripts/acceptance.py --full            # 完整档，再加上要客户端的，第一次要两个小时左右
+python3 scripts/acceptance.py --full            # 完整档，再加上要客户端的，第一次约 3 小时
 python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以写到某一行，例如 G3.1
 ```
 

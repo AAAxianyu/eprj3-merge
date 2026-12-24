@@ -211,7 +211,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 - 「确认后合并」的 5 步默认会报冲突：模块有意架在小器件上方的 2 步，两边把不同网络上的引脚接到同一个新网络的 3 步。照真实提交在裁决文件里写 `accept` 后合并，结果一致。
 - 记录不一致的只有一类：真实提交里存的自动编号已经过期，合并时更新成了当前的。
 - 复验不通过的每一步都查过原因，编辑器打开这些合并结果与打开真实提交，看到的完全相同。多数是真实提交自己带着问题，或者同一处连接被拆到了两边。
-- 表里的复验是五项，还没有「原理图与 PCB 封装」。这一项用存下来的编辑器数据补核对过其中 72 次，不通过 0 次。
+- 复验的第五项「原理图与 PCB 封装」在这 90 步里不通过 0 步，有提示 13 步，都在 gps_tracker：真实提交自己就这样，原理图上换了封装，PCB 还没有跟着改。
 - 两半不会改到同一个字段，所以零冲突不能证明冲突检测可靠，那由上面的用例检验。
 
 方法、逐类原因和复现命令见 [docs/replay.md](docs/replay.md)。
@@ -235,7 +235,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 ```bash
 python3 scripts/fetch_projects.py --history        # 拉取 4 个公开工程（约 41 MB）和其中 3 个的提交历史（约 58 MB）
 python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，约 10 分钟
-python3 scripts/acceptance.py --full               # 完整档，再加上要客户端的，第一次要两个小时左右
+python3 scripts/acceptance.py --full               # 完整档，再加上要客户端的，第一次约 3 小时
 ```
 
 照[验收表](docs/acceptance.md)逐条检查，打印一张表：退出码 0 是这一档全部通过，1 是有没过的，4 是有没跑成的。跑过的记录在 [docs/acceptance/](docs/acceptance/)。也可以分开跑：

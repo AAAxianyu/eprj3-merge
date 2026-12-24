@@ -9,7 +9,7 @@
 ```bash
 python3 scripts/fetch_projects.py --history     # 三个工程的提交历史，按固定提交拉取
 python3 scripts/replay.py                       # 离线，约 1 分半
-python3 scripts/replay.py --verify              # 再用编辑器复验，需要客户端，第一次约 1 小时
+python3 scripts/replay.py --verify              # 再用编辑器复验，需要客户端，第一次约 1 小时 20 分
 ```
 
 加 `--json 文件` 得到逐步的明细，加 `--step 哈希` 只跑某一步。第三方工程不随仓库分发，来源、固定提交和许可证见 [tests/projects.json](../tests/projects.json)。
@@ -32,7 +32,7 @@ python3 scripts/replay.py --verify              # 再用编辑器复验，需要
 
 - **记录一致率**：X 到 Y 改动过的记录里，合并结果与 Y 相同的比例，用内容比较，不计 `ticket` 和行序。
 - **编辑器所见相同**：编辑器分别打开合并结果和 Y，网表、器件属性、DRC、飞线都相同。自动编的名字不比。
-- **复验通过**：把 X、ours、theirs 和合并结果交给与 `merge` 命令相同的检查。下面的结果是五项检查时跑的，那时还没有「原理图与 PCB 封装」；这一项用存下来的编辑器数据补核对过其中 72 次，不通过 0 次，见 [format-notes.md](format-notes.md#清空封装以后复验看不看得出来实测构造的工程)。
+- **复验通过**：把 X、ours、theirs 和合并结果交给与 `merge` 命令相同的检查。六项检查各看什么，见 [verification.md](verification.md)。
 
 ## 结果
 
@@ -93,6 +93,10 @@ python3 scripts/replay.py --verify              # 再用编辑器复验，需要
 「接到了同一个新网络」的 2 步都是 gps_tracker `0fbeaa2`：那次提交在 PCB 上把器件整批删掉重放，记录标识全换了，合并阶段按记录看不出引脚原来属于哪个网络，复验按器件的唯一 ID 和引脚号对，才看得出来。这一步还有别的原因，写了 `accept` 也不通过。
 
 `mix` 把连在一起的导线和引脚随机分到两边，两边都没有完整的连接，合起来才有。编辑器里的人不会这样分工，复验在这种情况下报警是对的。
+
+### 原理图与 PCB 封装
+
+这一项核对了全部 90 步，不通过 0 步，有提示 13 步，都在 gps_tracker：其中 11 步的提示来自 ours，10 步来自 theirs，有的步两边都有。这 13 步来自 5 次提交，编辑器看到的合并结果和真实提交完全相同，也就是真实提交自己就这样：作者在原理图上换了或清空了封装，PCB 还没有跟着改。这种情况只提示、不拦，见 [verification.md](verification.md#某一边带来的不一致只提示不拦)。Ruri-Passport 和 optochess-v2 没有提示。
 
 ### 按规则拒绝、实际正确的合并
 
