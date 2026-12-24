@@ -22,6 +22,35 @@ from test_git import GitCase                                    # noqa: E402
 MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
 
 
+# 放在 PYTHONPATH 里，解释器启动时自动运行：把编辑器换成假的观测，只给出每个位号的封装。
+# 没有写明封装时给 SMD_2P，和案例工程里 R3 在编辑器中的结果相同（见 docs/format-notes.md）。
+NO_EDITOR = """
+import functools
+from collections import Counter
+from eprj3_merge import cli, verify
+from eprj3_merge.merge import attributes
+from eprj3_merge.observe import Observation
+
+def look(project, pages):
+    profile = project.index.data["profile"]
+    (sch,), (pcb,) = profile["schematics"], profile["pcbs"]
+    docs = [doc for src in project.sources.values() for doc in src.documents]
+    title = {d.uuid: next(r.fields["title"] for r in d.live().values() if r.type == "META") for d in docs if d.doc_type == "FOOTPRINT"}
+    seen = Observation(schematics={sch: {}}, pcbs={pcb: {}}, props={sch: {}, pcb: {}},
+                       pcb_drc={pcb: Counter()}, sch_drc={sch: Counter()}, ratlines={pcb: Counter()})
+    for doc in docs:
+        if doc.doc_type in ("SCH_PAGE", "PCB"):
+            for part in attributes(doc.live()).values():
+                if "Designator" in part:
+                    name = part["Designator"].fields["value"]
+                    used = title.get(part["Footprint"].fields.get("value"), "SMD_2P")
+                    seen.props[pcb if doc.doc_type == "PCB" else sch][name] = {"Designator": name, "FootprintName": used}
+    return seen
+
+cli.verify = functools.partial(verify.verify, observer=look)
+"""
+
+
 class Client:
     """测试用的最小客户端。"""
 
@@ -205,6 +234,29 @@ class Tools(McpCase):
         self.assertTrue(steps and all(s["progressToken"] == "p1" for s in steps))
         self.assertEqual([s["progress"] for s in steps], sorted({s["progress"] for s in steps}))
         self.assertTrue(steps[0]["message"].startswith("复验开始"), steps[0])
+
+    def test_footprints_apart_on_one_side_are_in_the_report(self):
+        """一边清空了写明的封装，原理图和 PCB 不再一致：照样写出，返回的报告里写明是哪一边带来的。编辑器是假的。"""
+        (self.root / "假的编辑器").mkdir()
+        (self.root / "假的编辑器" / "sitecustomize.py").write_text(NO_EDITOR, encoding="utf-8")
+        client = self.start(env={"PYTHONPATH": os.pathsep.join((str(self.root / "假的编辑器"), str(ROOT))), "LCEDA_CLI": str(self.root / "不存在")})
+        for side in ("ours", "theirs"):
+            with self.subTest(side):
+                edits = {name: cases.Edit("起点") for name in ("base", "ours", "theirs")}       # 同一个名字，共同的起点里加的走线标识才相同
+                for name, edit in edits.items():
+                    cases._swap_footprint(edit)
+                    if name == side:
+                        edit.set(cases.P2, edit.attr(cases.P2, "R3", "Footprint"), value=None)
+                    elif name != "base":
+                        edit.value(cases.P1, "R1", "12k")
+                    edit.project.save(self.root / side / name)
+                result = client.call("merge_projects", **{name: str(self.root / side / name) for name in (*edits, "out")})
+                report = result["structuredContent"]
+                self.assertEqual((result["isError"], report["exit_code"]), (False, 0), report["status"])
+                check, = (c for c in report["verification"]["checks"] if c["name"] == "原理图与 PCB 封装")
+                self.assertEqual((check["ok"], check["notes"]), (True, [f"R3：原理图上是 SMD_2P，PCB 上是 HDR_1x2。{side} 的副本里就不一致，起点不是这样"]))
+                self.assertEqual(check["footprints"], [{"designator": "R3", "schematic": "SMD_2P", "pcb": "HDR_1x2", "from": side}])
+                self.assertEqual(json.loads(result["content"][0]["text"]), report)          # 只看文字的宿主也看得到
 
     @unittest.skipUnless(sys.platform == "darwin", "只有 macOS 的客户端按 TMPDIR 找")
     def test_client_is_found_when_the_host_changes_the_temp_directory(self):

@@ -394,7 +394,7 @@ class Editor(CommandCase):
 
     def test_footprints_apart_after_the_merge(self):
         """起点里 R3 在原理图上是直插、PCB 上是贴片。甲把原理图改成贴片，乙把 PCB 改成直插：两份各自一致，合起来又不一致。"""
-        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        edits = [cases.Edit("起点") for _ in range(3)]         # 同一个名字，共同的起点里加的走线标识才相同
         hdr, smd = (edits[0].attr(cases.PCB, name, "Footprint").fields["value"] for name in ("J1", "R3"))
         for e in edits:
             cases._swap_footprint(e)
@@ -411,7 +411,7 @@ class Editor(CommandCase):
 
     def test_a_cleared_footprint_is_pointed_out(self):
         """写明的封装和器件默认的不同，一边清空了它：原理图上的封装真的变了，和 PCB 不再一致。是那一边自己带来的，提示，不拦。"""
-        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        edits = [cases.Edit("起点") for _ in range(3)]
         for e in edits:
             cases._swap_footprint(e)
         edits[1].set(cases.P2, edits[1].attr(cases.P2, "R3", "Footprint"), value=None)

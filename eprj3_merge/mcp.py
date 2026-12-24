@@ -71,7 +71,7 @@ TOOLS = {
                      "person": _text("这份副本是认领范围里的谁；在 Git 仓库里默认取和当前分支同名的那个"),
                      "claims": MERGING["claims"], **REPORT}, ("copy", "base"), True),
     "merge_projects": ("merge", "合并两份工程", "三方合并同一份 .eprj3 工程的两份改动，用编辑器复验，通过才写到 out。通常要几十秒到几分钟。"
-                       "exit_code：0 已写出；1 有冲突，见 conflicts；3 复验不通过，见 verification；4 客户端中断，可以原样再调用一次。不是 0 时什么都没有写出。",
+                       "exit_code：0 已写出，notes 和 verification.checks 各项的 notes 是要告诉人的提示；1 有冲突，见 conflicts；3 复验不通过，见 verification；4 客户端中断，可以原样再调用一次。不是 0 时什么都没有写出。",
                        {"base": _path("两份改动共同的起点"), "ours": _path("第一份改动"), "theirs": _path("第二份改动"),
                         "out": _path("输出目录：不存在的、空的，或者与三份输入之一完全相同的工程目录"), **MERGING}, ("base", "ours", "theirs", "out"), False),
     "git_merge": ("git-merge", "在 Git 仓库里合并", "把另一个分支上的 .eprj3 工程改动合并进当前分支，自动取共同基线，复验通过才生成合并提交。"
