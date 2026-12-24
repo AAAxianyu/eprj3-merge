@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,6 +26,8 @@ def cleaner(work: Path):
     def text(value: str) -> str:
         for old, new in pairs:
             value = value.replace(old, new)
+        value = re.sub(r"(\.claude/projects)/-[^/\s\"]+", r"\1/<工作区>", value)
+        value = re.sub(r"Upgrade to .*? or (?=try again)", "（账号套餐信息略）", value)
         value = re.sub(r"(/private)?/var/folders/[\w+-]+/[\w+-]+/T/?", "<临时目录>/", value)
         value = re.sub(r"[\w.+-]+@(?!example\.invalid)[\w-]+\.[\w.]+", "<邮箱>", value)
         return re.sub(rf"\b{re.escape(os.environ.get('USER') or '无此用户')}\b", "<用户>", value)
@@ -43,7 +46,7 @@ def cleaner(work: Path):
     def event(value):
         value = {k: v for k, v in value.items() if k not in DROP}
         if isinstance(value.get("message"), dict):
-            value["message"] = {k: v for k, v in value["message"].items() if k not in DROP}
+            value["message"] = {k: v for k, v in value["message"].items() if k not in DROP | {"id"}}
         return clean(value)
     return text, clean, event
 
@@ -69,6 +72,8 @@ def main(source: Path, target: Path) -> None:
             raw = json.dumps(clean(json.loads(raw)), ensure_ascii=False, indent=1) + "\n"
         else:
             raw = text(raw)
+            if file.name == "git-log.txt" and (who := subprocess.run(["git", "config", "--global", "user.name"], capture_output=True, encoding="utf-8").stdout.strip()):
+                raw = raw.replace(who, "<提交人>")
         out = target / name.with_name(name.name.replace("host.timed.jsonl", "host.jsonl"))
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(raw, encoding="utf-8")

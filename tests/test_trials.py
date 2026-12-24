@@ -332,7 +332,8 @@ class Publishing(unittest.TestCase):
             events = [{"type": "system", "subtype": "init", "session_id": "S-1", "cwd": home, "model": "m", "apiKeySource": "none", "tools": ["Read"], "memory_paths": {"auto": home}},
                       {"type": "assistant", "session_id": "S-1", "message": {"content": [{"type": "thinking", "thinking": "秘密", "signature": "xx"},
                                                                                          {"type": "tool_use", "name": "t", "input": {"uuid": "u1", "at": home + "/a b"}}]}},
-                      {"type": "user", "message": {"content": [{"type": "tool_result", "content": json.dumps(result)}]}}]
+                      {"type": "user", "message": {"content": [{"type": "tool_result", "content": json.dumps(result)}, {"type": "text", "text": home + "/.claude/projects/-tmp-w-runs/a.txt"}]}},
+                      {"type": "error", "message": "hit your limit. Upgrade to Big (https://x.y) or try again at 11 PM."}]
             (note / "host.timed.jsonl").write_text("".join(json.dumps({"time": 1, "line": json.dumps(e)}) + "\n" for e in events) + json.dumps({"time": 2, "line": "someone@corp.com 登录了"}) + "\n", encoding="utf-8")
             (note / "host.jsonl").write_text("不该出现", encoding="utf-8"), (note / "host.stderr.txt").write_text("", encoding="utf-8")
             (note / "record.json").write_text(json.dumps({"calls": [{"result": result}], "command": [home + "/bin/claude"]}), encoding="utf-8")
@@ -340,7 +341,7 @@ class Publishing(unittest.TestCase):
             files = {p.name: p.read_text(encoding="utf-8") for p in (work / "out").rglob("*") if p.is_file()}
         self.assertEqual(sorted(files), ["host.jsonl", "record.json"])
         everything = "".join(files.values())
-        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现"):
+        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade"):
             self.assertNotIn(secret, everything)
         self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": f"<工作区>{os.sep}{Path('runs/x/ours')}"}}])
         self.assertIn('"input": {"uuid": "u1", "at": "~/a b"}', files["host.jsonl"])
