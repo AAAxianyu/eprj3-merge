@@ -11,10 +11,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import ROOT, cases                                 # noqa: E402
-from eprj3_merge import __version__, mcp                        # noqa: E402
+from eprj3_merge import __version__, eda, mcp                   # noqa: E402
 from test_git import GitCase                                    # noqa: E402
 
 MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
@@ -203,6 +204,18 @@ class Tools(McpCase):
         self.assertTrue(steps and all(s["progressToken"] == "p1" for s in steps))
         self.assertEqual([s["progress"] for s in steps], sorted({s["progress"] for s in steps}))
         self.assertTrue(steps[0]["message"].startswith("复验开始"), steps[0])
+
+    @unittest.skipUnless(sys.platform == "darwin", "只有 macOS 的客户端按 TMPDIR 找")
+    def test_client_is_found_when_the_host_changes_the_temp_directory(self):
+        """宿主把 TMPDIR 换成自己的目录或者去掉时，仍然用系统给这个用户的那个目录去找客户端。"""
+        echo = self.root / "客户端"
+        echo.write_text("#!/bin/sh\nprintf '{\"ok\": true, \"value\": \"%s\"}' \"$TMPDIR\"\n", encoding="utf-8")
+        echo.chmod(0o755)
+        expected = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True).stdout.strip()
+        with mock.patch.dict(os.environ, {"LCEDA_CLI": str(echo), "TMPDIR": str(self.root)}):
+            self.assertEqual(eda.call("doctor"), expected)
+            del os.environ["TMPDIR"]
+            self.assertEqual(eda.call("doctor"), expected)
 
     @unittest.skipIf(os.name == "nt", "假的客户端是一段 shell 脚本")
     def test_cancelled_merge_writes_nothing(self):

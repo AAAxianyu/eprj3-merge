@@ -7,12 +7,16 @@
 import json
 import shutil
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import CommandCase, cases, snapshot, tags          # noqa: E402
 from test_git import GitCase                                    # noqa: E402
+from test_mcp import MODERN, Client                             # noqa: E402
+from test_skill import scripts                                  # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.claims import CLAIMS                           # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
@@ -65,9 +69,10 @@ return count;
 """
 
 
-def sessions() -> set[str]:
-    """还开着的会话；CLI 会把已关闭的也列出来。"""
-    return {s["sessionId"] for s in eda.call("session", "list") if s["status"] != "closed"}
+def sessions(root: Path) -> set[str]:
+    """打开着 root 下面的工程的会话；CLI 会把已关闭的也列出来。客户端可能还有别人在用，所以只数自己的。"""
+    return {s["sessionId"] for s in eda.call("session", "list")
+            if s["status"] != "closed" and Path(s.get("path") or "/").is_relative_to(root.resolve())}
 
 
 def setUpModule():
@@ -82,6 +87,16 @@ class Editor(CommandCase):
     def merge(self, name, *options, out=None):
         code, text = self.run_case(name, *options, out=out)
         return code, text, json.loads(self.report.read_text(encoding="utf-8"))
+
+    def setUp(self):
+        """临时副本都放在这个测试自己的目录里，才分得清哪些会话是自己开的。
+        MCP 服务也拿到这个改过的 TMPDIR，顺便检验它仍然能找到正开着的客户端。"""
+        super().setUp()
+        self.scratch = self.root / "临时副本"
+        self.scratch.mkdir()
+        self.addCleanup(setattr, tempfile, "tempdir", tempfile.tempdir)
+        tempfile.tempdir = str(self.scratch)
+        self.env = {name: str(self.scratch) for name in ("TMPDIR", "TEMP", "TMP")}
 
     def failed(self, report) -> list[str]:
         self.assertIsNotNone(report["verification"], report["status"])      # 退出码 4：没有做成复验，写出原因
@@ -102,12 +117,11 @@ class Editor(CommandCase):
             self.assertTrue(eda.validate(cases.BASE / rel, lenient=True)["ok"], rel)
 
     def test_separate_changes(self):
-        before = sessions()
         code, _, report = self.merge("separate")
         self.assertEqual((code, self.failed(report)), (0, []))
         out = Project.load(self.root / "out")
         self.assertEqual(tags(out, cases.P1)["R1"]["Name"].fields["value"], "12k")
-        self.assertEqual(sessions() - before, set(), "自己开的会话应该都已关闭")
+        self.assertEqual(sessions(self.root), set(), "自己开的会话应该都已关闭")
 
     def test_both_add_and_output_is_reproducible(self):
         for name in ("out", "again"):
@@ -315,6 +329,57 @@ class Editor(CommandCase):
         with eda.session(next((self.root / side).glob("*.eprj3"))) as session:
             session.retry(LIST)
             return session.run(EDITING + code, args)
+
+    def test_scripts_in_the_skill_work_and_merge(self):
+        """Skill 里给 Agent 的几段脚本照抄就能用：两个人各自在编辑器里改动并保存，自查不越界，经 MCP 工具合并并通过复验。"""
+        base = Project.load(cases.BASE)
+        base.others[CLAIMS] = json.dumps({"甲": {"parts": ["R1", "C1"]}, "乙": {"parts": ["R3", "R4", "D1"], "pages": ["02_指示与输出"], "areas": [
+            {"in": "PCB1", "box": [700, 200, 1600, 1000]}]}}, ensure_ascii=False).encode()
+        for side in ("base", "ours", "theirs"):
+            base.save(self.root / side)
+        uuids = {rel: next(d.uuid for d in base.sources[rel].documents if d.doc_type in ("SCH_PAGE", "PCB")) for rel in (cases.P1, cases.P2, cases.PCB)}
+        script = scripts()
+
+        def run(side, name, **args):
+            with eda.session(next((self.root / side).glob("*.eprj3"))) as session:
+                return session.run(script[name], args)
+        self.assertEqual(run("ours", "改一个器件的值", page=uuids[cases.P1], part="R1", value="12k"), {"part": "R1", "value": "12k"})
+        self.assertEqual(run("theirs", "挪动、旋转器件，或者翻到另一面", page=uuids[cases.PCB], part="D1", to={"rotation": 90})["rotation"], 90)
+        self.assertEqual(run("theirs", "画一段走线", page=uuids[cases.PCB], net="GND", layer=1, **{"from": [1300, 900], "to": [1400, 900]}, width=10)["net"], "GND")
+        self.assertEqual(run("theirs", "改网络名", pages=[uuids[cases.P2]], old="OUT", new="SIGNAL"), 2)
+
+        client = Client(env=self.env)
+        self.addCleanup(client.close)
+        folder = {side: str(self.root / side) for side in ("base", "ours", "theirs", "out")}
+        for side, person in (("ours", "甲"), ("theirs", "乙")):
+            found = client.call("check_scope", copy=folder[side], base=folder["base"], person=person)["structuredContent"]
+            self.assertEqual((found["exit_code"], found["findings"]), (0, []), found["status"])
+        merged = client.call("merge_projects", meta={**MODERN, "progressToken": 1}, **folder, ours_as="甲", theirs_as="乙")["structuredContent"]
+        self.assertEqual((merged["exit_code"], self.failed(merged)), (0, []), merged["status"])
+        self.assertTrue(client.notices)
+        self.assertEqual(sessions(self.root), set())
+
+    def test_cancelled_call_closes_its_sessions(self):
+        """复验中途取消：不写出结果，自己打开的客户端会话都关掉。"""
+        for side, project in zip(("base", "ours", "theirs"), cases.CASES["separate"].build()):
+            project.save(self.root / side)
+        client = Client(env=self.env)
+        self.addCleanup(client.close)
+        client.send({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {
+            "name": "merge_projects", "arguments": {side: str(self.root / side) for side in ("base", "ours", "theirs", "out")}, "_meta": MODERN}})
+        for _ in range(60):
+            if sessions(self.root):
+                break
+            time.sleep(.5)
+        self.assertTrue(sessions(self.root), "一直没有打开会话")
+        client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 9}})
+        for _ in range(120):
+            time.sleep(1)
+            if not sessions(self.root):
+                break
+        self.assertEqual(sessions(self.root), set())
+        self.assertEqual(list(self.scratch.glob("eprj3-merge-*/project")), [], "临时副本应该都清掉了")
+        self.assertFalse((self.root / "out").exists())
 
     def test_nets_renamed_in_the_editor(self):
         """同一种改名，两边都在编辑器里做并保存：导线的记录由编辑器自己写。"""

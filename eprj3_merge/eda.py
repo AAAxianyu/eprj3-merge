@@ -40,10 +40,20 @@ def locate() -> str:
     raise EdaError("找不到嘉立创EDA专业版客户端，请用环境变量 LCEDA_CLI 指定可执行文件", NOT_FOUND)
 
 
+def environment() -> dict[str, str]:
+    """macOS 上 CLI 按 TMPDIR 找正开着的客户端，找不到就另起一个，而那一个用不了。
+    有的宿主会给自己启动的程序换掉或去掉 TMPDIR，所以总是用系统给这个用户的那个目录。"""
+    env = dict(os.environ)
+    if sys.platform == "darwin":
+        with suppress(OSError, ValueError):
+            env["TMPDIR"] = os.confstr(65537) or env.get("TMPDIR", "/tmp")       # _CS_DARWIN_USER_TEMP_DIR
+    return env
+
+
 def call(*args: str, stdin: str | None = None):
     """执行一条 CLI 命令，返回 value；ok 不为真时抛 EdaError。"""
     try:                # 多等一会儿：客户端自己先报超时，能说清是哪一步
-        proc = subprocess.run([locate(), *args], input=stdin, capture_output=True, encoding="utf-8", timeout=timeout + 60)
+        proc = subprocess.run([locate(), *args], input=stdin, capture_output=True, encoding="utf-8", timeout=timeout + 60, env=environment())
     except FileNotFoundError:
         raise EdaError(f"找不到客户端 {locate()}，请检查环境变量 LCEDA_CLI", NOT_FOUND) from None
     except subprocess.TimeoutExpired:
