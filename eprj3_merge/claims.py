@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Callable
@@ -24,7 +24,7 @@ from .project import Project
 from .records import Document, FormatError, Record, dumps
 from .semantics import LIBRARY_KEYS, Part, pads, parts, pins
 from .shapes import arc_points
-from .space import _foot, copper, copper_layers, touching
+from .space import _foot, copper, copper_layers, layer_name, touching
 
 CLAIMS = "eprj3-claims.json"
 OWN_FILES = (CLAIMS, "eprj3-merge.json")        # 本工具自己的设置文件，改它们算改设置；工程里别的附带文件不管
@@ -34,6 +34,7 @@ DERIVED = VIEW_TYPES | {"POURED", "LAYER_FILL", "ELE_PLACEHOLDER"}      # 显示
 SETTINGS = {"RULE": "设计规则", "RULE_SELECTOR": "设计规则", "RULE_TEMPLATE": "设计规则", "LAYER": "层设置", "LAYER_PHYS": "层设置"}
 SHAPES = {"REGION": "禁止区域", "FILL": "填充", "POLY": "折线", "RECT": "矩形", "TEXT": "文字", "STRING": "文字", "CIRCLE": "圆", "DIMENSION": "尺寸标注", "TEARDROP": "泪滴"}
 NUMBERED = re.compile(r"(\D+)(\d+)-(?:(\D+))?(\d+)")
+MANY = 200              # 全工程器件超过这么多时，概览里不逐个列出
 SLACK = 1e-3            # 刚好在边线上算在范围内
 Box = tuple[float, float, float, float]
 
@@ -228,7 +229,7 @@ class View:
         found = {k for k, (rel, doc) in self.docs.items() if name in (self.titles[k], doc.uuid, rel)}
         found = {k for k in found if k[0] != "SCH"} or found        # 原理图常和 PCB 同名，这时指的是 PCB
         if len(found) > 1:
-            raise FormatError(f"认领范围里的 {name} 对应不止一份文档，改写成文件路径：" + "、".join(sorted(self.docs[k][0] for k in found)))
+            raise FormatError(f"{name} 对应不止一份文档，改写成文件路径：" + "、".join(sorted(self.docs[k][0] for k in found)))
         return found
 
     # 走线、过孔、导线属于谁：从它出发沿着相连的线走，每条路走到第一个器件为止
@@ -288,6 +289,36 @@ class View:
                     else:
                         todo.append(other)
         return found
+
+
+def outline(project: Project, only: str | None = None) -> dict:
+    """工程里有哪些图页和 PCB、上面有哪些器件，写认领范围之前先看它。only 是标题、文件路径或 uuid，只列这一份。"""
+    view, out, notes = View(project), [], []
+    chosen = view.find(only) if only else {k for k in view.docs if k[0] != "SCH"}
+    if not chosen:
+        raise FormatError(f"工程里没有 {only} 这份图页或 PCB；有的是：" + "、".join(view.titles[k] for k in view.docs if k[0] != "SCH"))
+    for key, (rel, doc) in view.docs.items():
+        if key not in chosen:
+            continue
+        live, attrs = view.live[key], attributes(view.live[key])
+        found = []
+        for (at, rid), part in view.parts.items():
+            f = live[rid].fields if at == key else {}
+            if at != key or not (part.designator or key[0] == "PCB"):      # 图页上没有位号的是图框、网络标识一类
+                continue
+            name = attrs.get(rid, {}).get("Name")
+            value = name.fields.get("value") if name else None
+            found.append({"designator": part.designator, **({"value": value} if value else {}), "x": f.get("x", 0), "y": f.get("y", 0),
+                          **({"layer": layer_name(live, f.get("layerId"))} if key[0] == "PCB" else {})})
+        out.append({"type": key[0], "title": view.titles[key], "uuid": doc.uuid, "file": rel,
+                    "records": dict(Counter(r.type for r in live.values()).most_common()),
+                    "part_count": len(found),
+                    "parts": sorted(found, key=lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p["designator"])])})
+    if not only and sum(d["part_count"] for d in out) > MANY:
+        for d in out:
+            del d["parts"]
+        notes.append("器件太多，这里只给了数量。要看哪一份的器件，就写明它的标题再查一次")
+    return {"index": project.index_name, "documents": out, "other_files": sorted(project.others), "notes": notes}
 
 
 # ---------- 一处改动 ----------

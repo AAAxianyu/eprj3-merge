@@ -156,6 +156,12 @@ class Stacking(unittest.TestCase):
         still = merge(lambda e: e.move("R4", 950, 600), lambda e: None, lose_footprint)
         self.assertFalse(any("读不出" in n for n in still.notes))
 
+    def test_half_deleted_part_is_not_called_unreadable(self):
+        """一边删掉、另一边挪动的器件，合出来只剩半截；已经按冲突报了，不再说读不出它的形状。"""
+        torn = merge(lambda e: e.delete_part("R2"), lambda e: e.move("R2", 600, 440))
+        self.assertIn("delete-modify", {c.kind for c in torn.conflicts})
+        self.assertFalse(any("读不出" in n for n in torn.notes), torn.notes)
+
     def test_one_large_part_over_several_is_reported_once(self):
         body = outline_on_every_footprint(50, 60)
         c = self.one(lambda e: e.move("R3", 300, 850), lambda e: (e.move("R4", 230, 780), e.move("D1", 370, 780)), body)

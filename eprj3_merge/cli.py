@@ -10,7 +10,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, claims, eda, gitrepo, output, resolve
+from . import __version__, claims, eda, gitrepo, mcp, output, resolve
 from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
 from .project import Project
@@ -23,17 +23,24 @@ OK, CONFLICT, BAD_INPUT, NOT_VERIFIED, NO_CLIENT = range(5)
 
 
 def cmd_inspect(args) -> int:
-    """列出工程里的文档和各类记录的数量。"""
+    """列出工程里的图页、PCB 和上面的器件，以及各类记录的数量。"""
     project = Project.load(args.project)
+    report = {"tool_version": __version__, "status": "读完了", "exit_code": OK, **claims.outline(project, args.only)}
     print(f"{project.index_name}：{len(project.sources)} 个源文件，另有 {len(project.others)} 个文件原样保留")
     for rel, src in project.sources.items():
+        if args.only and not any(d["file"] == rel for d in report["documents"]):
+            continue
         kinds = Counter(doc.doc_type for doc in src.documents)
         print(f"\n{rel}  " + "，".join(f"{k} {n}" for k, n in kinds.most_common()))
-        for doc in src.documents:
-            if doc.doc_type in ("PCB", "SCH_PAGE", "PANEL"):
-                types = Counter(rec.type for rec in doc.live().values())
-                print(f"  {doc.doc_type} {doc.uuid}：" + "，".join(f"{k} {n}" for k, n in types.most_common(8)))
-    return 0
+        for doc in (d for d in report["documents"] if d["file"] == rel):
+            print(f"  {doc['type']} {doc['title']}（{doc['uuid']}）：" + "，".join(f"{k} {n}" for k, n in list(doc["records"].items())[:8]))
+            if doc.get("parts"):
+                print("    器件：" + "、".join(f"{p['designator'] or '（没有位号）'} ({p['x']:g},{p['y']:g})" for p in doc["parts"][:40])
+                      + (f" 等 {len(doc['parts'])} 个" if len(doc["parts"]) > 40 else ""))
+    for note in report["notes"]:
+        print(f"\n提示：{note}")
+    write_report(report, args)
+    return OK
 
 
 def cmd_roundtrip(args) -> int:
@@ -48,6 +55,11 @@ def cmd_roundtrip(args) -> int:
     count = sum(1 for src in project.sources.values() for _ in src.lines())
     print(f"{len(files)} 个文件、{count} 条记录，不一致 {len(bad)} 个")
     return 1 if bad else 0
+
+
+def cmd_mcp(args) -> int:
+    """启动 MCP 服务，由 Agent 所在的宿主运行，走标准输入输出。"""
+    return mcp.serve()
 
 
 CONFIG = "eprj3-merge.json"
@@ -374,6 +386,12 @@ def main(argv: list[str] | None = None) -> int:
         cmd = sub.add_parser(name, help=func.__doc__.strip())
         cmd.add_argument("project", help="工程目录或其中的 .eprj3 文件")
         cmd.set_defaults(func=func)
+        if func is cmd_inspect:
+            cmd.add_argument("--only", metavar="标题", help="只看这一份图页或 PCB，写标题、文件路径或 uuid")
+            cmd.add_argument("--json", metavar="文件", help="把机器可读的结果写到这个文件")
+    cmd = sub.add_parser("mcp", help=cmd_mcp.__doc__.strip(), description=cmd_mcp.__doc__.strip())
+    cmd.set_defaults(func=cmd_mcp)
+
     def merging(name: str, func) -> argparse.ArgumentParser:
         cmd = sub.add_parser(name, help=func.__doc__.strip(), formatter_class=argparse.RawDescriptionHelpFormatter,
                              description=func.__doc__.strip(), epilog=EXIT_CODES)

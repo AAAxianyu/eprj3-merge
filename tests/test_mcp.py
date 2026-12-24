@@ -1,0 +1,262 @@
+"""MCP 服务：真的起一个服务进程，一行一条消息地和它说话。不用编辑器。"""
+import json
+import os
+import queue
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from support import ROOT, cases                                 # noqa: E402
+from eprj3_merge import __version__, mcp                        # noqa: E402
+from test_git import GitCase                                    # noqa: E402
+
+MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+class Client:
+    """测试用的最小客户端。"""
+
+    def __init__(self, env=None, cwd=ROOT):
+        self.process = subprocess.Popen([sys.executable, "-m", "eprj3_merge", "mcp"], cwd=cwd, env={**os.environ, **(env or {})},
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.lines, self.last, self.notices = queue.Queue(), 0, []
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.lines.put(json.loads(line))            # 标准输出上只能有协议消息，不是 JSON 就在这里出错
+        self.lines.put(None)
+
+    def send(self, message):
+        self.process.stdin.write(message if isinstance(message, bytes) else json.dumps(message).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def next(self, timeout=60):
+        return self.lines.get(timeout=timeout)
+
+    def ask(self, method, **params):
+        self.last += 1
+        self.send({"jsonrpc": "2.0", "id": self.last, "method": method, "params": params})
+        while True:
+            reply = self.next()
+            if reply.get("id") == self.last:
+                return reply
+            self.notices.append(reply)
+
+    def call(self, name, meta=MODERN, **arguments):
+        return self.ask("tools/call", name=name, arguments=arguments, _meta=meta)["result"]
+
+    def close(self):
+        if self.process.stdin.closed:
+            return None
+        self.process.stdin.close()
+        code = self.process.wait(30)
+        said = self.process.stderr.read().decode("utf-8")
+        for stream in (self.process.stdout, self.process.stderr):
+            stream.close()
+        return code, said
+
+
+class McpCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def start(self, **options):
+        client = Client(**options)
+        self.addCleanup(client.close)
+        return client
+
+    def demo(self, name):
+        shutil.rmtree(self.root / name, ignore_errors=True)
+        sides = {side: self.root / name / side for side in ("base", "ours", "theirs")}
+        for path, project in zip(sides.values(), cases.CASES[name].build()):
+            project.save(path)
+        return {**{k: str(v) for k, v in sides.items()}, "out": str(self.root / name / "out")}
+
+
+class Protocol(McpCase):
+    def test_old_clients_shake_hands_first(self):
+        for asked, given in (("2025-06-18", "2025-06-18"), ("2025-11-25", "2025-11-25"), ("1999-01-01", mcp.LEGACY[0])):
+            with self.subTest(asked):
+                client = self.start()
+                result = client.ask("initialize", protocolVersion=asked, capabilities={}, clientInfo={"name": "t", "version": "0"})["result"]
+                self.assertEqual((result["protocolVersion"], result["capabilities"], result["serverInfo"]["version"]), (given, {"tools": {}}, __version__))
+                client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                self.assertEqual(client.ask("ping")["result"], {})
+                self.assertNotIn("resultType", client.ask("tools/list")["result"])
+
+    def test_new_clients_need_no_handshake(self):
+        client = self.start()
+        found = client.ask("server/discover", _meta=MODERN)["result"]
+        self.assertEqual((found["resultType"], found["supportedVersions"]), ("complete", ["2026-07-28"]))
+        self.assertEqual(client.ask("tools/list", _meta=MODERN)["result"]["resultType"], "complete")
+        refused = client.ask("tools/list", _meta={**MODERN, "io.modelcontextprotocol/protocolVersion": "2030-01-01"})["error"]
+        self.assertEqual((refused["code"], refused["data"]["requested"]), (-32022, "2030-01-01"))
+        self.assertEqual(client.ask("tools/list", _meta={"io.modelcontextprotocol/protocolVersion": "2026-07-28"})["error"]["code"], -32602)
+
+    def test_bad_messages_are_answered_and_the_service_goes_on(self):
+        client = self.start()
+        for line, code in ((b"{oops\n", -32700), (b"\xff\xfe\n", -32700), (b"[1]\n", -32600), (b'{"id": 5}\n', -32600),
+                           (b'{"id": {}, "method": "ping"}\n', -32600)):
+            client.send(line)
+            self.assertEqual(client.next()["error"]["code"], code)
+        client.send(b"\n")
+        client.send({"jsonrpc": "2.0", "method": "notifications/unheard-of"})       # 通知不回
+        client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": {}}})
+        self.assertEqual(client.ask("nope")["error"]["code"], -32601)
+        self.assertEqual(client.ask("tools/call", name=["x"], arguments={})["error"]["code"], -32602)
+        self.assertEqual(client.ask("tools/call", name="rm", arguments={})["error"]["code"], -32602)
+        self.assertEqual(client.close(), (0, ""))
+
+    def test_guidance_fits_what_hosts_show(self):
+        """Codex 只保证看得到开头 512 个字符，Claude Code 在 4096 个字符处截断。"""
+        self.assertLess(mcp.INSTRUCTIONS.index("先问人"), 512)
+        for tool in mcp.tool_list():
+            self.assertLess(len(tool["description"]), 1000)
+            self.assertRegex(tool["name"], r"^[a-z_]+$")
+
+
+class Tools(McpCase):
+    def test_same_report_as_the_command_line(self):
+        """工具返回的就是命令行 --json 写出的那一份，只有输入参数和改号的说法不同。"""
+        client = self.start()
+        for name in ("both-add", "same-designator", "joined-nets"):
+            with self.subTest(name):
+                sides = self.demo(name)
+                result = client.call("merge_projects", **sides, verify=False)
+                shutil.rmtree(sides["out"], ignore_errors=True)
+                file = self.root / "cli.json"
+                done = subprocess.run([sys.executable, "-m", "eprj3_merge", "merge", *(a for k, v in sides.items() for a in (f"--{k}", v)),
+                                       "--no-verify", "--json", str(file)], cwd=ROOT, capture_output=True)
+                expected = json.loads(file.read_text(encoding="utf-8"))
+                got = result["structuredContent"]
+                self.assertEqual(got["exit_code"], done.returncode)
+                self.assertEqual(bool(expected.pop("renumber_command")), "renumber: true" in (got.pop("renumber_command") or ""))
+                self.assertEqual(got, expected)
+                self.assertFalse(result["isError"])         # 有冲突是正常的结论，不是调用失败
+
+    def test_text_is_the_same_json(self):
+        result = self.start().call("inspect_project", project=str(cases.BASE), only="PCB1")
+        self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
+        doc, = result["structuredContent"]["documents"]
+        self.assertEqual((doc["title"], doc["part_count"], doc["parts"][0]), ("PCB1", 9, {"designator": "C1", "x": 400, "y": 700, "layer": "顶层"}))
+
+    def test_conflict_then_decision(self):
+        client, sides = self.start(), self.demo("same-field")
+        first = client.call("merge_projects", **sides, verify=False)["structuredContent"]
+        self.assertEqual(first["exit_code"], 1)
+        self.assertFalse(Path(sides["out"]).exists())
+        decision = self.root / "resolve.json"
+        decision.write_text(json.dumps({first["conflicts"][0]["id"]: "theirs"}), encoding="utf-8")
+        saved = self.root / "报告.json"
+        again = client.call("merge_projects", **sides, verify=False, resolve=str(decision), report=str(saved))["structuredContent"]
+        self.assertEqual((again["exit_code"], len(again["resolved"])), (0, 1))
+        self.assertTrue(Path(sides["out"]).exists())
+        self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["resolved"], again["resolved"])
+
+    def test_options_reach_the_command_line(self):
+        self.assertEqual(mcp.command("merge_projects", {"base": "/b", "renumber": True, "strict": False, "verify": False, "ours_as": "甲", "timeout": 300}),
+                         ["merge", "--base", "/b", "--renumber", "--no-strict", "--no-verify", "--ours-as", "甲", "--timeout", "300"])
+        self.assertEqual(mcp.command("check_scope", {"copy": "/c", "base": "main", "person": "乙"}), ["scope", "--base", "main", "--as", "乙", "/c"])
+        self.assertEqual(mcp.command("git_merge", {"repo": "/r", "branch": "other", "message": "说明", "verify": True}),
+                         ["git-merge", "--message", "说明", "other"])
+        client, sides = self.start(), self.demo("same-designator")
+        self.assertEqual(client.call("merge_projects", **sides, verify=False, renumber=True)["structuredContent"]["exit_code"], 0)
+
+    def test_scope(self):
+        client, sides = self.start(), self.demo("both-add")
+        claims = self.root / "claims.json"
+        claims.write_text(json.dumps({"甲": {"parts": ["R1"]}, "乙": {"settings": True}}), encoding="utf-8")
+        found = client.call("check_scope", copy=sides["ours"], base=sides["base"], person="甲", claims=str(claims))
+        self.assertEqual((found["isError"], found["structuredContent"]["exit_code"]), (False, 1))
+        self.assertTrue(found["structuredContent"]["findings"])
+
+    def test_wrong_arguments_say_what_to_change(self):
+        client, sides = self.start(), self.demo("separate")
+        relative = {**sides, "base": "base"}
+        for given, words in (({}, "缺少参数"), ({**sides, "resolv": "/x"}, "没有这些参数：resolv"), (relative, "绝对路径"),
+                             ({**sides, "verify": "no"}, "true 或 false"), ({**sides, "timeout": True}, "数字"),
+                             ({**sides, "ours_as": "--no-verify"}, "不能"), ({**sides, "base": str(self.root / "没有")}, "找不到"),
+                             ({**sides, "timeout": 0, "verify": False}, "1 到 86400")):
+            with self.subTest(words):
+                result = client.call("merge_projects", **given)
+                self.assertTrue(result["isError"])
+                self.assertEqual(result["structuredContent"]["exit_code"], 2)
+                self.assertIn(words, result["structuredContent"]["status"])
+        self.assertFalse(Path(sides["out"]).exists())
+
+    def test_missing_client_is_an_error_with_a_full_report(self):
+        client, sides = self.start(env={"LCEDA_CLI": str(self.root / "不存在")}), self.demo("separate")
+        result = client.call("merge_projects", meta={**MODERN, "progressToken": "p1"}, **sides)
+        self.assertEqual((result["isError"], result["structuredContent"]["exit_code"]), (True, 4))
+        self.assertIn("无法完成复验", result["structuredContent"]["status"])
+        steps = [n["params"] for n in client.notices]
+        self.assertTrue(steps and all(s["progressToken"] == "p1" for s in steps))
+        self.assertEqual([s["progress"] for s in steps], sorted({s["progress"] for s in steps}))
+        self.assertTrue(steps[0]["message"].startswith("复验开始"), steps[0])
+
+    @unittest.skipIf(os.name == "nt", "假的客户端是一段 shell 脚本")
+    def test_cancelled_merge_writes_nothing(self):
+        slow = self.root / "慢客户端"
+        slow.write_text("#!/bin/sh\nsleep 2\necho '{\"ok\": false}'\n", encoding="utf-8")
+        slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+        client, sides = self.start(env={"LCEDA_CLI": str(slow)}), self.demo("separate")
+        client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
+            "name": "merge_projects", "arguments": sides, "_meta": {**MODERN, "progressToken": 1}}})
+        self.assertEqual(client.next()["method"], "notifications/progress")
+        client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "要取消的"}})
+        self.assertEqual(client.call("inspect_project", project=str(cases.BASE))["structuredContent"]["exit_code"], 0)      # 不用等它收尾
+        after = client.call("merge_projects", **self.demo("same-field"))            # 排在它后面，轮到时它已经退出
+        self.assertEqual(after["structuredContent"]["exit_code"], 1)
+        self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
+        self.assertFalse(Path(sides["out"]).exists())
+
+    @unittest.skipIf(os.name == "nt", "假的客户端是一段 shell 脚本")
+    def test_closing_the_input_stops_the_work(self):
+        slow = self.root / "慢客户端"
+        slow.write_text(f"#!/bin/sh\nsleep 2\necho x >> '{self.root}/次数'\necho '{{\"ok\": false}}'\n", encoding="utf-8")
+        slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+        client, sides = self.start(env={"LCEDA_CLI": str(slow)}), self.demo("separate")
+        client.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "merge_projects", "arguments": sides, "_meta": {**MODERN, "progressToken": 1}}})
+        client.next()
+        start = time.monotonic()
+        self.assertEqual(client.close()[0], 0)
+        self.assertLess(time.monotonic() - start, 2)
+        time.sleep(4)
+        self.assertFalse(Path(sides["out"]).exists())
+
+
+class InGit(GitCase):
+    def test_merge_a_branch(self):
+        self.fork("both-add")
+        client = Client(env=self.env)
+        self.addCleanup(client.close)
+        before = self.git("rev-parse", "HEAD")
+        report = client.call("git_merge", repo=str(self.repo), branch="other", verify=False)["structuredContent"]
+        self.assertEqual(report["exit_code"], 0, report["status"])
+        self.assertEqual(self.git("rev-parse", "HEAD^1", "HEAD^2").split(), [before, self.git("rev-parse", "other")])
+        again = client.call("git_merge", repo=str(self.repo), branch="other", verify=False)["structuredContent"]
+        self.assertEqual((again["exit_code"], "没有要合并的" in again["status"]), (0, True), again)
+
+    def test_conflict_leaves_the_repository_alone(self):
+        self.fork("same-field")
+        client = Client(env=self.env)
+        self.addCleanup(client.close)
+        before = self.state()
+        report = client.call("git_merge", repo=str(self.repo), branch="other", verify=False)["structuredContent"]
+        self.assertEqual((report["exit_code"], report["conflicts"][0]["kind"]), (1, "field"))
+        self.assertEqual(self.state(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

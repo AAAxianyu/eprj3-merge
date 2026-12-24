@@ -82,9 +82,13 @@ def verify(base: Project, ours: Project, theirs: Project, result: Result, observ
         jobs = {i: pool.submit(eda.retry_crashed, lambda i=i: observer(copies[i], pages), f"打开{COPY_NAMES[i]}", retries, say)
                 for i in set(unique)}
         names = {job: COPY_NAMES[i].strip() for i, job in jobs.items()}
-        for n, job in enumerate(as_completed(names), 1):
-            if not job.exception():         # 出错的由下面的 result() 抛出
-                say(f"{names[job]}：编辑器已给出网表和 DRC（{n}/{len(names)}）")
+        try:
+            for n, job in enumerate(as_completed(names), 1):
+                if not job.exception():         # 出错的由下面的 result() 抛出
+                    say(f"{names[job]}：编辑器已给出网表和 DRC（{n}/{len(names)}）")
+        except BaseException:           # 被中断：还没开始的不再开始，已经打开的会话做完手上这份就关掉
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
         every = [jobs[i].result() for i in unique]
         seen, expected = every[:4], [every[0], every[4], every[5], every[3]]
         for group in (seen, expected):

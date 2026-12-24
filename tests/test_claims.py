@@ -220,6 +220,34 @@ class Files(unittest.TestCase):
         self.assertEqual(outside(line, []), (1, 5))
 
 
+class Outline(unittest.TestCase):
+    """写认领范围之前看的概览。"""
+
+    def test_parts_with_their_places(self):
+        seen = claims.outline(edit(lambda e: None))
+        self.assertEqual([(d["type"], d["title"], d["part_count"]) for d in seen["documents"]],
+                         [("PCB", "PCB1", 9), ("SCH_PAGE", "01_输入", 4), ("SCH_PAGE", "02_指示与输出", 5)])
+        self.assertEqual(seen["documents"][0]["parts"][1], {"designator": "C2", "x": 1050, "y": 450, "layer": "底层"})
+        self.assertEqual(seen["documents"][1]["parts"][2], {"designator": "R1", "value": "10k", "x": 600, "y": 600})
+
+    def test_one_document_by_title_path_or_uuid(self):
+        project = edit(lambda e: None)
+        whole = {d["title"]: d for d in claims.outline(project)["documents"]}
+        for name in ("PCB1", whole["PCB1"]["file"], whole["PCB1"]["uuid"]):
+            self.assertEqual(claims.outline(project, name)["documents"], [whole["PCB1"]])
+        with self.assertRaisesRegex(FormatError, "没有 PCB9.*01_输入"):
+            claims.outline(project, "PCB9")
+
+    def test_large_projects_list_parts_only_on_request(self):
+        project, limit = edit(lambda e: None), claims.MANY
+        self.addCleanup(setattr, claims, "MANY", limit)
+        claims.MANY = 17
+        seen = claims.outline(project)
+        self.assertFalse(any("parts" in d for d in seen["documents"]))
+        self.assertIn("只给了数量", seen["notes"][0])
+        self.assertEqual(len(claims.outline(project, "PCB1")["documents"][0]["parts"]), 9)
+
+
 class InGit(GitCase):
     def begin(self, people=BY_PART, theirs=None, ours=None, name="乙"):
         base = cases.Edit("base").project

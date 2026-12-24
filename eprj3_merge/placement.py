@@ -97,15 +97,16 @@ def check_placement(result: Result, ours: Project, theirs: Project) -> None:
             # 和这份副本里摆得不一样的器件，也就是由另一边带来的
             news = [{i for i, p in now.items() if i not in side or side[i].look != p.look or p.look[-1] in changed}
                     for side, changed in zip(copies, edited)]
-            _say_unchecked(result, rel, doc, [s.by_key()[doc.key] for s in old], now)
+            _say_unchecked(result, rel, doc, [s.by_key()[doc.key] for s in old], {*now, *copies[0], *copies[1]})
             hits = [(a, b, found) for a, b in _candidates(now, news) if (found := meeting(a, b))
                     and not any(a.rid in side and b.rid in side and meeting(side[a.rid], side[b.rid]) for side in copies)]
             for group in _grouped(hits, lambda p: _whose(p.rid, news)):
                 _report(result, rel, doc, *group)
 
 
-def _say_unchecked(result: Result, rel: str, doc: Document, copies: list[Document], known: dict[str, Placed]) -> None:
-    """挪动过或新放的器件里，读不出形状的没有查，要说出来。"""
+def _say_unchecked(result: Result, rel: str, doc: Document, copies: list[Document], known: set[str]) -> None:
+    """挪动过或新放的器件里，读不出形状的没有查，要说出来。known 是至少在一份里读得出的：
+    一边删掉、另一边改过的器件，合出来可能只剩半截，那已经按冲突报了。"""
     live, attrs = doc.live(), attributes(doc.live())
     pose = lambda rec: rec and [rec.fields.get(k) for k in POSE]
     names = sorted((attrs.get(rid, {}).get("Designator") or rec).fields.get("value") or rid for rid, rec in live.items()
