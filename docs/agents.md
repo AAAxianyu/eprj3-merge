@@ -18,7 +18,7 @@ eprj3-merge mcp                  # 装成命令以后；没有装时在仓库目
 | `git_merge` | `git-merge` | 复验时需要 |
 
 - 每次调用都另起一个进程运行对应的命令，返回的 `structuredContent` 就是那条命令 `--json` 写出的内容，`content` 里是同一份 JSON 的文字。`exit_code` 的含义也相同，见 [README](../README.md)。只有一处不同：有位号冲突时，`renumber_command` 给的是「加上 `renumber: true` 再调用」，不是命令行。
-- 有冲突（1）和复验不通过（3）是正常的结论，`isError` 是 false。参数、输入有误（2）和客户端不可用（4）时 `isError` 是 true，原因写在 `status` 里。
+- 有冲突（1）和复验不通过（3）是正常的结论，`isError` 是 false。参数、输入有误（2）和客户端不可用（4）时 `isError` 是 true，原因写在 `status` 里。客户端不可用时，在终端里运行 `eprj3-merge doctor`，会逐项写明缺什么、怎么修。
 - 参数里的路径都要写绝对路径，因为宿主从哪个目录启动服务并不确定。
 - 复验要几十秒到几分钟。请求里带了 `progressToken` 时，每完成一步发一条进度通知。
 - 要复验的合并一次只做一个，后来的排队。
