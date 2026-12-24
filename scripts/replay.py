@@ -807,12 +807,15 @@ def main() -> int:
     if apart:
         print("\n记录与真实提交不同的原因：" + "；".join(f"{mode} {why} {n} 步" for (mode, why), n in sorted(apart.items())))
     causes = Counter((r["mode"], why) for r in rows for why in r.get("reasons") or ())
-    late = [r for r in rows if "verified_after_stay" in r]
-    if late:
-        print("\n复验时按规则拒绝、实际正确的合并（一边拆网络、另一边接新引脚，或者两个网络连到了一起）；在裁决文件里照实写明之后：")
-        for mode in dict.fromkeys(r["mode"] for r in late):
-            mine = [r for r in late if r["mode"] == mode]
-            print(f"  {mode}：{len(mine)} 步，其中 {sum(r['verified_after_stay'] for r in mine)} 步复验通过，其余还有别的原因")
+    refused = [r for r in rows if r["status"] == "确认后合并" or "verified_after_stay" in r]
+    if refused:
+        print("\n按规则拒绝、实际正确的合并；在裁决文件里照实写明之后：")
+        for mode in dict.fromkeys(r["mode"] for r in refused):
+            mine = [r for r in refused if r["mode"] == mode]
+            early = Counter(kind for r in mine for kind in {c["kind"] for c in r["conflicts"]})
+            print(f"  {mode}：{len(mine)} 步（合并阶段 " + ("、".join(f"{k} {n}" for k, n in sorted(early.items())) or "0")
+                  + f"；复验阶段 {sum('verified_after_stay' in r for r in mine)}，一步可能两个阶段都有）"
+                  + (f"，其中 {sum(bool(r.get('verified_after_stay', r['verified'])) for r in mine)} 步复验通过，其余还有别的原因" if args.verify else ""))
     if causes:
         print("\n复验不通过的原因（一步可能有几种）：")
         for (mode, why), n in sorted(causes.items(), key=lambda c: (MODES.index(c[0][0]), -c[1])):

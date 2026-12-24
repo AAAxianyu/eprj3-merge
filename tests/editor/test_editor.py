@@ -2,7 +2,7 @@
 
     python3 -m unittest discover -s tests/editor -v
 
-客户端不在时整个文件跳过。每个用例要开几个无界面会话，全部跑完约 15 分钟。
+客户端不在时整个文件跳过。每个用例要开几个无界面会话，全部跑完约 30 分钟。
 """
 import json
 import shutil

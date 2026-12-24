@@ -27,7 +27,7 @@ Windows 上把 `python3` 换成 `python`，目录换成自己的路径。客户�
 - `--resolve 文件`：冲突裁决文件，按报告给出的标识逐条写明取哪一边，或者确认放行。格式见 [docs/resolving.md](docs/resolving.md)。
 - `--ours-as 名字`、`--theirs-as 名字`：两边各是认领范围里的谁，写明了才检查越界，见下面「多人分工」。
 - `--json 文件`：另外写一份机器可读的报告。
-- `--no-verify`：没有客户端时只合并、不复验，报告里会写明没有复验。
+- `--no-verify`：没有客户端时只合并、不复验，报告里会写明没有复验。不带复验只能发现合并阶段的冲突，有的语义冲突要靠复验才拦得住，[对照表](docs/semantic-conflicts.md)里逐个标明了。
 - `--timeout 秒`：复验时客户端每一步最多等多久，默认 120。机器慢、板子大时加大，也可以用环境变量 `EPRJ3_MERGE_TIMEOUT` 设置。
 
 复验要几十秒到几分钟，过程中会在标准错误里逐项写出进度，标准输出里只有最后的报告。
@@ -182,7 +182,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 
 ```bash
 python3 -m unittest discover -s tests              # 离线测试，不需要客户端
-python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 15 分钟；客户端不在时跳过并说明
+python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 30 分钟；客户端不在时跳过并说明
 python3 scripts/fetch_projects.py --history        # 可选：拉取 4 个公开工程（约 41 MB）和其中 3 个的提交历史（约 58 MB），多跑读写测试和历史测试；不带 --history 只取前者
 python3 scripts/compare_drc.py                     # 可选：离线的碰撞检查与原生 DRC 逐对比较，需要客户端和上一行的工程，约 3 分钟
 ```
