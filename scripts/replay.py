@@ -729,6 +729,7 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
                 seen.checks, [x, ours, theirs, result.project], [observer(p, ()) for p in (x, ours, theirs, result.project, y)], result.resolved)
             row["problems"] = {c.name: c.problems for c in seen.checks if not c.ok}
             row["retries"] = seen.retries
+            row["footprints"] = [f for c in seen.checks for f in c.footprints]      # 原理图和 PCB 上封装不同的器件，起点就有的不在里面
             if {FOLLOW, JOINED} & set(row["reasons"]):
                 # 合并结果和真实提交一样，新接的引脚确实留在原网络、两个网络确实连了起来：照实写进裁决文件，再复验一次
                 stay = takes | {c.id: {"net-split": "stay", **ACCEPTED}[c.kind] for c in result.conflicts if c.kind in ("net-split", *ACCEPTED)}
@@ -740,6 +741,16 @@ def replay(name: str, before: str, after: str, x: Project, y: Project, mode: str
             row["verified"] = None
             row["problems"] = {"复验中断": [str(exc)[:300]]}
     return row
+
+
+def footprints_said(rows: list[dict]) -> str:
+    """「原理图与 PCB 封装」这一项在几步里不通过，几步里只提示、各来自哪一边。"""
+    checked = [r for r in rows if "footprints" in r]
+    new = sum(any(f["from"] is None for f in r["footprints"]) for r in checked)
+    told = [{f["from"] for f in r["footprints"] if f["from"]} for r in checked]
+    sides = Counter(side for found in told for side in found)
+    return (f"原理图与 PCB 封装：核对 {len(checked)} 步，不通过 {new} 步，有提示 {sum(map(bool, told))} 步"
+            + (f"（来自 {'、'.join(f'{side} {n} 步' for side, n in sorted(sides.items()))}）" if sides else ""))
 
 
 def table(rows: list[dict]) -> str:
@@ -820,6 +831,13 @@ def main() -> int:
         print("\n复验不通过的原因（一步可能有几种）：")
         for (mode, why), n in sorted(causes.items(), key=lambda c: (MODES.index(c[0][0]), -c[1])):
             print(f"  {mode}：{why}，{n} 步")
+    checked = [r for r in rows if "footprints" in r]
+    if checked:
+        print("\n" + footprints_said(rows))
+        for row in checked:
+            if row["footprints"]:
+                sides = Counter(f["from"] or "合并新增" for f in row["footprints"])
+                print(f"  {row['project']} {row['before']}→{row['after']} {row['mode']}：" + "，".join(f"{side} {n} 个" for side, n in sorted(sides.items())))
     for row in rows:
         if row["status"] in ("冲突", "确认后合并") or row.get("differences") or row.get("index_equal") is False or not row.get("verified", True) or row.get("editor_differences"):
             print(f"\n{row['project']} {row['before']}→{row['after']} {row['mode']}：{row['status']}，"

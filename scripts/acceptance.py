@@ -288,6 +288,9 @@ def replayed(verify: bool) -> Callable[[Run], tuple[str, str]]:
             said += f"；{mode} {len(mine)} 步，记录一致 {equal / changed:.2%}"
             if verify:
                 said += f"，编辑器所见相同 {sum(r.get('editor_differences') == [] for r in mine)}，复验通过 {sum(bool(r.get('verified')) for r in mine)}"
+        if verify:
+            from replay import footprints_said
+            said += "；" + footprints_said(done)
         unknown = [f"{r['after']} {r['mode']}" for r in done
                    if r["status"] == "冲突" or "待查" in json.dumps([r.get("different_because"), r.get("reasons")], ensure_ascii=False)]
         cut = [f"{r['after']} {r['mode']}" for r in done if verify and r.get("verified") is None]
