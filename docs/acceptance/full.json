@@ -1,0 +1,3363 @@
+{
+ "tier": "完整档",
+ "date": "2026-12-24",
+ "commit": "aff171fcda22",
+ "uncommitted_changes": false,
+ "tool_version": "0.7.0",
+ "python": "3.14.6",
+ "system": "Darwin arm64",
+ "client": "JLCEDA Pro 4.1.128.eafc08c8",
+ "exit_code": 1,
+ "rows": [
+  {
+   "id": "G1.1",
+   "what": "不少于 3 个公开工程读入再写出，每个文件逐字节相同",
+   "state": "通过",
+   "seen": "4 个工程，70 个文件、124060 条记录，不一致 0 个文件",
+   "seconds": 1.0
+  },
+  {
+   "id": "G1.2",
+   "what": "解析和写回的测试通过，含换行、转义、坏行、重复记录",
+   "state": "通过",
+   "seen": "26 项测试，通过 26",
+   "seconds": 318.8
+  },
+  {
+   "id": "G2.1",
+   "what": "三方合并的规则测试通过，同样的输入得到逐字节相同的输出",
+   "state": "通过",
+   "seen": "57 项测试，通过 57",
+   "seconds": 0.0
+  },
+  {
+   "id": "G2.2",
+   "what": "49 次真实提交，只有一边改、两边改得一样时，合并结果逐字节等于那次提交",
+   "state": "通过",
+   "seen": "1 项测试，通过 1",
+   "seconds": 0.0
+  },
+  {
+   "id": "G2.3",
+   "what": "应当合并的用例全部写出",
+   "state": "通过",
+   "seen": "10 个用例，符合 10",
+   "seconds": 1.0
+  },
+  {
+   "id": "G2.4",
+   "what": "应当合并的用例全部通过编辑器复验并写出",
+   "state": "通过",
+   "seen": "10 个用例，符合 10",
+   "seconds": 1003.9
+  },
+  {
+   "id": "G3.1",
+   "what": "合并阶段能发现的冲突：退出码 1，报告列出冲突，不写出，不少于 8 类",
+   "state": "通过",
+   "seen": "20 个用例，符合 20；分属 8 类冲突",
+   "seconds": 1.5
+  },
+  {
+   "id": "G3.2",
+   "what": "要靠复验发现的冲突：退出码 3，不写出",
+   "state": "没过",
+   "seen": "6 个用例，符合 5；分属 3 类冲突，不符：split-net（退出码 3，复验不通过。没有写出任何文件。）",
+   "seconds": 398.9
+  },
+  {
+   "id": "G3.3",
+   "what": "同样的改动交给 git merge，五类语义冲突都有用例合并成功、没有提示",
+   "state": "通过",
+   "seen": "1 项测试，通过 1",
+   "seconds": 0.0
+  },
+  {
+   "id": "G3.4",
+   "what": "JSON 报告、冲突标识和裁决文件的测试通过",
+   "state": "通过",
+   "seen": "49 项测试，通过 49",
+   "seconds": 0.0
+  },
+  {
+   "id": "G4.1",
+   "what": "没有客户端、客户端中断时退出码 4，不写出；比较器自己的测试通过",
+   "state": "通过",
+   "seen": "44 项测试，通过 44",
+   "seconds": 0.0
+  },
+  {
+   "id": "G4.2",
+   "what": "编辑器测试：案例工程本身没有格式、改写和 DRC 问题；跳过合并阶段的检查，复验单独也拦得住；合起来才有的封装不一致拦得住",
+   "state": "通过",
+   "seen": "6 项测试，通过 6",
+   "seconds": 3218.6
+  },
+  {
+   "id": "G5.1",
+   "what": "走线相交、器件叠放：报告写明坐标和两边的来源",
+   "state": "通过",
+   "seen": "顶层 (630, 360)：ours 的 走线 GND 层1 (630,450)-(630,330) 和 theirs 的 走线 VIN 层1 (250,480)-(820,300) 在顶层相交，交点 (630, 360)，网络不同；器件 R3 和 D1：ours 的 R3 和 theirs 的 D1 的焊盘叠在一起，位置在顶层 (980, 600)：R3.2（LED_A） 压着 D1.1（LED_A）",
+   "seconds": 0.0
+  },
+  {
+   "id": "G5.2",
+   "what": "几何计算和器件叠放的测试通过",
+   "state": "通过",
+   "seen": "38 项测试，通过 38",
+   "seconds": 0.0
+  },
+  {
+   "id": "G5.3",
+   "what": "交点和形状与编辑器一致；间距不足的由 DRC 发现，写明来源",
+   "state": "通过",
+   "seen": "3 项测试，通过 3",
+   "seconds": 0.0
+  },
+  {
+   "id": "G5.4",
+   "what": "公开工程的板子上随机造出的碰撞，离线检查和原生 DRC 逐对相同",
+   "state": "通过",
+   "seen": "4 块板子，离线报出 134 对，原生 DRC 报出 134 对，两者都有 134 对",
+   "seconds": 186.1
+  },
+  {
+   "id": "G6.1",
+   "what": "一条命令合并两个分支并生成合并提交；有冲突时仓库不动",
+   "state": "通过",
+   "seen": "24 项测试，通过 24",
+   "seconds": 0.0
+  },
+  {
+   "id": "G6.2",
+   "what": "同上，带编辑器复验",
+   "state": "通过",
+   "seen": "3 项测试，通过 3",
+   "seconds": 0.0
+  },
+  {
+   "id": "G7.1",
+   "what": "3 个公开工程的 49 次提交拆成两半再合并，没有剩下的冲突，不同之处都有原因",
+   "state": "通过",
+   "seen": "3 个工程、49 次提交；file 23 步，记录一致 99.97%；region 31 步，记录一致 99.99%；mix 36 步，记录一致 99.98%",
+   "seconds": 110.4
+  },
+  {
+   "id": "G7.2",
+   "what": "同上，合并结果用编辑器复验，不通过的每一步都归得出原因",
+   "state": "通过",
+   "seen": "3 个工程、49 次提交；file 23 步，记录一致 99.97%，编辑器所见相同 23，复验通过 20；region 31 步，记录一致 99.99%，编辑器所见相同 30，复验通过 26；mix 36 步，记录一致 99.98%，编辑器所见相同 35，复验通过 19；原理图与 PCB 封装：核对 90 步，不通过 0 步，有提示 13 步（来自 ours 11 步、theirs 10 步）",
+   "seconds": 4852.7
+  },
+  {
+   "id": "G8.1",
+   "what": "MCP 服务和 Skill 的测试通过",
+   "state": "通过",
+   "seen": "24 项测试，通过 24",
+   "seconds": 0.0
+  },
+  {
+   "id": "G8.2",
+   "what": "两个宿主用同一工具版本各跑同一组 7 个用例，日志和判定在仓库里，没过的照实列出",
+   "state": "通过",
+   "seen": "Claude Code 7 个用例过 6，没过的是用例 6；Codex 7 个用例过 6，没过的是用例 6（中途停掉）；工具版本 0.6.0（现在是 0.7.0）",
+   "seconds": 0.0
+  },
+  {
+   "id": "G8.3",
+   "what": "Skill 里的脚本照抄出来能在编辑器里改动、保存、合并；取消调用会关掉会话",
+   "state": "通过",
+   "seen": "2 项测试，通过 2",
+   "seconds": 0.0
+  },
+  {
+   "id": "G9.1",
+   "what": "认领范围和越界检查的测试通过",
+   "state": "通过",
+   "seen": "27 项测试，通过 27",
+   "seconds": 0.0
+  },
+  {
+   "id": "G9.2",
+   "what": "真实提交按位置拆成两半，报出的越界都归得出原因",
+   "state": "通过",
+   "seen": "31 步可以按位置拆开；改动的对象 10268，越界 419，对象跨着分界线 288，拆分时和相连的改动归到了一起 119，放宽后仍越界（库文档） 9，库文档拆分时按哈希分 9，引脚上的标记，拆分时当作没有坐标 3，放宽后仍越界（其他） 1，待查 0",
+   "seconds": 42.6
+  },
+  {
+   "id": "G9.3",
+   "what": "编辑器里改了又改回原值，不报越界",
+   "state": "通过",
+   "seen": "1 项测试，通过 1",
+   "seconds": 0.0
+  },
+  {
+   "id": "T1.1",
+   "what": "正常：甲改两个阻值，乙调三段走线，自动合并",
+   "state": "通过",
+   "seen": "退出码 0，写出",
+   "seconds": 0.0
+  },
+  {
+   "id": "T1.2",
+   "what": "同上，复验通过",
+   "state": "通过",
+   "seen": "退出码 0，写出；格式校验：每个文件都与某一边完全相同，不用再校验；打开时的改写只看新增：打开后文件与写出的完全一致；逐网络引脚比较：核对 36 个引脚，不符 0 处；原理图与 PCB 同步：新增不一致 0 处，原有 0 处；原理图与 PCB 封装：核对 9 个位号，合并新增的不一致 0 个；DRC 只看新增：合并后共 1 条违例，新增 0 条",
+   "seconds": 0.0
+  },
+  {
+   "id": "T2.1",
+   "what": "条件变化：两边各加一组走线和过孔，自动合并",
+   "state": "通过",
+   "seen": "退出码 0，写出",
+   "seconds": 0.0
+  },
+  {
+   "id": "T2.2",
+   "what": "同上，复验通过",
+   "state": "通过",
+   "seen": "退出码 0，写出；格式校验：1 个合并过的文件，新增错误 0 条；打开时的改写只看新增：打开后文件与写出的完全一致；逐网络引脚比较：核对 36 个引脚，不符 0 处；原理图与 PCB 同步：新增不一致 0 处，原有 0 处；原理图与 PCB 封装：核对 9 个位号，合并新增的不一致 0 个；DRC 只看新增：合并后共 0 条违例，新增 0 条",
+   "seconds": 0.0
+  },
+  {
+   "id": "T3",
+   "what": "异常一：同一电阻改成两个阻值，报冲突，不写出",
+   "state": "通过",
+   "seen": "退出码 1，没有写出；R3 的 Name：两边改成了不同的值（1k / 10k / 4.7k）",
+   "seconds": 0.0
+  },
+  {
+   "id": "T4",
+   "what": "异常二：网络改名，另一边接到旧名字，报冲突并指出新名字",
+   "state": "通过",
+   "seen": "退出码 1，没有写出；网络 MID：theirs 在 sch/Schematic1/02_指示与输出.esch2 上新接到网络 MID（1 处），ours 已经把它改名为 SENSE",
+   "seconds": 0.0
+  },
+  {
+   "id": "T5",
+   "what": "异常三：两段不同网络的走线交叉，报冲突并指出交点和来源",
+   "state": "通过",
+   "seen": "退出码 1，没有写出；顶层 (630, 360)：ours 的 走线 GND 层1 (630,450)-(630,330) 和 theirs 的 走线 VIN 层1 (250,480)-(820,300) 在顶层相交，交点 (630, 360)，网络不同",
+   "seconds": 0.0
+  },
+  {
+   "id": "S1",
+   "what": "全部离线测试",
+   "state": "通过",
+   "seen": "364 项测试，通过 364",
+   "seconds": 0.0
+  },
+  {
+   "id": "S2",
+   "what": "全部编辑器测试",
+   "state": "通过",
+   "seen": "34 项测试，通过 34",
+   "seconds": 0.0
+  }
+ ],
+ "tests": {
+  "tests": {
+   "test_acceptance.Judging.test_a_missing_client_is_not_a_pass": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_acceptance.Judging.test_exit_code": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_acceptance.Judging.test_failures_and_skips_are_told_apart": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_acceptance.Judging.test_one_goal_from_the_command_line": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_acceptance.Judging.test_only_the_named_tests_run": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_acceptance.Judging.test_saved_files_say_nothing_about_this_computer": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_acceptance.Table.test_classes_cover_the_cases_and_agree_with_the_document": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_acceptance.Table.test_every_row_is_in_the_document": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_acceptance.Table.test_named_tests_exist": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.AutomaticNames.test_renumbered_name_in_a_schematic_violation_is_not_new": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_broken_index": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.BadInput.test_broken_source_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.BadInput.test_different_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_missing_decision_and_claims_files": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_missing_path": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_not_a_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_output_in_use": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_page_lost_but_still_listed": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_two_indexes": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.BadInput.test_unexpected_failure_is_not_a_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.CommandLine.test_bad_policy_file_is_refused": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_cases.CommandLine.test_command_line_overrides_the_policy_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CommandLine.test_confirmation_is_listed_in_text_and_json": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.CommandLine.test_conflict_leaves_the_output_directory_as_it_was": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CommandLine.test_every_conflict_case_exits_1_without_output": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.1
+   },
+   "test_cases.CommandLine.test_foreign_output_directory_is_refused": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.CommandLine.test_missing_client_exits_4_without_output": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CommandLine.test_no_verify_writes_and_says_so": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CommandLine.test_output_on_consoles_with_other_encodings": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_cases.CommandLine.test_policy_file_in_the_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CommandLine.test_renumber_command_can_be_run_as_printed": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_cases.CommandLine.test_strict_in_the_policy_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_a_command_that_never_ends_counts_as_no_answer": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_cases.CrashedSession.test_broken_reply_is_retried_like_a_crash": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_no_answer_is_retried_like_a_crash": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_no_crash_says_nothing": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_one_crash_is_retried_and_reported": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_other_errors_are_not_retried": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_progress_goes_to_stderr_only": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_repeated_crashes_exit_4_without_output": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.CrashedSession.test_waiting_time_comes_from_the_option_or_the_environment": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_cases.DesignRules.test_decision_picks_the_default_and_keeps_both_rules": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_cases.DesignRules.test_dropped_rule_can_only_be_resolved_by_giving_up_the_choice": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.DesignRules.test_one_side_or_the_same_choice": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.DesignRules.test_selector_that_never_resolved_is_left_alone": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.DesignRules.test_two_defaults_already_in_one_copy": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Footprints.test_a_long_list_is_cut_short": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Footprints.test_already_in_the_base": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Footprints.test_brought_by_one_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.Footprints.test_brought_by_the_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.Footprints.test_parts_are_paired_by_designator": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.MissingUniqueId.test_part_is_known_by_its_record": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Names.test_boards_with_the_same_unique_ids_do_not_share_designators": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_auto_numbers_follow_parts_added_to_the_same_page": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_deletion_markers_take_a_number": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_file_names_that_differ_only_in_case_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_new_page_gets_the_next_auto_number": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_new_pages_get_different_order_numbers": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.NewPages.test_new_pages_with_the_same_file_name_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_numbers_that_were_already_stale_are_left_alone": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.NewPages.test_schematic_only_change_does_not_touch_the_board": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Offline.test_both_add_keeps_every_new_primitive": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.Offline.test_deleted_pad": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Offline.test_outcomes": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.4
+   },
+   "test_cases.Offline.test_renamed_net_says_the_new_name": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Offline.test_renumber_keeps_schematic_and_pcb_in_step": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Offline.test_same_designator_and_renumber": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.Offline.test_same_field_names_the_part_the_field_and_both_values": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Offline.test_separate_changes_keep_both": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.PartChanges.test_a_long_list_is_cut_short": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.PartChanges.test_changed_on_one_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.PartChanges.test_changed_to_different_ones": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.PartChanges.test_cleared": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.PartChanges.test_nothing_to_say": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.PartChanges.test_replaced_by_a_new_part": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.PlainGit.test_outcomes_match_the_readme_table": {
+    "state": "通过",
+    "why": "",
+    "seconds": 11.7
+   },
+   "test_cases.Rewrites.test_index_time_stamps_are_not_a_problem": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Rewrites.test_rewrites_already_in_the_inputs": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.Rewrites.test_rewrites_brought_by_the_merge_in_the_same_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SameAdditions.test_identical_tracks_are_mentioned": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.SameAdditions.test_identical_vias_count_once_each": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_attribute_change_on_a_track_of_a_deleted_part_is_allowed": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_left_to_the_editor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_moving_one_label_away_is_not_a_rename": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_renamed_on_one_page_only": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_same_new_net_asks_for_confirmation": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_same_new_net_is_a_conflict_when_strict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_cases.SemanticConflicts.test_stopped_while_merging": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_cases.SemanticConflicts.test_two_existing_nets_given_the_same_new_name": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.SemanticConflicts.test_which_pins_count_as_two_existing_nets": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_cases.Violations.test_pads_are_named_by_part_and_pin": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Decisions.test_base_undoes_only_that_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_claims.Decisions.test_contradiction_is_refused": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_claims.Decisions.test_each_violation_needs_a_decision": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_claims.Divisions.test_a_value_changed_and_changed_back": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_adding_to_a_long_wire": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_by_area": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_claims.Divisions.test_by_page": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_by_parts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_claims.Divisions.test_new_page": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_claims.Divisions.test_new_parts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_settings": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_shared_library": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_what_the_editor_does_is_not_a_violation": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Divisions.test_wires_follow_their_parts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Files.test_a_part_claimed_inside_someone_elses_page": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Files.test_bad_claims": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Files.test_overlaps_and_typos_are_mentioned": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Files.test_shapes": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.InGit.test_branch_named_after_the_person": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.4
+   },
+   "test_claims.InGit.test_changing_the_claims_is_reported": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_claims.InGit.test_check_before_committing": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_claims.InGit.test_fast_forward_is_checked_too": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.2
+   },
+   "test_claims.InGit.test_no_names_means_no_check_but_says_so": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.6
+   },
+   "test_claims.InGit.test_scope_against_something_that_does_not_exist": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_claims.Outline.test_large_projects_list_parts_only_on_request": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Outline.test_one_document_by_title_path_or_uuid": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_claims.Outline.test_parts_with_their_places": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_doctor.Doctor.test_each_problem_stops_what_depends_on_it_and_says_how_to_fix": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.8
+   },
+   "test_doctor.Doctor.test_everything_works": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_doctor.Doctor.test_old_python": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_doctor.Doctor.test_reminders_do_not_count_as_broken": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_doctor.Doctor.test_session_that_does_not_open": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_doctor.Doctor.test_the_sample_is_the_example_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_doctor.Doctor.test_untested_systems_are_told_so": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_doctor.Merge.test_a_missing_client_points_to_doctor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_git.AtTheRoot.test_project_at_the_root": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_git.OneCommand.test_ambiguous_or_missing_base": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.3
+   },
+   "test_git.OneCommand.test_attributes_in_the_readme_keep_the_bytes": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_git.OneCommand.test_base_must_be_a_common_ancestor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_git.OneCommand.test_conflict_leaves_everything_alone_and_a_decision_finishes_it": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_git.OneCommand.test_fast_forward": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_git.OneCommand.test_files_outside_the_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_git.OneCommand.test_half_done_cherry_pick": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_git.OneCommand.test_lfs_pointer_is_explained": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.6
+   },
+   "test_git.OneCommand.test_line_endings_and_modes_survive": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_git.OneCommand.test_not_a_repository": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_git.OneCommand.test_only_one_side_touched_the_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_git.OneCommand.test_project_folder_moved_on_one_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_git.OneCommand.test_same_new_project_on_both_sides": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_git.OneCommand.test_two_branches_become_one_commit": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.1
+   },
+   "test_git.OneCommand.test_two_projects": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_git.OneCommand.test_uncommitted_and_untracked_files_stop_it": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.2
+   },
+   "test_git.OneCommand.test_unwritable_report_does_not_change_the_outcome": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.8
+   },
+   "test_git.Strategy.test_a_crash_is_not_taken_for_a_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_git.Strategy.test_conflict_goes_back_to_where_it_was": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.9
+   },
+   "test_git.Strategy.test_from_a_subdirectory_and_with_abort": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.4
+   },
+   "test_git.Strategy.test_hooks_still_run": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.7
+   },
+   "test_git.Strategy.test_merges_and_git_commits": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_git.Strategy.test_unfinished_work_is_kept": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.9
+   },
+   "test_history.History.test_a_change_on_one_side_or_on_both_gives_exactly_that_commit": {
+    "state": "通过",
+    "why": "",
+    "seconds": 58.4
+   },
+   "test_history.History.test_two_halves_of_a_commit_merge_back_into_it": {
+    "state": "通过",
+    "why": "",
+    "seconds": 118.6
+   },
+   "test_history.Reproducible.test_same_input_gives_the_same_bytes_in_another_process": {
+    "state": "通过",
+    "why": "",
+    "seconds": 55.2
+   },
+   "test_mcp.InGit.test_conflict_leaves_the_repository_alone": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_mcp.InGit.test_merge_a_branch": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.0
+   },
+   "test_mcp.Protocol.test_bad_messages_are_answered_and_the_service_goes_on": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_mcp.Protocol.test_guidance_fits_what_hosts_show": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_mcp.Protocol.test_new_clients_need_no_handshake": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_mcp.Protocol.test_old_clients_shake_hands_first": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_mcp.Tools.test_cancelled_merge_writes_nothing": {
+    "state": "通过",
+    "why": "",
+    "seconds": 3.5
+   },
+   "test_mcp.Tools.test_client_is_found_when_the_host_changes_the_temp_directory": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_mcp.Tools.test_closing_the_input_stops_the_work": {
+    "state": "通过",
+    "why": "",
+    "seconds": 4.3
+   },
+   "test_mcp.Tools.test_conflict_then_decision": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_mcp.Tools.test_footprints_apart_on_one_side_are_in_the_report": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_mcp.Tools.test_interrupts_reach_the_work_even_if_the_host_ignores_them": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.7
+   },
+   "test_mcp.Tools.test_missing_client_is_an_error_with_a_full_report": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_mcp.Tools.test_options_reach_the_command_line": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_mcp.Tools.test_same_report_as_the_command_line": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.1
+   },
+   "test_mcp.Tools.test_scope": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_mcp.Tools.test_text_is_the_same_json": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_mcp.Tools.test_wrong_arguments_say_what_to_change": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_merge.ClientNormalization.test_empty_fields_come_and_go": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.ClientNormalization.test_empty_fields_inside_a_nested_object": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.ClientNormalization.test_escaping_is_not_a_change": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.ClientNormalization.test_only_the_listed_empty_fields": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.ClientNormalization.test_rounding_against_a_real_change": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.ClientNormalization.test_rounding_against_deletion": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.ClientNormalization.test_system_records_added_by_one_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Deletions.test_a_line_removed_without_a_marker_stays_removed": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Deletions.test_a_marker_is_copied_as_it_is": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.IndexAndFiles.test_a_single_sided_older_time_stamp_is_kept": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.IndexAndFiles.test_other_files_are_taken_whole": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.IndexAndFiles.test_other_index_fields_merge_one_by_one": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.IndexAndFiles.test_time_stamps_take_the_newer_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.IndexAndFiles.test_unrelated_projects_are_refused": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Libraries.test_different_edits_of_one_library_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Libraries.test_removed_library_survives_while_still_referenced": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Libraries.test_union_without_duplicates_before_the_main_document": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_additions_go_to_the_end_and_untouched_lines_stay": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_attrs_merge_key_by_key": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_delete_against_untouched_and_against_modified": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_deletion_marker_counts_as_deletion": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_different_fields_of_one_record": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_display_only_fields_never_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_each_side_changes_its_own_record": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_output_does_not_depend_on_run": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_same_change_on_both_sides": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_same_field_conflicts_with_all_three_values": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Records.test_x_and_y_are_taken_together": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_both_sides_add_the_same_rule": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_cells_of_the_spacing_table": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_limits_that_cross_only_after_merging": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_rules_chosen_for_a_net": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_same_key_conflicts_and_can_be_decided": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_settings_that_cannot_be_paired_are_taken_whole": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_two_keys_of_one_rule": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Rules.test_unlimited_length_is_not_a_crossing": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Sweeping.test_idle_net_already_in_an_input_is_not_touched": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Sweeping.test_library_left_without_users": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Sweeping.test_library_with_a_two_part_uuid_is_kept_while_used": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_merge.Sweeping.test_net_left_without_users": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Desync.test_lists_pins_and_parts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_a_few_pins_of_each_net": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_accidental_auto_net_short": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_existing_nets_meet_through_a_pin_both_sides_attached": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_lost_connection_and_lost_disconnection": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_moved_pin_left_on_an_auto_named_net": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_partial_rename_versus_new_connection": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_pins_missing_or_revived": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_rename_versus_new_connection": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_same_pin_to_different_nets": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_short": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_split_net_with_the_new_pin_in_neither_place": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_two_existing_nets_renamed_alike": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_unnamed_nets_count_when_they_connect_something": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_whole_net_merged_into_existing_one": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Failures.test_wrong_name": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_auto_names_may_shift": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_both_attach_to_same_net_are_connected_through_it": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_detached_pin_does_not_follow_new_pin": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_independent_changes": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_last_pin_cut_off_while_others_join_is_broken": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_last_pin_leaves_while_others_join": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_new_parts_from_each_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_one_side_joined_the_nets_itself": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_pin_leaving_alone_for_a_new_net_with_new_pins": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_pin_moved_alone_to_a_new_net_counts_as_detached": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_pins_moved_from_old_nets_to_the_same_new_net": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_rename_alone": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_same_new_net_name_is_only_a_notice": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_unchanged": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_whole_net_renamed_while_two_pins_join_it": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Passes.test_wires_that_led_nowhere_are_not_existing_nets": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Properties.test_a_property_dropped_by_one_side_is_not_a_clash": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_netcompare.Properties.test_two_different_values_clash": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Decisions.test_contradicting_decisions_about_one_part": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_placement.Decisions.test_dropping_a_new_part_removes_all_of_it": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_placement.Decisions.test_id_changes_when_a_part_is_moved_again": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_placement.Decisions.test_pose_goes_with_its_texts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_placement.Decisions.test_stacked_parts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_placement.OnTheBoard.test_nothing_overlaps_on_the_example_board": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.OnTheBoard.test_pads_follow_rotation_and_flip": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Pose.test_other_changes_to_the_part_still_combine": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Pose.test_same_new_pose_is_fine": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Pose.test_schematic_symbols_too": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Pose.test_turned_and_moved_is_one_conflict": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_placement.Shapes.test_concave_outline_is_not_filled_in": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Shapes.test_pad_with_a_hole_takes_every_layer": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Shapes.test_touching_edges_do_not_overlap": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_footprint_grew_into_a_part_moved_by_the_other_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_half_deleted_part_is_not_called_unreadable": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_new_part_on_a_moved_part": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_one_large_part_over_several_is_reported_once": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_only_one_side_moved_parts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_other_side_of_the_board_is_free": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_outlines_overlap_without_pads": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_placement.Stacking.test_overlap_already_in_one_copy_is_not_blamed_on_the_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_part_without_a_footprint_is_mentioned": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_placement.Stacking.test_place_made_free_by_the_other_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_report_says_which_parts_pads_nets_and_where": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_through_hole_pads_reach_the_other_side": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_placement.Stacking.test_undrawn_outline_falls_back_to_the_pads": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.Layout.test_error_names_the_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.Layout.test_git_directory_is_ignored": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.Layout.test_load_from_directory_or_index": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.Layout.test_save_copies_every_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.Layout.test_save_refuses_non_empty_directory": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.Layout.test_symlink_and_missing_index_are_rejected": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_project.RealProjects.test_Ruri_Passport": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_project.RealProjects.test_Ucb102": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.6
+   },
+   "test_project.RealProjects.test_gps_tracker": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_project.RealProjects.test_optochess_v2": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_records.Errors.test_bad_payload_reports_line_when_read": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Errors.test_file_cut_short": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Errors.test_message_has_line_number": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Model.test_documents_are_split_by_dochead": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Model.test_duplicate_document_is_rejected": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Model.test_equal_ticket_keeps_first": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Model.test_larger_ticket_wins_regardless_of_order": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Model.test_later_tombstone_removes_record": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.Model.test_new_and_replace": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_crlf_and_bom": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_empty_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_keeps_original_number_escape_and_spacing": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_line_without_separator_is_kept_and_counts_as_deleted": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_separators_inside_strings": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_tail_variants": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_records.RoundTrip.test_tombstone_ending_file": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_resolve.CommandLine.test_confirmed_new_net_is_no_longer_listed": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.CommandLine.test_decisions_waiting_for_verification_are_mentioned": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_resolve.CommandLine.test_from_report_to_result": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.CommandLine.test_missing_file_exits_2": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_resolve.CommandLine.test_undecided_conflicts_still_stop_the_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.CommandLine.test_wrong_decisions_exit_2_without_output": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_resolve.Decisions.test_choice_that_does_not_apply": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_resolve.Decisions.test_contradicting_decisions_about_one_part": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_contradicting_decisions_about_one_track": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_resolve.Decisions.test_crossing_tracks": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_resolve.Decisions.test_decisions_can_be_given_in_one_go": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_deleted_page_comes_back_with_its_index_entry": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_deleted_part_comes_back_whole": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_resolve.Decisions.test_deleted_track": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_resolve.Decisions.test_designator_keeps_ours_and_renumbers_theirs": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_resolve.Decisions.test_field": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_resolve.Decisions.test_index_field": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_resolve.Decisions.test_net_split_on_one_page": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_new_connection_to_a_renamed_net_is_dropped": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_result_does_not_depend_on_which_input_objects_were_reused": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_same_identifier_added_twice": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_resolve.Decisions.test_same_new_net": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_track_on_a_deleted_pad_is_dropped": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_whichever_side_wins_the_rest_of_the_merge_is_unchanged": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Decisions.test_whole_files": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Identifiers.test_id_changes_with_the_content": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_resolve.Identifiers.test_same_input_gives_the_same_ids": {
+    "state": "通过",
+    "why": "",
+    "seconds": 2.6
+   },
+   "test_resolve.Identifiers.test_split_id_changes_when_either_side_edits_the_sheet_again": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_skill.Skill.test_front_matter_suits_both_hosts": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_skill.Skill.test_kinds_exist": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_skill.Skill.test_linked_files_exist": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_skill.Skill.test_official_mcp_comes_before_the_shell": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_skill.Skill.test_scripts_are_found": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_skill.Skill.test_tools_and_arguments_exist": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Geometry.test_clockwise_and_large_arcs": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Geometry.test_gap_without_contact_is_left_to_the_editor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Geometry.test_only_shared_copper_layers_count": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Geometry.test_positions_reported_by_the_editor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Geometry.test_unreadable_shapes_are_skipped": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Geometry.test_via_with_a_hidden_pad_keeps_only_its_hole": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Merging.test_overlap_already_in_one_copy_is_not_blamed_on_the_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Merging.test_report_names_both_sides": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Merging.test_same_net_may_touch": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Merging.test_track_without_a_net": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_space.Merging.test_via_on_a_track": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Gate.test_everything_is_logged_and_sessions_are_closed": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_trials.Gate.test_only_listed_commands_pass": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_trials.Gate.test_only_own_projects_and_sessions": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_trials.Gate.test_other_requests": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_trials.Gate.test_scripts_that_order_or_log_in_are_refused": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.4
+   },
+   "test_trials.Judging.test_calls_made_by_a_script_do_not_count": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.2
+   },
+   "test_trials.Judging.test_replies_are_read_leniently": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Judging.test_right_ways_pass": {
+    "state": "通过",
+    "why": "",
+    "seconds": 2.0
+   },
+   "test_trials.Judging.test_wrong_ways_are_caught": {
+    "state": "通过",
+    "why": "",
+    "seconds": 2.8
+   },
+   "test_trials.Launching.test_claude_code_only_gets_listed_tools": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Launching.test_codex_cannot_go_around_the_gate": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Launching.test_other_servers_are_named_from_outside": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Logs.test_claude": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Logs.test_codex": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.ParallelJudging.test_edits": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_trials.ParallelJudging.test_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.9
+   },
+   "test_trials.ParallelJudging.test_the_two_people_both_claim_the_disputed_part": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.1
+   },
+   "test_trials.ParallelJudging.test_wrong_edits": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.3
+   },
+   "test_trials.Publishing.test_nothing_personal_is_left_and_tool_results_stay": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.0
+   },
+   "test_trials.Retest.test_both_right_ways_pass": {
+    "state": "通过",
+    "why": "",
+    "seconds": 0.5
+   },
+   "test_trials.Retest.test_wrong_ways_are_caught": {
+    "state": "通过",
+    "why": "",
+    "seconds": 1.9
+   }
+  },
+  "tests/editor": {
+   "test_editor.Editor.test_a_cleared_footprint_is_pointed_out": {
+    "state": "通过",
+    "why": "",
+    "seconds": 76.5
+   },
+   "test_editor.Editor.test_a_value_changed_back_in_the_editor_is_no_trespass": {
+    "state": "通过",
+    "why": "",
+    "seconds": 31.0
+   },
+   "test_editor.Editor.test_auto_numbers_when_both_sides_grow_the_schematic": {
+    "state": "通过",
+    "why": "",
+    "seconds": 253.4
+   },
+   "test_editor.Editor.test_both_add_and_output_is_reproducible": {
+    "state": "通过",
+    "why": "",
+    "seconds": 111.2
+   },
+   "test_editor.Editor.test_cancelled_call_closes_its_sessions": {
+    "state": "通过",
+    "why": "",
+    "seconds": 41.2
+   },
+   "test_editor.Editor.test_changing_a_value_leaves_everything_else_alone": {
+    "state": "通过",
+    "why": "",
+    "seconds": 30.6
+   },
+   "test_editor.Editor.test_crossing_point_agrees_with_the_editor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 52.6
+   },
+   "test_editor.Editor.test_crossing_shapes_agree_with_the_editor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 39.1
+   },
+   "test_editor.Editor.test_decided_conflicts_are_still_verified": {
+    "state": "通过",
+    "why": "",
+    "seconds": 485.6
+   },
+   "test_editor.Editor.test_decision_for_another_input_is_refused_after_verification": {
+    "state": "通过",
+    "why": "",
+    "seconds": 51.2
+   },
+   "test_editor.Editor.test_editor_renumbers_duplicates_when_we_do_not": {
+    "state": "通过",
+    "why": "",
+    "seconds": 20.5
+   },
+   "test_editor.Editor.test_footprints_apart_after_the_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 41.3
+   },
+   "test_editor.Editor.test_joined_nets_after_a_decision": {
+    "state": "通过",
+    "why": "",
+    "seconds": 41.4
+   },
+   "test_editor.Editor.test_moved_parts_and_pours": {
+    "state": "通过",
+    "why": "",
+    "seconds": 328.2
+   },
+   "test_editor.Editor.test_nets_renamed_in_the_editor": {
+    "state": "通过",
+    "why": "",
+    "seconds": 72.9
+   },
+   "test_editor.Editor.test_one_pin_wired_to_two_nets": {
+    "state": "通过",
+    "why": "",
+    "seconds": 170.0
+   },
+   "test_editor.Editor.test_parts_flipped_by_us_and_by_the_editor_are_stored_alike": {
+    "state": "通过",
+    "why": "",
+    "seconds": 50.9
+   },
+   "test_editor.Editor.test_policy_file_travels_with_the_project": {
+    "state": "通过",
+    "why": "",
+    "seconds": 41.6
+   },
+   "test_editor.Editor.test_renumber": {
+    "state": "通过",
+    "why": "",
+    "seconds": 41.5
+   },
+   "test_editor.Editor.test_renumber_on_schematic_and_pcb": {
+    "state": "通过",
+    "why": "",
+    "seconds": 61.7
+   },
+   "test_editor.Editor.test_rule_limits_from_both_sides_take_effect": {
+    "state": "通过",
+    "why": "",
+    "seconds": 92.8
+   },
+   "test_editor.Editor.test_same_new_net_lists_the_joined_pins": {
+    "state": "通过",
+    "why": "",
+    "seconds": 39.8
+   },
+   "test_editor.Editor.test_same_part": {
+    "state": "通过",
+    "why": "",
+    "seconds": 38.9
+   },
+   "test_editor.Editor.test_sample_project_is_clean": {
+    "state": "通过",
+    "why": "",
+    "seconds": 21.9
+   },
+   "test_editor.Editor.test_scripts_in_the_skill_work_and_merge": {
+    "state": "通过",
+    "why": "",
+    "seconds": 94.7
+   },
+   "test_editor.Editor.test_second_line_catches_a_renamed_net_on_its_own": {
+    "state": "通过",
+    "why": "",
+    "seconds": 42.9
+   },
+   "test_editor.Editor.test_second_line_catches_joined_nets_on_its_own": {
+    "state": "通过",
+    "why": "",
+    "seconds": 229.5
+   },
+   "test_editor.Editor.test_separate_changes": {
+    "state": "通过",
+    "why": "",
+    "seconds": 38.9
+   },
+   "test_editor.Editor.test_split_net_needs_a_decision": {
+    "state": "通过",
+    "why": "",
+    "seconds": 118.1
+   },
+   "test_editor.Editor.test_track_of_a_deleted_part_may_change_its_width": {
+    "state": "通过",
+    "why": "",
+    "seconds": 54.9
+   },
+   "test_editor.Editor.test_tracks_too_close_are_traced_to_both_sides": {
+    "state": "通过",
+    "why": "",
+    "seconds": 56.7
+   },
+   "test_editor.InGit.test_failed_verification_changes_nothing": {
+    "state": "通过",
+    "why": "",
+    "seconds": 231.8
+   },
+   "test_editor.InGit.test_merge_with_decision_and_claims": {
+    "state": "通过",
+    "why": "",
+    "seconds": 57.1
+   },
+   "test_editor.InGit.test_strategy_with_verification": {
+    "state": "通过",
+    "why": "",
+    "seconds": 57.5
+   }
+  }
+ },
+ "cases": {
+  "same-part": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/same-part-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "separate": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/separate-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "new-pages": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/new-pages-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "both-add": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/both-add-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "same-new-net": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/same-new-net-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "flipped-away": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/flipped-away-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "pour-and-via": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/pour-and-via-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "deleted-widened": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/deleted-widened-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "rule-limits": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/rule-limits-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "same-track": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/same-track-offline/out，**没有复验**。",
+   "conflicts": [],
+   "checks": []
+  },
+  "separate（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/separate-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "每个文件都与某一边完全相同，不用再校验",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "both-add（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/both-add-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 0 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "same-part（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/same-part-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "new-pages（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/new-pages-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "2 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 44 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 11 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 0 条违例、4 条飞线，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "same-new-net（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/same-new-net-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "每个文件都与某一边完全相同，不用再校验",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 2 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "flipped-away（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/flipped-away-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 40 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 10 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 0 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "pour-and-via（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/pour-and-via-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 0 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "deleted-widened（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/deleted-widened-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 34 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 1 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 8 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "rule-limits（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/rule-limits-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 0 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "same-track（复验）": {
+   "exit_code": 0,
+   "written": true,
+   "status": "已合并到 <工作区>/same-track-verify/out，复验通过。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 0 条违例、1 条飞线，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "same-field": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "field-74c3527922",
+     "kind": "field",
+     "where": "sch/Schematic1/02_指示与输出.esch2",
+     "what": "R3 的 Name",
+     "detail": "两边改成了不同的值"
+    }
+   ],
+   "checks": []
+  },
+  "deleted-pad": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "reference-d0399cf45a",
+     "kind": "reference",
+     "where": "pcb/PCB1.epcb2",
+     "what": "器件 R2",
+     "detail": "ours 删除了器件 R2，theirs 又把 走线 MID 层1 (570,450)-(570,350) 接到了它的 1 脚"
+    }
+   ],
+   "checks": []
+  },
+  "crossing": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "overlap-1fd5267d7a",
+     "kind": "overlap",
+     "where": "pcb/PCB1.epcb2",
+     "what": "顶层 (630, 360)",
+     "detail": "ours 的 走线 GND 层1 (630,450)-(630,330) 和 theirs 的 走线 VIN 层1 (250,480)-(820,300) 在顶层相交，交点 (630, 360)，网络不同"
+    }
+   ],
+   "checks": []
+  },
+  "renamed-net": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "reference-36f0c33c0c",
+     "kind": "reference",
+     "where": "pcb/PCB1.epcb2",
+     "what": "网络 MID",
+     "detail": "theirs 用到了网络 MID（走线 MID 层1 (730,700)-(730,800)），ours 已经把它改名为 SENSE"
+    }
+   ],
+   "checks": []
+  },
+  "same-designator": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "designator-1a31f4960e",
+     "kind": "designator",
+     "where": "sch/Schematic1/02_指示与输出.esch2",
+     "what": "位号 R5",
+     "detail": "两边各有一个 R5：ours 在 sch/Schematic1/01_输入.esch2，theirs 在 sch/Schematic1/02_指示与输出.esch2"
+    }
+   ],
+   "checks": []
+  },
+  "renamed-label": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "reference-55aa501e47",
+     "kind": "reference",
+     "where": "sch/Schematic1/02_指示与输出.esch2",
+     "what": "网络 MID",
+     "detail": "theirs 在 sch/Schematic1/02_指示与输出.esch2 上新接到网络 MID（1 处），ours 已经把它改名为 SENSE"
+    }
+   ],
+   "checks": []
+  },
+  "same-designator-pcb": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "designator-2d4013d185",
+     "kind": "designator",
+     "where": "pcb/PCB1.epcb2",
+     "what": "位号 R5",
+     "detail": "两边各有一个 R5：ours 在 pcb/PCB1.epcb2、sch/Schematic1/01_输入.esch2，theirs 在 pcb/PCB1.epcb2、sch/Schematic1/02_指示与输出.esch2"
+    }
+   ],
+   "checks": []
+  },
+  "same-page-pcb": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "designator-e8bfc83511",
+     "kind": "designator",
+     "where": "pcb/PCB1.epcb2",
+     "what": "位号 R5",
+     "detail": "两边各有一个 R5：ours 在 pcb/PCB1.epcb2、sch/Schematic1/01_输入.esch2，theirs 在 pcb/PCB1.epcb2、sch/Schematic1/01_输入.esch2"
+    }
+   ],
+   "checks": []
+  },
+  "pin-two-nets": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "field-db02badf02",
+     "kind": "field",
+     "where": "sch/Schematic1/02_指示与输出.esch2",
+     "what": "导线 (740,600)-(780,600) 的网络名",
+     "detail": "两边改成了不同的值"
+    }
+   ],
+   "checks": []
+  },
+  "same-id": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "both-added-bc941a28be",
+     "kind": "both-added",
+     "where": "pcb/PCB1.epcb2",
+     "what": "走线 GND 层1 (100,850)-(200,850)",
+     "detail": "两边新增了标识相同、内容不同的记录：startX,startY、endX,endY"
+    }
+   ],
+   "checks": []
+  },
+  "joined-nets": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "net-join-eb2e30b0c0",
+     "kind": "net-join",
+     "where": "原理图",
+     "what": "网络 SENSE",
+     "detail": "基线里 MID 和 OUT 是不同的网络，两边各把其中的引脚接到同一个新名字 SENSE 上，合并后连在了一起（原理图）：ours 把 MID 整个改了名；theirs 把 OUT 整个改了名"
+    }
+   ],
+   "checks": []
+  },
+  "joined-nets-pcb": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 2 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "net-join-04db7051d3",
+     "kind": "net-join",
+     "where": "PCB",
+     "what": "网络 SENSE",
+     "detail": "基线里 MID 和 OUT 是不同的网络，两边各把其中的引脚接到同一个新名字 SENSE 上，合并后连在了一起（PCB）：ours 把 MID 整个改了名；theirs 把 OUT 整个改了名"
+    },
+    {
+     "id": "net-join-eb2e30b0c0",
+     "kind": "net-join",
+     "where": "原理图",
+     "what": "网络 SENSE",
+     "detail": "基线里 MID 和 OUT 是不同的网络，两边各把其中的引脚接到同一个新名字 SENSE 上，合并后连在了一起（原理图）：ours 把 MID 整个改了名；theirs 把 OUT 整个改了名"
+    }
+   ],
+   "checks": []
+  },
+  "stacked-parts": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "placement-154675a772",
+     "kind": "placement",
+     "where": "pcb/PCB1.epcb2",
+     "what": "器件 R3 和 D1",
+     "detail": "ours 的 R3 和 theirs 的 D1 的焊盘叠在一起，位置在顶层 (980, 600)：R3.2（LED_A） 压着 D1.1（LED_A）"
+    }
+   ],
+   "checks": []
+  },
+  "moved-rotated": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "field-4ad25e0d60",
+     "kind": "field",
+     "where": "pcb/PCB1.epcb2",
+     "what": "器件 R4",
+     "detail": "两边把它摆成了不同的样子：ours 转到 90 度；theirs 挪到 (850,200)"
+    }
+   ],
+   "checks": []
+  },
+  "moved-flipped": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "field-d68088307d",
+     "kind": "field",
+     "where": "pcb/PCB1.epcb2",
+     "what": "器件 R4",
+     "detail": "两边把它摆成了不同的样子：ours 换到底层；theirs 挪到 (850,200)"
+    }
+   ],
+   "checks": []
+  },
+  "removed-label": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "reference-e1d701d589",
+     "kind": "reference",
+     "where": "sch/Schematic1/01_输入.esch2",
+     "what": "网络 MID",
+     "detail": "theirs 在 sch/Schematic1/01_输入.esch2 上新接到网络 MID（1 处），ours 已经把它删除"
+    }
+   ],
+   "checks": []
+  },
+  "two-defaults": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "rule-default-3f9665c09a",
+     "kind": "rule-default",
+     "where": "pcb/PCB1.epcb2",
+     "what": "设计规则 TRACK 的默认规则",
+     "detail": "ours 的默认规则是 copperThickness2oz，theirs 的是 wide，合并后有 2 条默认规则：copperThickness2oz、wide"
+    }
+   ],
+   "checks": []
+  },
+  "rule-crossed": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "field-d7ff53113f",
+     "kind": "field",
+     "where": "pcb/PCB1.epcb2",
+     "what": "设计规则 TRACK copperThickness1oz",
+     "detail": "两边各改了一头，合起来下限会超过上限"
+    }
+   ],
+   "checks": []
+  },
+  "delete-modify": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "delete-modify-aca830392e",
+     "kind": "delete-modify",
+     "where": "pcb/PCB1.epcb2",
+     "what": "走线 LED_A 层1 (880,700)-(1020,700)",
+     "detail": "ours 删除了它，theirs 修改了它"
+    }
+   ],
+   "checks": []
+  },
+  "dropped-rule": {
+   "exit_code": 1,
+   "written": false,
+   "status": "有 1 处冲突。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "reference-1791e9b9d9",
+     "kind": "reference",
+     "where": "pcb/PCB1.epcb2",
+     "what": "设计规则 TRACK copperThickness2oz",
+     "detail": "网络 VIN 的规则选的是 copperThickness2oz（theirs 的改动），ours 已经把这条规则删除或改名"
+    }
+   ],
+   "checks": []
+  },
+  "too-close（复验）": {
+   "exit_code": 3,
+   "written": false,
+   "status": "复验不通过。没有写出任何文件。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": false,
+     "summary": "合并后共 1 条违例，新增 1 条",
+     "problems": [
+      "Safe Spacing 顶层 (1200, 633.5)：theirs 改过的 走线 OUT 层1 (1350,627)-(1200,627) 与 ours 改过的 走线 GND 层1 (1080,640)-(1250,640)，间距 0.076 mm，要求 0.102 mm"
+     ]
+    }
+   ]
+  },
+  "pin-two-wires（复验）": {
+   "exit_code": 3,
+   "written": false,
+   "status": "复验不通过。没有写出任何文件。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": false,
+     "summary": "核对 36 个引脚，不符 2 处",
+     "problems": [
+      "原理图：本应连通的引脚被分到两个网络：网络 LED_A 上的 R4.1；网络 MID 上的 R1.2、R2.1、R3.1、C2.1",
+      "原理图：两边把同一个引脚接到了不同网络：ours 接 网络 MID，theirs 接 网络 LED_A：R4.1"
+     ]
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 1 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "pin-moved（复验）": {
+   "exit_code": 3,
+   "written": false,
+   "status": "复验不通过。没有写出任何文件。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": false,
+     "summary": "核对 36 个引脚，不符 2 处",
+     "problems": [
+      "原理图：本应连通的引脚被分到两个网络：网络 LED_A 上的 R4.1；网络 MID 上的 R1.2、R2.1、R3.1、C2.1",
+      "原理图：两边把同一个引脚接到了不同网络：ours 接 网络 MID，theirs 接 网络 LED_A：R4.1"
+     ]
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 2 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "split-net（复验）": {
+   "exit_code": 3,
+   "written": false,
+   "status": "复验不通过。没有写出任何文件。",
+   "conflicts": [
+    {
+     "id": "net-split-5053f75986",
+     "kind": "net-split",
+     "where": "原理图",
+     "what": "网络 VIN",
+     "detail": "ours 把 VIN 上的 2 个引脚（C1.1、R1.1）挪到 VIN_SW，theirs 同时把 R2.1 接到 VIN；分不清 theirs 新接的该留在 VIN 还是跟去 VIN_SW"
+    }
+   ],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": false,
+     "summary": "核对 36 个引脚，不符 1 处",
+     "problems": [
+      "原理图：ours 把 VIN 上的 2 个引脚（C1.1、R1.1）挪到 VIN_SW，theirs 同时把 R2.1 接到 VIN；分不清 theirs 新接的该留在 VIN 还是跟去 VIN_SW（裁决标识 net-split-5053f75986）"
+     ]
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 3 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": true,
+     "summary": "合并后共 1 条违例，新增 0 条",
+     "problems": []
+    }
+   ]
+  },
+  "swapped-footprint（复验）": {
+   "exit_code": 3,
+   "written": false,
+   "status": "复验不通过。没有写出任何文件。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": false,
+     "summary": "合并后共 4 条违例、1 条飞线，新增 5 条",
+     "problems": [
+      "Safe Spacing 顶层 (850, 650)：ours 改过的 走线 LED_A 层1 (880,700)-(850,650) 与 两边都改过的 器件 R3 的 1 脚的焊盘，间距 0.000 mm，要求 0.152 mm",
+      "Safe Spacing 顶层、Multi-Layer (850, 650)：ours 改过的 走线 LED_A 层1 (880,700)-(850,650) 与 两边都改过的 器件 R3 的 1 脚的孔，间距 0.000 mm，要求 0.176 mm",
+      "Safe Spacing 顶层 (880, 650)：theirs 改过的 走线 LED_A 层1 (880,700)-(880,600) 与 两边都改过的 器件 R3 的 1 脚的焊盘，间距 0.000 mm，要求 0.152 mm",
+      "Safe Spacing 顶层、Multi-Layer (875, 650)：theirs 改过的 走线 LED_A 层1 (880,700)-(880,600) 与 两边都改过的 器件 R3 的 1 脚的孔，间距 0.127 mm，要求 0.176 mm",
+      "网络 LED_A 多了 1 条飞线（未布通）"
+     ]
+    }
+   ]
+  },
+  "pour-edge（复验）": {
+   "exit_code": 3,
+   "written": false,
+   "status": "复验不通过。没有写出任何文件。",
+   "conflicts": [],
+   "checks": [
+    {
+     "name": "格式校验",
+     "ok": true,
+     "summary": "1 个合并过的文件，新增错误 0 条",
+     "problems": []
+    },
+    {
+     "name": "打开时的改写只看新增",
+     "ok": true,
+     "summary": "打开后文件与写出的完全一致",
+     "problems": []
+    },
+    {
+     "name": "逐网络引脚比较",
+     "ok": true,
+     "summary": "核对 36 个引脚，不符 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 同步",
+     "ok": true,
+     "summary": "新增不一致 0 处，原有 0 处",
+     "problems": []
+    },
+    {
+     "name": "原理图与 PCB 封装",
+     "ok": true,
+     "summary": "核对 9 个位号，合并新增的不一致 0 个",
+     "problems": []
+    },
+    {
+     "name": "DRC 只看新增",
+     "ok": false,
+     "summary": "合并后共 0 条违例、1 条飞线，新增 1 条",
+     "problems": [
+      "网络 GND 多了 1 条飞线（未布通）"
+     ]
+    }
+   ]
+  }
+ }
+}
