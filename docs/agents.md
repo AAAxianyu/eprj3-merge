@@ -49,6 +49,22 @@ tool_timeout_sec = 1800
 
 没有装成命令时，两边都把 `command` 写成 `python3`，`args` 写成 `["-m", "eprj3_merge", "mcp"]`，再用环境变量 `PYTHONPATH` 指到这个仓库的目录。客户端不在默认位置时，用环境变量 `LCEDA_CLI` 写明。
 
+## 无人值守时的权限
+
+让 Agent 自己在编辑器里改板，要给它接官方客户端的 MCP 服务（`LCEDA-Pro --mcp stdio`）。它的 `call` 是通用入口，什么命令都能执行，包括关掉整个客户端的 `stop`。没有人逐条批准的时候，可以在它前面加一层转发，只放行用得到的几条；[trials/gate.py](../trials/gate.py) 是实测用的例子，不是这个工具的功能。
+
+**转发层只管 MCP 这条路。** 模型还可以用 shell 直接运行客户端的命令行，这条路要靠宿主的启动设置堵上。下面是实测时用的，都写在启动参数里，不改全局配置：
+
+| 宿主 | 设置 | 作用 |
+|---|---|---|
+| Claude Code | `--permission-mode dontAsk --allowedTools "mcp__eprj3-merge,mcp__lceda-editor,Read,Glob,Grep,Skill"` | 没有列出的工具一律拒绝。它判定为只读的 shell 命令（比如 `ls`）仍然放行 |
+| | `--strict-mcp-config --setting-sources project` | 不带上用户自己配置的 MCP 服务和权限规则 |
+| Codex | `-s read-only`，或者 `-s workspace-write -c sandbox_workspace_write.network_access=false` | 沙箱里的 shell 连不上客户端 |
+| | `-c 'approval_policy="never"'` | 模型申请脱离沙箱时一律拒绝。**不写的话，由宿主的自动审批决定**，实测里 10 次申请都放行了 |
+| | `-c features.plugins=false -c features.apps=false` | 去掉自带的、能操作本机应用和浏览器的工具 |
+
+Codex 加上 `approval_policy="never"` 以后，MCP 工具照常能用；实测时给每个 MCP 服务都写了 `default_tools_approval_mode = "approve"`，不用逐条批准。以上是 Claude Code 2.1.355 和 Codex 0.180.0-alpha.5.1 的行为，换了版本要重新确认。
+
 ## Skill
 
 `skills/merge-lceda-projects/` 是同一份内容，两个宿主都能用。把整个目录复制到工程仓库里：
@@ -65,4 +81,4 @@ Codex 默认只把技能的名字告诉模型，不带说明。要确保用上�
 内容包括：
 
 - `SKILL.md`：流程、退出码、怎么写裁决，以及哪些冲突必须由人决定。两个网络并到一起（`net-join`）、器件叠放（`placement`）、越界放行（`scope`）的 `accept`，Agent 不能自己写。
-- `references/editing.md`：经官方 CLI 在编辑器里改动并保存的命令和脚本。这几段脚本由 `tests/editor` 照抄出来执行，经 MCP 服务合并并通过复验。
+- `references/editing.md`：在编辑器里改动并保存的命令和脚本，先写官方 MCP 服务，再写 shell。宿主接了官方 MCP 服务时，Skill 要求只走那一条，被拒绝了也不换路。这几段脚本由 `tests/editor` 照抄出来执行，经 MCP 服务合并并通过复验。

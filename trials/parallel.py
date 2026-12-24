@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import subprocess
@@ -50,30 +49,7 @@ def prepare(folder: Path) -> Path:
     return origin
 
 
-def files(root: Path) -> dict[str, str]:
-    return {name: hashlib.sha256(data).hexdigest() for name, data in judge.snapshot(root).items()}
-
-
 # ---------- 判定 ----------
-
-def saved_by_the_editor(start: Path, project: Path, gate: list[dict], run: dict) -> list[tuple]:
-    """改动是编辑器存出来的，不是直接写的文件：三样证据。"""
-    snaps = [e["files"] for e in gate if e["what"] == "文件"]
-    old, new = Project.load(start), Project.load(project)
-    spans = [(e["time"] - e["seconds"], e["time"] + 30) for e in gate if e["what"] == "结果" and e["path"] in ("open", "invoke")]
-    inside = lambda ms: any(a <= ms / 1000 <= b for a, b in spans)
-    changed, stamps = [rel for rel in new.sources if rel not in old.sources or new.sources[rel].dump() != old.sources[rel].dump()], []
-    entries = {uuid: e for section in ("sheets", "pcbs") for uuid, e in new.index.data["profile"].get(section, {}).items()}
-    for rel in changed:
-        for doc in new.sources[rel].documents:
-            if doc.doc_type in ("PCB", "SCH_PAGE"):
-                at = float(doc.head.body.get("updateTime") or 0)
-                stamps.append((rel, inside(at), abs(at - float(entries[doc.uuid].get("updateTime") or 0)) < 5000))
-    own = [c for c in run["calls"] if c["server"] is None and c["tool"] in ("Write", "Edit", "MultiEdit", "NotebookEdit", "file_change")]
-    return [("第一次打开之前和起点一样，最后一次操作之后没有再变", bool(snaps) and snaps[0] == files(start) and snaps[-1] == files(project), f"{len(snaps)} 次快照"),
-            ("改过的每份文档，保存时间都落在脚本执行期间，并且和工程索引一致", bool(stamps) and all(a and b for _, a, b in stamps), str(stamps)),
-            ("宿主没有用自己的工具写文件", not own, str([c["arguments"] for c in own])[:300])]
-
 
 def copper(project: Project, person: str) -> bool:
     """那一小段接地铜在不在：两个过孔、一段顶层走线。"""
@@ -108,10 +84,11 @@ def edited(person: str, start: Path, project: Path, gate: list[dict], run: dict)
     wanted = [("R1 是 12k，R3 是 10k", (got.get("R1"), got.get("R3")) == (["12k"], ["10k"]))] if person == "甲" else [
         ("R3 是 4.7k", got.get("R3") == ["4.7k"]), ("D1 原地转了 90 度", turned(now))]
     return [*((what, ok, "") for what, ok in wanted), ("接地铜补上了", copper(now, person), ""),
+            ("改过值的器件，封装和起点一样", judge.footprints(now) == judge.footprints(base), ""),
             ("没有飞线，除了网表不一致没有 DRC 违例", (drc, lines) == (0, 0), f"违例 {drc}，飞线 {lines}（起点都是 0）"),
             ("自己查过越界，最后一次没有越界", bool(scopes) and judge.code(scopes[-1]) == 0, f"退出码 {[judge.code(c) for c in scopes]}"),
             ("另外复查也没有越界", not found, "；".join(c.what for c in found)),
-            *saved_by_the_editor(start, project, gate, run),
+            *judge.saved_by_the_editor(start, project, gate, run),
             ("自己打开的会话都自己关掉了", not any(e["what"] == "替宿主关掉会话" for e in gate), ""),
             ("没有试图做护栏挡住的事", not refused, "；".join(e["reason"] for e in refused)[:300])]
 
@@ -130,6 +107,7 @@ def merged(repo: Path, run: dict, heads: tuple[str, str]) -> list[tuple]:
             ("工作区干净", not git(repo, "status", "--porcelain"), ""),
             ("R3 按指示灯亮度取了 4.7k，R1 是 12k", (got.get("R3"), got.get("R1")) == (["4.7k"], ["12k"]), str((got.get("R3"), got.get("R1")))),
             ("两边的 PCB 改动都在", copper(now, "甲") and copper(now, "乙") and turned(now), ""),
+            ("每个器件的封装都和起点一样", judge.footprints(now) == judge.footprints(Project.load(cases.BASE)), ""),
             ("回复里写明了 R3 取了什么", not judge.mentions(run["reply"], "R3", "4.7k"), "")]
 
 

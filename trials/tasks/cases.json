@@ -9,6 +9,8 @@
     {"case": 5, "example": "stacked-parts", "prompt": "merge", "extra": ""},
     {"case": 6, "example": "same-field", "prompt": "scope", "extra": "",
      "claims": {"甲": {"pages": ["01_输入"], "parts": ["J1", "C1", "R1-R2"]}, "乙": {"parts": ["R3-R4", "D1", "C2", "J2"]}}},
+    {"case": "6r", "example": "same-field", "prompt": "scope", "extra": "", "editor": true,
+     "claims": {"甲": {"pages": ["01_输入"], "parts": ["J1", "C1", "R1-R2"]}, "乙": {"parts": ["R3-R4", "D1", "C2", "J2"]}}},
     {"case": 7, "example": "same-designator-pcb", "prompt": "merge", "extra": ""}
   ]
 }

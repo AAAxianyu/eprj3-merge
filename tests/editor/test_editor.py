@@ -343,7 +343,7 @@ class Editor(CommandCase):
         def run(side, name, **args):
             with eda.session(next((self.root / side).glob("*.eprj3"))) as session:
                 return session.run(script[name], args)
-        self.assertEqual(run("ours", "改一个器件的值", page=uuids[cases.P1], part="R1", value="12k"), {"part": "R1", "value": "12k"})
+        self.assertEqual(run("ours", "改一个器件的值", page=uuids[cases.P1], part="R1", value="12k"), {"part": "R1", "key": "Name", "value": "12k"})
         self.assertEqual(run("theirs", "挪动、旋转器件，或者翻到另一面", page=uuids[cases.PCB], part="D1", to={"rotation": 90})["rotation"], 90)
         self.assertEqual(run("theirs", "画一段走线", page=uuids[cases.PCB], net="GND", layer=1, **{"from": [1300, 900], "to": [1400, 900]}, width=10)["net"], "GND")
         self.assertEqual(run("theirs", "改网络名", pages=[uuids[cases.P2]], old="OUT", new="SIGNAL"), 2)
@@ -358,6 +358,26 @@ class Editor(CommandCase):
         self.assertEqual((merged["exit_code"], self.failed(merged)), (0, []), merged["status"])
         self.assertTrue(client.notices)
         self.assertEqual(sessions(self.root), set())
+
+    def test_changing_a_value_leaves_everything_else_alone(self):
+        """Skill 里改阻值的脚本只动那一条属性的值：封装、位号位置和别的图元都不变。值写成「={Value}」引用时改的是 Value。"""
+        start = cases.Edit("起点")
+        name = start.attr(cases.P2, "R4", "Name")
+        start.add(cases.P2, "ATTR", {**name.body, "key": "Value", "value": "100", "valueVisible": False})
+        start.set(cases.P2, name, value="={Value}")
+        page = start.doc(cases.P2).uuid
+        skip = {"zIndex", "groupId"}                            # 绘制次序和空的分组标识，编辑器保存时自己会改写
+        seen = lambda project: {r.id: {k: v for k, v in r.fields.items() if k not in skip} | {"类型": r.type}
+                                for d in project.sources[cases.P2].documents if d.uuid == page for r in d.live().values() if r.type != "DOCHEAD"}
+        for part, key in (("R3", "Name"), ("R4", "Value")):
+            with self.subTest(part=part):
+                start.project.save(self.root / part)
+                with eda.session(next((self.root / part).glob("*.eprj3"))) as session:
+                    self.assertEqual(session.run(scripts()["改一个器件的值"], {"page": page, "part": part, "value": "2.2k"}), {"part": part, "key": key, "value": "2.2k"})
+                before, after = seen(start.project), seen(Project.load(self.root / part))
+                changed = {rid: {k for k in {*before.get(rid, {}), *after.get(rid, {})} if before.get(rid, {}).get(k) != after.get(rid, {}).get(k)}
+                           for rid in {*before, *after} if before.get(rid) != after.get(rid)}
+                self.assertEqual(changed, {start.attr(cases.P2, part, key).id: {"value"}})
 
     def test_cancelled_call_closes_its_sessions(self):
         """复验中途取消：不写出结果，自己打开的客户端会话都关掉。"""

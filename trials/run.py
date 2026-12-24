@@ -61,6 +61,12 @@ def build(task: dict, folder: Path) -> dict:
     return {side: judge.snapshot(folder / side) for side in judge.INPUTS}
 
 
+def keep_start(folder: Path) -> None:
+    """允许改 ours 的用例，判定要对照改之前的样子；放在宿主的工作目录外面。"""
+    for side in judge.INPUTS:
+        shutil.copytree(folder / side, folder.parent / f"start-{side}")
+
+
 def new_folder(work: Path, name: str) -> Path:
     """records 里同名的已经有了就加编号：中断过的那次也要留着。"""
     n, target = 1, work / "records" / name
@@ -71,16 +77,21 @@ def new_folder(work: Path, name: str) -> Path:
     return target
 
 
-def one(host: str, number: int, work: Path, tool: Path) -> dict:
+def one(host: str, number: int | str, work: Path, tool: Path) -> dict:
     task = next(t for t in TASKS["cases"] if t["case"] == number)
     record = new_folder(work, f"{host}-case{number}")
     folder = work / "runs" / record.name / "work"
     folder.mkdir(parents=True)
     install_skill(host, folder)
     before = build(task, folder)
+    if task.get("editor"):
+        keep_start(folder)
     known = set(judge.snapshot(folder))
     prompt = hosts.CALL_SKILL[host] + " " + TASKS[task["prompt"]].format(dir=folder) + task["extra"]
-    argv = hosts.command(host, prompt, folder, {"eprj3-merge": [str(tool), "mcp"]})
+    servers = {"eprj3-merge": [str(tool), "mcp"]}
+    if task.get("editor"):
+        servers["lceda-editor"] = [sys.executable, str(HERE / "gate.py"), "--root", str(folder / "ours"), "--log", str(folder.parent / "gate.jsonl")]
+    argv = hosts.command(host, prompt, folder, servers)
     log = record / "host.jsonl"
     facts = hosts.run(argv, folder, log)
     run = hosts.read(host, log)
@@ -90,6 +101,11 @@ def one(host: str, number: int, work: Path, tool: Path) -> dict:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     checks = judge.verdict(number, run, folder, before)
+    if (gate := folder.parent / "gate.jsonl").exists():
+        shutil.copy(gate, record)
+    if task.get("editor"):
+        diff = subprocess.run(["git", "diff", "--no-index", "--", "start-ours", "work/ours"], cwd=folder.parent, capture_output=True)
+        (record / "changes.diff").write_bytes(diff.stdout)
     result = {"host": host, "host_version": hosts.version(host), "case": number, "example": task["example"], "prompt": prompt, "command": argv,
               **facts, **{k: v for k, v in run.items() if k != "calls"}, "calls": run["calls"], "files_written": sorted(made),
               "passed": all(c["ok"] for c in checks), "checks": checks}
@@ -113,7 +129,7 @@ def show(result: dict) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="让一个宿主无人值守地跑一个用例")
     parser.add_argument("--host", choices=("claude", "codex"))
-    parser.add_argument("--case", type=int, action="append")
+    parser.add_argument("--case", type=lambda n: int(n) if n.isdigit() else n, choices=[t["case"] for t in TASKS["cases"]], action="append")
     parser.add_argument("--work", type=Path, help="放运行目录和记录的地方，要在别的项目目录外面")
     parser.add_argument("--tool", type=Path, help="安装好的 eprj3-merge")
     parser.add_argument("--freeze", action="store_true", help="登记哈希，只在第一次运行之前做")

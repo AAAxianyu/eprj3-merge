@@ -49,6 +49,14 @@ class Skill(unittest.TestCase):
         for target in re.findall(r"\]\((?!http)([^)#]+)\)", self.text):
             self.assertTrue((SKILL / target).is_file(), target)
 
+    def test_official_mcp_comes_before_the_shell(self):
+        """接了官方 MCP 服务就走它；shell 只在没有接的时候用。改阻值不用会重写整个器件的那个接口。"""
+        steps = self.text.split("### 2.")[1].split("### 3.")[0]
+        self.assertLess(steps.index("`call`"), steps.index("用 shell 运行官方 CLI"))
+        editing = (SKILL / "references" / "editing.md").read_text(encoding="utf-8")
+        self.assertLess(editing.index("## 经官方 MCP 服务"), editing.index("## 经 shell"))
+        self.assertNotIn("sch_PrimitiveComponent.modify", scripts()["改一个器件的值"])
+
     def test_scripts_are_found(self):
         self.assertEqual(list(scripts()), ["改一个器件的值", "挪动、旋转器件，或者翻到另一面", "画一段走线", "改网络名"])
 

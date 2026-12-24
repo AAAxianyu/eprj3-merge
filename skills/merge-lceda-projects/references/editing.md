@@ -1,16 +1,22 @@
-# 经官方 CLI 在编辑器里改动
+# 在编辑器里改动
 
-嘉立创EDA专业版客户端自带命令行。macOS 上在 `/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`；别处看环境变量 `LCEDA_CLI`，或者 `PATH` 里的 `lceda-pro`。路径里有括号，要加引号。
+嘉立创EDA专业版客户端可以由程序打开工程、执行脚本。有两条路，做的是同样的事。
 
-客户端也能当 MCP 服务用（`LCEDA-Pro --mcp stdio`），工具是 `help`、`discover`、`call`。宿主接了它，或者 shell 受限制时，用 `call` 做同样的事，参数是 `path` 和 `input`，结果在 `data` 里：
+## 经官方 MCP 服务（接了就用这条）
 
-| `path` | `input` |
-|---|---|
-| `open` | `{"path": "/绝对路径/我的副本/工程.eprj3", "headless": true}` |
-| `invoke` | `{"session": "会话标识", "code": "脚本全文", "args": {…}, "timeout": 120000}` |
-| `session.close` | `{"session": "会话标识", "destroy": true}` |
+客户端能当 MCP 服务用（`LCEDA-Pro --mcp stdio`），工具是 `help`、`discover`、`call`；服务叫什么名字由宿主的配置决定。`call` 的参数是 `path` 和 `input`，结果在 `data` 里：
 
-## 步骤
+| 顺序 | `path` | `input` |
+|---|---|---|
+| 1 | `open` | `{"path": "/绝对路径/我的副本/工程.eprj3", "headless": true}` |
+| 2 | `invoke` | `{"session": "会话标识", "code": "脚本全文", "args": {"page": "图页或PCB的uuid", "part": "R1", "value": "12k"}, "timeout": 120000}` |
+| 3 | `session.close` | `{"session": "会话标识", "destroy": true}` |
+
+会话标识是 `open` 返回的 `data.sessionId`。脚本直接写在 `code` 里。
+
+## 经 shell（没有接官方 MCP 服务时）
+
+macOS 上客户端在 `/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`；别处看环境变量 `LCEDA_CLI`，或者 `PATH` 里的 `lceda-pro`。路径里有括号，要加引号。
 
 ```bash
 export TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)"
@@ -21,8 +27,11 @@ LCEDA="/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 ```
 
 - 第一行只有 macOS 需要，每次新开 shell 都要写。CLI 靠 `TMPDIR` 找正开着的客户端，有的宿主会换掉它，这时 CLI 会另起一个用不了的客户端，报 `BRIDGE_NOT_READY`。
-- `open` 返回 `value.sessionId`（经 MCP 时是 `data.sessionId`），后面都用它。`--headless true` 不弹窗口。
-- 每条命令都返回一个 JSON。`ok: true` 只说明代码跑完了，没有说明改动生效，所以脚本里要自己重新读一遍，不对就 `throw`。
+- 会话标识是 `open` 返回的 `value.sessionId`。`--headless true` 不弹窗口。
+
+## 两条路都要注意
+
+- 每次调用都返回一个 JSON。`ok: true` 只说明代码跑完了，没有说明改动生效，所以脚本里要自己重新读一遍，不对就 `throw`。
 - 图页和 PCB 的 `uuid` 用 `inspect_project` 查。
 - 不管成败，最后都要关掉自己打开的会话，而且只关这一个。
 - 改完以后再用 `inspect_project` 或 `check_scope` 看磁盘上的文件，确认已经保存。
@@ -30,7 +39,7 @@ LCEDA="/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 ## 脚本
 
-脚本是一段异步函数体，`__CLI__.args` 是 `--args` 传进来的对象。把「公共部分」放在最前面，后面接一段具体的改动，存成一个文件。
+脚本是一段异步函数体，`__CLI__.args` 是 `args` 传进来的对象。把「公共部分」放在最前面，后面接一段具体的改动。
 
 公共部分：
 
@@ -69,12 +78,21 @@ async function save(module) {
 await show(args.page);
 const read = async () => (await eda.sch_PrimitiveComponent.getAll() || []).filter(c => c.getState_Designator() === args.part);
 const [part] = await until(args.part, read);
-await eda.sch_PrimitiveComponent.modify(part.getState_PrimitiveId(), {name: args.value});
+const tags = () => until('属性', async () => eda.sch_PrimitiveAttribute.get(await eda.sch_PrimitiveAttribute.getAllPrimitiveId(part.getState_PrimitiveId())));
+const pick = (all, key) => all.find(a => a.getState_Key() === key);
+const all = await tags();
+const name = pick(all, 'Name')?.getState_Value() || '';
+const key = name.startsWith('=') ? /^=\{([^{}]+)\}$/.exec(name)?.[1] : 'Name';     // 「={Value}」是引用，真正的值在 Value 里
+const tag = key && pick(all, key);
+if (!tag) throw new Error('不知道该改哪一条属性：Name 是 ' + name);
+await eda.sch_PrimitiveAttribute.modify(tag.getState_PrimitiveId(), {value: args.value});
 await save(eda.sch_Document);
-const [now] = await until(args.part, read);
-if (now.getState_Name() !== args.value) throw new Error('没有改成：' + now.getState_Name());
-return {part: args.part, value: now.getState_Name()};
+const now = pick(await tags(), key).getState_Value();
+if (now !== args.value) throw new Error('没有改成：' + now);
+return {part: args.part, key, value: now};
 ```
+
+改值不要用 `sch_PrimitiveComponent.modify`：它会把整个器件重写一遍，挪动位号和值的文字、多出几条属性，还可能清空写明的封装。
 
 挪动、旋转器件，或者翻到另一面（PCB）。`args`：`page`、`part`、`to`，`to` 里写要改的几项：`x`、`y`、`rotation`、`layer`（1 顶层，2 底层）
 
@@ -117,4 +135,4 @@ for (const page of args.pages) {
 return count;
 ```
 
-别的改动先查接口再写：`doc api --search 关键词` 找方法，`doc api --class-name PCB_PrimitiveVia --method-name create` 看参数和例子。
+别的改动先查接口再写。经 MCP：`call` 的 `path` 写 `doc.api`，`input` 写 `{"search": "关键词"}` 找方法，写 `{"className": "PCB_PrimitiveVia", "methodName": "create"}` 看参数和例子。经 shell：`doc api --search 关键词`，`doc api --class-name PCB_PrimitiveVia --method-name create`。
