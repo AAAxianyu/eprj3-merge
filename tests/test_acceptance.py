@@ -126,6 +126,24 @@ class Judging(unittest.TestCase):
                 done.cases = {(n, v): r for n in names for v, r in ((True, late), (False, early))} | changed
                 self.assertEqual(acceptance.outcomes("rejected", True)(done)[0], state)
 
+    def test_a_retry_is_not_hidden(self):
+        """客户端没有响应、重做一次才成的，表里写出个数，明细里写出是哪个用例的哪一步。"""
+        names = [n for n, c in cases.CASES.items() if c.expect == "merged"]
+        good = {"exit_code": 0, "written": True, "status": "复验通过", "conflicts": [], "verification": {"checks": [], "retries": []}}
+        slow = {**good, "verification": {"checks": [], "retries": ["打开合并结果时客户端没有响应，已重试一次"]}}
+        done = acceptance.Run(False, ["G2.4"])
+        self.addCleanup(done.tmp.cleanup)
+        done.cases = {(n, True): good for n in names}
+        state, said = acceptance.outcomes("merged", True)(done)
+        self.assertEqual((state, "重做" in said), (PASS, False))
+        done.cases["both-add", True] = slow
+        state, said = acceptance.outcomes("merged", True)(done)
+        self.assertEqual(state, PASS)
+        self.assertIn("重做过一次的有 1 个", said)
+        detail, _ = acceptance.save(done, [{"id": "G2.4", "what": "x", "state": state, "seen": said, "seconds": 1.0}], self.root / "saved")
+        kept = json.loads(detail.read_text(encoding="utf-8"))["cases"]
+        self.assertEqual([n for n, c in kept.items() if c["retries"]], ["both-add（复验）"])
+
     def test_a_missing_client_is_not_a_pass(self):
         done = acceptance.Run(True, ["T1", "G4.2"])
         self.addCleanup(done.tmp.cleanup)

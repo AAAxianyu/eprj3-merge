@@ -225,6 +225,12 @@ def roundtrip(run: Run) -> tuple[str, str]:
     return (PASS, said) if done >= 3 else (NOT_RUN, said + "；先运行 scripts/fetch_projects.py")
 
 
+def redone(what: str, retries) -> str:
+    """客户端没有响应或崩溃、自动重做过一次的有几个。重做不算没过，但要写出来。"""
+    n = sum(map(bool, retries))
+    return f"；客户端没有响应或崩溃，重做过一次的有 {n} {what}" if n else ""
+
+
 def outcomes(expect: str, verify: bool) -> Callable[[Run], tuple[str, str]]:
     """expect 是用例表里写的结局。merged：写出；conflict：退出码 1，报告列出冲突；rejected：不复验能合并，复验不通过，退出码 3。
     后两种都不写出。复验时也可能给出一条可以裁决的冲突（net-split），所以 rejected 不看有没有冲突，看是不是靠复验才发现。"""
@@ -242,6 +248,7 @@ def outcomes(expect: str, verify: bool) -> Callable[[Run], tuple[str, str]]:
             wrong += [f"{n}（不复验时退出码 {r['exit_code']}，{r['status']}）" for n, r in early.items() if r["exit_code"] or r["conflicts"]]
         kinds = [title for title, members in CLASSES.values() if set(members) & set(names)]
         said = f"{len(names)} 个用例，符合 {len(names) - len(wrong)}" + (f"；分属 {len(kinds)} 类冲突" if code else "")
+        said += redone("个", [(r["verification"] or {}).get("retries") for r in reports.values()])
         if expect == "conflict" and len(kinds) < 8:
             wrong.append("不到 8 类")
         if any(r["exit_code"] == 4 for r in reports.values()):
@@ -294,7 +301,7 @@ def replayed(verify: bool) -> Callable[[Run], tuple[str, str]]:
                 said += f"，编辑器所见相同 {sum(r.get('editor_differences') == [] for r in mine)}，复验通过 {sum(bool(r.get('verified')) for r in mine)}"
         if verify:
             from replay import footprints_said
-            said += "；" + footprints_said(done)
+            said += "；" + footprints_said(done) + redone("步", [r.get("retries") for r in done])
         unknown = [f"{r['after']} {r['mode']}" for r in done
                    if r["status"] == "冲突" or "待查" in json.dumps([r.get("different_because"), r.get("reasons")], ensure_ascii=False)]
         cut = [f"{r['after']} {r['mode']}" for r in done if verify and r.get("verified") is None]
@@ -445,7 +452,8 @@ def save(run: Run, rows: list[dict], folder: Path) -> list[Path]:
     detail = {**head, "exit_code": exit_code(rows), "rows": rows, "tests": run.tests,
               "cases": {f"{name}{'（复验）' if v else ''}": {"exit_code": r["exit_code"], "written": r["written"], "status": r["status"],
                         "conflicts": [{k: c.get(k) for k in ("id", "kind", "where", "what", "detail")} for c in r["conflicts"]],
-                        "checks": [{k: c[k] for k in ("name", "ok", "summary", "problems")} for c in (r["verification"] or {}).get("checks", [])]}
+                        "checks": [{k: c[k] for k in ("name", "ok", "summary", "problems")} for c in (r["verification"] or {}).get("checks", [])],
+                        "retries": (r["verification"] or {}).get("retries", [])}
                         for (name, v), r in run.cases.items()}}
     dirty = "，有未提交的改动" if head["uncommitted_changes"] else ""
     text = (f"# 验收记录：{head['tier']}\n\n由 `python3 scripts/acceptance.py{' --full' if run.full else ''} --save` 生成，不是手写的。怎样算达到见 [acceptance.md](../acceptance.md)。\n\n"
