@@ -10,7 +10,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, claims, eda, gitrepo, mcp, output, resolve
+from . import __version__, claims, doctor, eda, gitrepo, mcp, output, resolve
 from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
 from .project import Project
@@ -55,6 +55,21 @@ def cmd_roundtrip(args) -> int:
     count = sum(1 for src in project.sources.values() for _ in src.lines())
     print(f"{len(files)} 个文件、{count} 条记录，不一致 {len(bad)} 个")
     return 1 if bad else 0
+
+
+def cmd_doctor(args) -> int:
+    """检查这台机器能不能用：Python、客户端在不在、版本、能不能开无界面会话，逐项给出怎么修。"""
+    eda.timeout = args.timeout
+    items = doctor.run(lambda item: print(f"[{item.state}] {item.name}：{item.found}" + (f"\n       怎么修：{item.fix}" if item.fix else ""), flush=True))
+    bad = [item.name for item in items if item.state == doctor.BAD]
+    notes = doctor.about()
+    status = ("要先修：" + "、".join(bad) + "。不带复验的合并（--no-verify）不需要客户端") if bad else "合并和复验都可以用。"
+    for note in notes:
+        print(f"提示：{note}")
+    print(status)
+    write_report({"tool_version": __version__, "status": status, "exit_code": NO_CLIENT if bad else OK,
+                  "checks": [vars(item) for item in items], "notes": notes}, args)
+    return NO_CLIENT if bad else OK
 
 
 def cmd_mcp(args) -> int:
@@ -146,7 +161,9 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
                         else (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "复验通过"))
         return code, status, result, verification
     except (eda.EdaError, OSError) as exc:
-        if getattr(exc, "code", None) != eda.NOT_FOUND:
+        if getattr(exc, "code", None) == eda.NOT_FOUND:
+            result.notes.append("运行 eprj3-merge doctor，会逐项检查缺什么、怎么修")
+        else:
             result.notes.append("这不是冲突，也不是合并结果有问题，是客户端中途出了状况。原样再运行一次这条命令就行；"
                                 f"反复超时，就关掉一些占资源的程序，或者用 --timeout 加大等待时间（这次每一步最多等 {args.timeout:g} 秒）")
         return NO_CLIENT, f"无法完成复验：{exc}", result, verification
@@ -356,6 +373,11 @@ def seconds(text: str) -> float:
     return value
 
 
+def add_timeout(cmd: argparse.ArgumentParser) -> None:
+    cmd.add_argument("--timeout", metavar="秒", type=seconds, default=os.environ.get(eda.TIMEOUT_VARIABLE) or eda.timeout,
+                     help=f"客户端每一步最多等多久，默认 {eda.timeout:g}；也可以用环境变量 {eda.TIMEOUT_VARIABLE} 设置")
+
+
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
     cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
@@ -364,8 +386,7 @@ def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--theirs-as", metavar="名字", help="theirs 是认领范围里的谁")
     cmd.add_argument("--claims", metavar="文件", help=f"认领范围文件，默认用基线工程里的 {claims.CLAIMS}")
     cmd.add_argument("--no-verify", action="store_true", help="不用编辑器复验，直接写出")
-    cmd.add_argument("--timeout", metavar="秒", type=seconds, default=os.environ.get(eda.TIMEOUT_VARIABLE) or eda.timeout,
-                     help=f"复验时客户端每一步最多等多久，默认 {eda.timeout:g}；也可以用环境变量 {eda.TIMEOUT_VARIABLE} 设置")
+    add_timeout(cmd)
     cmd.add_argument("--json", metavar="文件", help="把机器可读的报告写到这个文件")
 
 
@@ -389,6 +410,11 @@ def main(argv: list[str] | None = None) -> int:
         if func is cmd_inspect:
             cmd.add_argument("--only", metavar="标题", help="只看这一份图页或 PCB，写标题、文件路径或 uuid")
             cmd.add_argument("--json", metavar="文件", help="把机器可读的结果写到这个文件")
+    cmd = sub.add_parser("doctor", help=cmd_doctor.__doc__.strip(), description=cmd_doctor.__doc__.strip(),
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog="退出码：\n  0  合并和复验都可以用\n  4  有要修的")
+    add_timeout(cmd)
+    cmd.add_argument("--json", metavar="文件", help="把机器可读的结果写到这个文件")
+    cmd.set_defaults(func=cmd_doctor)
     cmd = sub.add_parser("mcp", help=cmd_mcp.__doc__.strip(), description=cmd_mcp.__doc__.strip())
     cmd.set_defaults(func=cmd_mcp)
 

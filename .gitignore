@@ -5,6 +5,7 @@
 
 # 运行产物
 out/
+/demo*/
 tmp/
 *.log
 __pycache__/

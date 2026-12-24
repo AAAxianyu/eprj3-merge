@@ -31,3 +31,10 @@ jobs:
         run: |
           python -m pip install .
           eprj3-merge --help
+      - name: 没有客户端时，doctor 说得出缺什么；装好的包里带着它要用的案例工程
+        shell: bash
+        run: |
+          code=0
+          eprj3-merge doctor || code=$?
+          test "$code" -eq 4
+          python -I -c "from eprj3_merge.doctor import sample; print(sample().parts[-3:]); assert sample().parts[-2] == 'sample'"

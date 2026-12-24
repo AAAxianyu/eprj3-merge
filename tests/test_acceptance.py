@@ -1,0 +1,132 @@
+"""验收脚本自己的检验：表和文档、用例、测试名对得上，没过和没跑成的混不过去，存出来的文件不带本机信息。"""
+import contextlib
+import io
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "examples")]
+import acceptance                                               # noqa: E402
+import cases                                                    # noqa: E402
+from acceptance import CLIENT_ONLY, FAIL, NOT_RUN, PASS         # noqa: E402
+
+SUITE = '''
+import unittest
+class A(unittest.TestCase):
+    def test_good(self): pass
+    def test_bad(self): self.fail("不对")
+    def test_skipped(self): self.skipTest("没有工程")
+    def test_one_part_bad(self):
+        for n in range(3):
+            with self.subTest(n): self.assertNotEqual(n, 1)
+    def test_one_part_skipped(self):
+        for n in range(3):
+            with self.subTest(n):
+                if n == 1: self.skipTest("少一个工程")
+class B(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): raise OSError("起不来")
+    def test_never(self): pass
+'''
+
+
+class Table(unittest.TestCase):
+    def test_every_row_is_in_the_document(self):
+        text = (ROOT / "docs" / "acceptance.md").read_text(encoding="utf-8")
+        for row in acceptance.ROWS:
+            with self.subTest(row.id):
+                self.assertIn(f"| {row.id} | {row.what} | {'完整档' if row.client else '离线档'} |", text)
+        self.assertEqual(sorted(re.findall(r"^\| ([GTS]\d(?:\.\d)?) \|", text, re.M)), sorted(r.id for r in acceptance.ROWS))
+
+    def test_named_tests_exist(self):
+        def ids(suite):
+            for item in suite:
+                yield from ids(item) if isinstance(item, unittest.TestSuite) else (item.id(),)
+        known = {f: list(ids(unittest.TestLoader().discover(str(ROOT / f)))) for f in ("tests", "tests/editor")}
+        for row in acceptance.ROWS:
+            for name in row.check.names if isinstance(row.check, acceptance.Tests) else ():
+                with self.subTest(name):
+                    self.assertTrue(any(acceptance.matches(i, [name]) for i in known[row.check.folder]))
+
+    def test_classes_cover_the_cases_and_agree_with_the_document(self):
+        stopped = {n for n, c in cases.CASES.items() if c.expect in ("conflict", "rejected")}
+        members = [n for _, names in acceptance.CLASSES.values() for n in names]
+        self.assertEqual((sorted(members), len(members)), (sorted(stopped), len(stopped)))
+        number, listed = None, {}
+        for line in (ROOT / "docs" / "semantic-conflicts.md").read_text(encoding="utf-8").splitlines():
+            if row := re.match(r"\| (?:(\d)\. ([^|]+?) )?\| `([\w-]+)` \|", line):
+                number = int(row[1]) if row[1] else number
+                listed.setdefault(number, set()).add(row[3])
+            elif not line.startswith("|"):
+                number = None
+        listed[3].remove("deleted-widened")         # 放行的，列在那里作对照
+        self.assertEqual({n: set(names) for n, (_, names) in acceptance.CLASSES.items()}, {n: v for n, v in listed.items() if n})
+
+
+class Judging(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "test_made_up.py").write_text(SUITE, encoding="utf-8")
+        self.addCleanup(sys.modules.pop, "test_made_up", None)          # 每个测试各写一份，别用上一份
+        self.addCleanup(sys.path.__setitem__, slice(None), list(sys.path))
+
+    def suite(self, *names):
+        out = self.root / "out.json"
+        with contextlib.redirect_stderr(io.StringIO()):
+            acceptance.run_suite(str(self.root), list(names), str(out))
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_failures_and_skips_are_told_apart(self):
+        done = acceptance.Run(False, [])
+        self.addCleanup(done.tmp.cleanup)
+        done.tests["tests"] = got = self.suite()
+        states = {n.removeprefix("test_made_up."): t["state"] for n, t in got.items()}
+        self.assertEqual({n: s for n, s in states.items() if n.startswith("A")},
+                         {"A.test_good": PASS, "A.test_bad": FAIL, "A.test_skipped": NOT_RUN, "A.test_one_part_bad": FAIL, "A.test_one_part_skipped": NOT_RUN})
+        self.assertIn(FAIL, [s for n, s in states.items() if "setUpClass" in n])       # 整个类起不来，也算没过
+        for names, state in ((["A.test_good"], PASS), (["A.test_good", "A.test_skipped"], NOT_RUN), (["A.test_bad", "A.test_skipped"], FAIL),
+                             (["A.test_good", "A.test_renamed"], NOT_RUN), ([], FAIL)):
+            with self.subTest(names):
+                self.assertEqual(acceptance.tests(*(f"test_made_up.{n}" for n in names))(done)[0], state)
+
+    def test_only_the_named_tests_run(self):
+        self.assertEqual(list(self.suite("test_made_up.A.test_good")), ["test_made_up.A.test_good"])
+
+    def test_exit_code(self):
+        code = lambda *states: acceptance.exit_code([{"state": s} for s in states])
+        self.assertEqual([code(PASS, CLIENT_ONLY), code(PASS, FAIL, NOT_RUN), code(PASS, NOT_RUN)], [0, 1, 4])
+
+    def test_one_goal_from_the_command_line(self):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(acceptance.main(["--only", "T3"]), 0)
+        self.assertIn("| T3 |", said.getvalue())
+        self.assertIn("1k / 10k / 4.7k", said.getvalue())
+        self.assertNotIn("| T4 |", said.getvalue())
+
+    def test_a_missing_client_is_not_a_pass(self):
+        done = acceptance.Run(True, ["T1", "G4.2"])
+        self.addCleanup(done.tmp.cleanup)
+        done.client = {"exit_code": 4, "status": "要先修：客户端", "checks": []}
+        rows = acceptance.judge(done)
+        self.assertEqual({r["id"]: r["state"] for r in rows}, {"G4.2": NOT_RUN, "T1.1": PASS, "T1.2": NOT_RUN})
+        self.assertEqual(acceptance.exit_code(rows), 4)
+
+    def test_saved_files_say_nothing_about_this_computer(self):
+        done = acceptance.Run(False, ["T3"])
+        self.addCleanup(done.tmp.cleanup)
+        rows = [{"id": "T3", "what": "x", "state": FAIL, "seen": f"{Path.home()}/x 和 {done.root}/y", "seconds": 1.0}]
+        for path in acceptance.save(done, rows, self.root / "saved"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(str(Path.home()), text)
+            self.assertNotIn(str(done.root), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

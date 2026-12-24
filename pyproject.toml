@@ -16,7 +16,12 @@ eprj3-merge = "eprj3_merge.cli:main"
 git-merge-eprj3 = "eprj3_merge.cli:strategy"
 
 [tool.setuptools]
-packages = ["eprj3_merge"]
+packages = ["eprj3_merge", "eprj3_merge.sample"]
+# doctor 开无界面会话时用的案例工程，和 examples 里是同一份
+package-dir = {"eprj3_merge.sample" = "examples/sensor-node"}
+
+[tool.setuptools.package-data]
+"eprj3_merge.sample" = ["base/**/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "eprj3_merge.__version__" }

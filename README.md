@@ -1,25 +1,67 @@
-# eprj3-merge（织板）
+# 织板 eprj3-merge
 
 [![离线测试](https://github.com/AAAxianyu/eprj3-merge/actions/workflows/offline-tests.yml/badge.svg?branch=main)](https://github.com/AAAxianyu/eprj3-merge/actions/workflows/offline-tests.yml)
 
-把同一份嘉立创EDA专业版 `.eprj3` 工程的两份并行改动合成一份，再用编辑器给出的网表逐引脚核对连接关系，用原生 DRC 核对新增违例。
+#嘉立创EDA AI生态热身赛
 
-> 状态（v0.6.1）：能合并原理图和 PCB，冲突可以用裁决文件逐条处理，结果用编辑器复验，在三个公开工程的提交历史上重放过。两边把不同的网络并成同名、各自摆放的器件叠在一起，也会拦下。能在 Git 仓库里一条命令合并两个分支，能按认领范围检查有没有改到别人那里。带 MCP 服务和 Agent Skill，在 Claude Code 和 Codex 里实测过。本文件只写已经做到并验证过的内容。
+**一块板分给几个人、几个 Agent 同时改，改完合回一份。**
+
+把同一份嘉立创EDA专业版 `.eprj3` 工程的两份并行改动合成一份，再用编辑器给出的网表逐引脚核对连接关系，用原生 DRC 核对新增违例，都通过才写出。合并规则是确定的，不调用大模型。
+
+**给谁用**
+
+- 两个人要同时改一块板，工程放在 Git 里，`git merge` 一合就冲突，或者没报冲突却合错了。
+- 让几个 AI Agent 各改一块区域或几张图页，改完要合起来，并且查有没有改到别人那里。
+- 手上已经有两份各自改过的副本，要合回一份。
+
+**三条命令上手**（Python 3.12 以上，没有第三方依赖）
+
+```bash
+git clone https://github.com/AAAxianyu/eprj3-merge.git && cd eprj3-merge
+python3 examples/cases.py same-field demo         # 写出一个构造的用例：起点 base，两份改动 ours 和 theirs
+python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/theirs --out demo/out
+```
+
+这个用例里两边把同一个电阻改成了不同的阻值，所以会报冲突，不写出文件：
+
+```text
+冲突 1 处（field 1）：
+  1. R3 的 Name 的 value
+     sch/Schematic1/02_指示与输出.esch2
+     两边改成了不同的值
+     base   1k
+     ours   10k
+     theirs 4.7k
+     标识：field-74c3527922，可裁决为 ours / theirs / base
+
+有 1 处冲突。没有写出任何文件。
+```
+
+想看合并成功的，把 `same-field demo` 换成 `both-add demo2`，下一条命令里的 `demo` 也换掉。合并成功要用编辑器复验，需要装有嘉立创EDA专业版客户端并且开着；没有客户端就在后面加 `--no-verify`，只合并、不复验。缺什么、怎么修，运行这一条：
+
+```bash
+python3 -m eprj3_merge doctor
+```
+
+**已经做到的**：原理图和 PCB 都能合并；冲突可以用裁决文件逐条处理；能在 Git 仓库里一条命令合并两个分支；能按认领范围查越界；带 MCP 服务和 Agent Skill，在 Claude Code 和 Codex 里实测过；在三个公开工程的提交历史上重放过。九个目标逐条怎么验收、跑出来是什么，见[验收表](docs/acceptance.md)。本文件只写已经做到并验证过的内容，做不到的在[已知限制](#已知限制)。
+
+## 环境
+
+| | 要求 | 实测过的 |
+|---|---|---|
+| Python | 3.12 或以上 | 每次推送在 Ubuntu、Windows 上用 3.12 到 3.14 自动跑离线测试；macOS 上由作者在本机用 3.12 和 3.14 跑 |
+| 客户端，复验时需要 | 嘉立创EDA专业版 4.1.128 或以上，先打开；半离线模式即可，不用登录 | **只在 macOS arm64、4.1.128 上测过。Windows 和 Linux 上没有带客户端测过** |
+
+- `doctor` 逐项检查 Python、Git、客户端在不在、版本、连不连得上、能不能开无界面会话，不行的写明怎么修。它会用自带的案例工程开一个会话再关掉。退出码 0 是都能用，4 是有要修的。
+- 客户端不在默认位置、也不在 `PATH` 里时，用环境变量 `LCEDA_CLI` 写明可执行文件的位置。
+- Windows 上把 `python3` 换成 `python`。
+- 想要直接敲 `eprj3-merge`，在仓库目录里运行 `pip install .`。
 
 ## 用法
 
-需要 Python 3.12 或以上，没有第三方依赖。离线部分每次推送都在 Ubuntu、Windows 上用 Python 3.12 到 3.14 自动测试，macOS 上由作者在本机用 3.12 和 3.14 测试；带客户端的复验只在 macOS 上实测过。复验需要嘉立创EDA专业版客户端 4.1.128 或以上，半离线模式即可，不用登录。
-
 ```bash
-git clone https://github.com/AAAxianyu/eprj3-merge.git
-cd eprj3-merge
-python3 examples/cases.py both-add /tmp/demo      # 写出一个构造的用例：base、ours、theirs 三份工程
-python3 -m eprj3_merge merge --base /tmp/demo/base --ours /tmp/demo/ours --theirs /tmp/demo/theirs --out /tmp/demo/out
+python3 -m eprj3_merge merge --base 起点 --ours 甲的副本 --theirs 乙的副本 --out 输出目录
 ```
-
-这两条命令再跑一遍会提示目录已经存在，换个目录或者删掉再跑。想要直接敲 `eprj3-merge`，在仓库目录里运行 `pip install .`。
-
-Windows 上把 `python3` 换成 `python`，目录换成自己的路径。客户端不在 `PATH` 里时，用环境变量 `LCEDA_CLI` 写明可执行文件的位置。
 
 - `--out` 要是空目录，或者与三份输入之一完全相同的工程目录。
 - `--renumber`：两边新放的器件位号相撞时，保留 ours 的位号，把 theirs 的改成下一个空号。默认报冲突。
@@ -179,7 +221,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 - 空间冲突只报告，不自动消解。离线时只算两边的走线、过孔之间有没有碰到；间距不足、盲埋孔，以及和焊盘、铺铜之间的，由复验里的 DRC 发现。
 - 复验只能说明连接关系符合预期、没有新增规则违例，不判断电路设计是否合理。
 - 器件叠放检查用封装里画的元件外形；没有画外形的封装按焊盘围成的范围算，会偏小；读不出封装的不检查，报告里会提示。只看平面，不看高度，所以模块有意架在小器件上方时也会报，要在裁决文件里确认。
-- 带客户端的复验只在 macOS arm64、客户端 4.1.128 上实测过。Windows 和 Linux 上只自动测试了离线部分，没有和客户端一起跑过。
+- 带客户端的复验只在 macOS arm64、客户端 4.1.128 上实测过。Windows 和 Linux 上只自动测试了离线部分，没有带客户端测过；客户端没有开着时会怎样，也没有测过。
 - 一边把网络上的几个引脚一起挪到新网络，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚时，分不清新引脚该跟谁，默认判不通过，要在裁决文件里确认。
 - 网页上的合并按钮不会运行本工具，图形界面的 Git 客户端没有测过。
 - 认领范围是分工用的检查，不是权限控制：不写明两边是谁就不检查。
@@ -190,10 +232,17 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 ## 测试
 
 ```bash
-python3 -m unittest discover -s tests              # 离线测试，不需要客户端
+python3 scripts/fetch_projects.py --history        # 拉取 4 个公开工程（约 41 MB）和其中 3 个的提交历史（约 58 MB）
+python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，约 10 分钟
+python3 scripts/acceptance.py --full               # 完整档，再加上要客户端的，第一次要两个小时左右
+```
+
+照[验收表](docs/acceptance.md)逐条检查，打印一张表：退出码 0 是这一档全部通过，1 是有没过的，4 是有没跑成的。跑过的记录在 [docs/acceptance/](docs/acceptance/)。也可以分开跑：
+
+```bash
+python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时，用到它们的几项会跳过
 python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 30 分钟；客户端不在时跳过并说明
-python3 scripts/fetch_projects.py --history        # 可选：拉取 4 个公开工程（约 41 MB）和其中 3 个的提交历史（约 58 MB），多跑读写测试和历史测试；不带 --history 只取前者
-python3 scripts/compare_drc.py                     # 可选：离线的碰撞检查与原生 DRC 逐对比较，需要客户端和上一行的工程，约 3 分钟
+python3 scripts/compare_drc.py                     # 离线的碰撞检查与原生 DRC 逐对比较，需要客户端和公开工程，约 3 分钟
 ```
 
 案例工程 [examples/sensor-node](examples/sensor-node) 由 [scripts/make_example.py](scripts/make_example.py) 生成，符号和封装都是脚本画的，不是真实产品。
@@ -202,10 +251,15 @@ python3 scripts/compare_drc.py                     # 可选：离线的碰撞检
 
 ## AI 工具使用声明
 
-本项目的代码和文档由作者使用 Claude（Claude Code）辅助完成。Codex 用在兼容性实测里，作为另一个宿主运行，没有参与写代码和文档；实测的提示词、判定和结果见 [trials](trials/README.md)。具体到每一项的使用范围随开发补充在本节。
+用到的 AI 工具是 Claude 和 Codex：
+
+| 工具 | 用在哪里 |
+|---|---|
+| Claude（Claude Code） | 辅助作者写代码、测试和文档；兼容性实测的宿主之一；并行改板实测里的甲，以及合并的那一步 |
+| Codex | 兼容性实测的另一个宿主；并行改板实测里的乙。没有参与写代码和文档 |
+
+工具本身运行时不调用任何模型。实测的提示词、日志、判定和结果见 [trials](trials/README.md)。
 
 ## 许可证
 
 Apache-2.0，见 [LICENSE](LICENSE)。
-
-`#嘉立创EDA AI生态热身赛`
