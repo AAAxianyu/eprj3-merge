@@ -58,9 +58,9 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 | 编号 | 怎样算达到 | 档 | 命令或测试 |
 |---|---|---|---|
 | G4.1 | 没有客户端、客户端中断时退出码 4，不写出；比较器自己的测试通过 | 离线档 | `test_cases.CommandLine`、`test_cases.CrashedSession`、`test_netcompare` |
-| G4.2 | 编辑器测试：案例工程五项检查全过；跳过合并阶段的检查，复验单独也拦得住 | 完整档 | `tests/editor` 里的 4 项 |
+| G4.2 | 编辑器测试：案例工程本身没有格式、改写和 DRC 问题；跳过合并阶段的检查，复验单独也拦得住；合起来才有的封装不一致拦得住 | 完整档 | `tests/editor` 里的 6 项 |
 
-「不通过不写出」的直接证据是 G3.2：复验不通过的用例，输出目录都没有出现。五项检查的判据见 [verification.md](verification.md)。
+「不通过不写出」的直接证据是 G3.2：复验不通过的用例，输出目录都没有出现。六项检查的判据见 [verification.md](verification.md)。
 
 ### G5 PCB 空间冲突定位到坐标和来源（10%）
 

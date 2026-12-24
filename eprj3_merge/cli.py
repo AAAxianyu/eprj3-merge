@@ -15,7 +15,7 @@ from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
 from .project import Project
 from .records import FormatError
-from .semantics import same_new_net
+from .semantics import footprints_in_one_place, same_new_net
 from .verify import Verification, verify
 
 # merge 的退出码；2 与 argparse 的用法错误一致
@@ -144,6 +144,8 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
     if args.no_verify:
         if result.stale_pours:
             result.notes.append("两边都动过铜，铺铜填充已过期，打开后需要重铺：" + "、".join(result.stale_pours))
+        if note := footprints_in_one_place(result):
+            result.notes.append(note)
         return OK, "**没有复验**", result, None
     verification, retries, start = None, [], time.monotonic()
     say = lambda text: print(f"[{time.monotonic() - start:5.1f} 秒] {text}", file=sys.stderr, flush=True)

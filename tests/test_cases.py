@@ -20,8 +20,8 @@ from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites, _without_id   # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
-from eprj3_merge.semantics import channels, check, parts        # noqa: E402
-from eprj3_merge.verify import _designators, _locate, check_drc, check_untouched, verify     # noqa: E402
+from eprj3_merge.semantics import channels, check, footprints_in_one_place, parts        # noqa: E402
+from eprj3_merge.verify import _designators, _locate, check_drc, check_footprints, check_untouched, verify     # noqa: E402
 
 
 def merge(name, **options):
@@ -250,7 +250,7 @@ class SameAdditions(unittest.TestCase):
 
 
 class PartChanges(unittest.TestCase):
-    """换了或清空了封装、器件、符号的器件：列出位号和前后的名字，只提示。"""
+    """换了或清空了封装、器件、符号的器件：报告里列出位号和前后的名字。复验会核对原理图和 PCB，不复验时才提示只换了一处的。"""
 
     def merge(self, *steps, base=()):
         edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
@@ -259,32 +259,39 @@ class PartChanges(unittest.TestCase):
                 step(e)
         projects = [e.project for e in edits]
         result = check(merge_projects(*projects), *projects)
-        return result, [n for n in result.notes if "换了封装" in n]
+        self.assertFalse([n for n in result.notes if "封装" in n])
+        return result, footprints_in_one_place(result)
 
     @staticmethod
     def clear(name, *rels):
         return lambda e: [e.set(rel, e.attr(rel, name, "Footprint"), value=None) for rel in rels]
 
     def test_changed_on_one_side(self):
-        result, (note,) = self.merge([cases._swap_footprint], [lambda e: e.value(cases.P1, "R1", "1k")])
-        self.assertEqual(result.conflicts, [])
-        self.assertEqual(note, "1 个器件换了封装、器件或符号：R3（ours）封装 SMD_2P → HDR_1x2")         # 原理图和 PCB 上一样，只说一次
+        result, note = self.merge([cases._swap_footprint], [lambda e: e.value(cases.P1, "R1", "1k")])
+        self.assertEqual((result.conflicts, note), ([], None))        # 原理图和 PCB 上换得一样
         self.assertEqual([(c["designator"], c["side"], c["in"], c["what"], c["from"], c["to"], c["replaced"]) for c in result.part_changes],
                          [("R3", "ours", "PCB", "封装", "SMD_2P", "HDR_1x2", False), ("R3", "ours", "原理图", "封装", "SMD_2P", "HDR_1x2", False)])
 
     def test_cleared(self):
-        result, (note,) = self.merge([], [self.clear("R3", cases.P2)])
-        self.assertEqual((result.conflicts, note), ([], "1 个器件换了封装、器件或符号：R3（theirs）封装 SMD_2P → （没有写明）"))
+        result, note = self.merge([], [self.clear("R3", cases.P2)])
+        self.assertEqual((result.conflicts, note), ([], "没有复验，不知道这些器件在原理图和 PCB 上的封装是否还一致：R3（theirs）原理图上 SMD_2P → （没有写明）"))
+
+    def test_changed_to_different_ones(self):
+        """甲只改原理图、乙只改 PCB，换成了不同的封装。"""
+        hdr = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value=e.attr(cases.PCB, "J1", "Footprint").fields["value"])
+        result, note = self.merge([hdr], [self.clear("R3", cases.PCB)])
+        self.assertEqual(result.conflicts, [])
+        self.assertTrue(note.endswith("：R3（theirs）PCB 上 SMD_2P → （没有写明）；R3（ours）原理图上 SMD_2P → HDR_1x2"), note)
 
     def test_nothing_to_say(self):
         """没换、空值换成另一种空值、换成不同的已经报了冲突，都不提示。"""
-        self.assertEqual(self.merge([lambda e: e.value(cases.P2, "R3", "2k")], [lambda e: e.move("R1", 640, 720)])[1], [])
+        self.assertEqual(self.merge([lambda e: e.value(cases.P2, "R3", "2k")], [lambda e: e.move("R1", 640, 720)])[1], None)
         blank = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value="")
-        self.assertEqual(self.merge([blank], [], base=[self.clear("R3", cases.P2)])[1], [])
+        self.assertEqual(self.merge([blank], [], base=[self.clear("R3", cases.P2)])[1], None)
         other = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value="0" * 16)
         swap = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value=e.attr(cases.PCB, "J1", "Footprint").fields["value"])
-        result, notes = self.merge([swap], [other])
-        self.assertEqual((len(result.conflicts), notes, result.part_changes), (1, [], []))
+        result, note = self.merge([swap], [other])
+        self.assertEqual((len(result.conflicts), note, result.part_changes), (1, None, []))
 
     def test_replaced_by_a_new_part(self):
         """编辑器里换器件常常是删掉重放，记录标识变了，按位号对应。"""
@@ -295,14 +302,14 @@ class PartChanges(unittest.TestCase):
             new = e.add(cases.PCB, "COMPONENT", old.body)
             for rec in attrs:
                 e.add(cases.PCB, "ATTR", {**rec.body, "parentId": new, **({"value": hdr} if rec.fields["key"] == "Footprint" else {})})
-        result, (note,) = self.merge([replace], [])
-        self.assertIn("R3（ours）封装 SMD_2P → HDR_1x2", note)
+        result, note = self.merge([replace], [])
+        self.assertIn("R3（ours）PCB 上 SMD_2P → HDR_1x2", note)
         self.assertEqual([c["replaced"] for c in result.part_changes], [True])
 
     def test_a_long_list_is_cut_short(self):
         every = [self.clear(n, rel) for rel, names in ((cases.P1, ("J1", "C1", "R1", "R2")), (cases.P2, ("R3", "R4"))) for n in names]
-        result, (note,) = self.merge(every, [])
-        self.assertTrue(note.startswith("6 个器件换了") and note.endswith("；其余 1 个见 JSON 报告的 part_changes"), note)
+        result, note = self.merge(every, [])
+        self.assertTrue(note.count("→") == 5 and note.endswith("；其余见 JSON 报告的 part_changes"), note)
         self.assertEqual(len(result.part_changes), 6)
 
 
@@ -625,6 +632,55 @@ class Names(unittest.TestCase):
     def test_boards_with_the_same_unique_ids_do_not_share_designators(self):
         seen = [Observation(props={"a": {"gge1": {"Designator": "C14"}}, "b": {"gge1": {"Designator": "C2"}}}) for _ in range(4)]
         self.assertEqual((_designators(seen, "a"), _designators(seen, "b")), ({"gge1": "C14"}, {"gge1": "C2"}))
+
+
+class Footprints(unittest.TestCase):
+    """原理图与 PCB 封装：合并凑出来的不一致不通过，某一边带来的写进提示，起点就有的只计数。"""
+
+    def check(self, *sides, **more):
+        merged = merge("separate").project
+        profile = merged.index.data["profile"]
+        (sch,), (pcb,) = profile["schematics"], profile["pcbs"]
+        props = lambda pairs, n: {comp: {"Designator": comp, "FootprintName": pair[n]} for comp, pair in pairs.items()}
+        seen = [Observation(schematics={sch: {}}, pcbs={pcb: {}}, props={sch: props(s, 0), pcb: props(s, 1)}) for s in sides]
+        return check_footprints(seen, merged)
+
+    def test_brought_by_the_merge(self):
+        """起点两处不一致，甲把原理图改成 PCB 的，乙把 PCB 改成原理图的：各自都一致了，合起来又不一致。"""
+        check = self.check({"R3": ("A", "B")}, {"R3": ("B", "B")}, {"R3": ("A", "A")}, {"R3": ("B", "A")})
+        self.assertEqual(check.problems, ["R3：原理图上是 B，PCB 上是 A，两份副本里都不是这样"])
+        self.assertEqual(check.footprints, [{"designator": "R3", "schematic": "B", "pcb": "A", "from": None}])
+        same = {"R3": ("A", "A")}
+        self.assertFalse(self.check(same, {"R3": ("B", "A")}, {"R3": ("A", "C")}, {"R3": ("B", "C")}).ok)      # 各改一处，换成了不同的
+
+    def test_brought_by_one_side(self):
+        same, apart = {"R3": ("A", "A")}, {"R3": ("", "A")}
+        check = self.check(same, same, apart, apart)
+        self.assertTrue(check.ok)
+        self.assertEqual(check.notes, ["R3：原理图上没有封装，PCB 上是 A。theirs 的副本里就不一致，起点不是这样"])
+        self.assertEqual(check.summary, "核对 1 个位号，合并新增的不一致 0 个，某一边带来的 1 个")
+        self.assertEqual([f["from"] for f in self.check(same, apart, apart, apart).footprints], ["both"])
+
+    def test_already_in_the_base(self):
+        apart = {"R3": ("A", "B"), "R4": ("A", "A")}
+        check = self.check(apart, apart, apart, apart)
+        self.assertEqual((check.ok, check.notes, check.footprints), (True, [], []))
+        self.assertEqual(check.summary, "核对 2 个位号，合并新增的不一致 0 个，起点就有的 1 个")
+
+    def test_parts_are_paired_by_designator(self):
+        """唯一 ID 相同、位号不同的是两个不相干的器件，不放在一起比；只在一处有的不比；几个部件共用位号时放在一起。"""
+        merged = merge("separate").project
+        (sch,), (pcb,) = merged.index.data["profile"]["schematics"], merged.index.data["profile"]["pcbs"]
+        part = lambda name, footprint: {"Designator": name, "FootprintName": footprint}
+        props = {sch: {"gge1": part("R1", "A"), "gge2": part("U1", "B"), "gge3": part("U1", ""), "gge4": {"FootprintName": "D"}},
+                 pcb: {"gge1": part("U1", "B"), "gge4": part("C1", "C")}}
+        seen = [Observation(schematics={sch: {}}, pcbs={pcb: {}}, props=props) for _ in range(4)]
+        self.assertEqual(check_footprints(seen, merged).summary, "核对 1 个位号，合并新增的不一致 0 个")
+
+    def test_a_long_list_is_cut_short(self):
+        same, apart = ({f"R{n}": ("A", second) for n in range(1, 8)} for second in ("A", "B"))
+        check = self.check(same, apart, same, apart)
+        self.assertEqual((len(check.notes), check.notes[-1], len(check.footprints)), (6, "其余 2 个见 JSON 报告里这一项的 footprints", 7))
 
 
 class Rewrites(unittest.TestCase):

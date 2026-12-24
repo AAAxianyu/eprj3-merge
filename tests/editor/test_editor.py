@@ -277,7 +277,7 @@ class Editor(CommandCase):
         """裁决之后其余检查照常。crossing 取 ours 只放弃了乙的那一段斜线，和它相邻的一段还是改过的，网络断开，照样拦下。"""
         decided = {("crossing", "ours"): ["DRC 只看新增"], ("crossing", "theirs"): [], ("same-field", "theirs"): [], ("same-field", "base"): [],
                    ("renamed-label", "ours"): [], ("deleted-pad", "ours"): [], ("same-designator", "ours"): [],
-                   # 叠在一起也确认放行：五项全过，说明这一类只有合并阶段看得见
+                   # 叠在一起也确认放行：六项全过，说明这一类只有合并阶段看得见
                    ("stacked-parts", "accept"): [], ("moved-rotated", "ours"): [], ("two-defaults", "theirs"): []}
         for (name, take), bad in decided.items():
             with self.subTest(name=name, take=take):
@@ -392,8 +392,25 @@ class Editor(CommandCase):
                 self.assertEqual([c.what for c in found], bad)
         self.assertNotEqual(snapshot(copy), base.project.files(), "编辑器应该留下了痕迹")
 
-    def test_a_cleared_footprint_only_shows_up_as_a_notice(self):
-        """写明的封装和器件默认的不同，一边清空了它：原理图上的封装真的变了，复验五项都看不出来，只有合并时的提示写着。"""
+    def test_footprints_apart_after_the_merge(self):
+        """起点里 R3 在原理图上是直插、PCB 上是贴片。甲把原理图改成贴片，乙把 PCB 改成直插：两份各自一致，合起来又不一致。"""
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        hdr, smd = (edits[0].attr(cases.PCB, name, "Footprint").fields["value"] for name in ("J1", "R3"))
+        for e in edits:
+            cases._swap_footprint(e)
+        for e in edits[:2]:             # PCB 上仍是贴片；接直插焊盘的两段走线留着，只是悬空
+            e.set(cases.PCB, e.attr(cases.PCB, "R3", "Footprint"), value=smd)
+        edits[1].set(cases.P2, edits[1].attr(cases.P2, "R3", "Footprint"), value=smd)
+        copies = [e.project for e in edits]
+        result, _ = settle(*copies)
+        self.assertEqual(result.conflicts, [])
+        self.assertNotEqual(hdr, smd)
+        seen = verify(*copies, result)
+        check, = (c for c in seen.checks if c.name == "原理图与 PCB 封装")
+        self.assertEqual(check.problems, ["R3：原理图上是 SMD_2P，PCB 上是 HDR_1x2，两份副本里都不是这样"])
+
+    def test_a_cleared_footprint_is_pointed_out(self):
+        """写明的封装和器件默认的不同，一边清空了它：原理图上的封装真的变了，和 PCB 不再一致。是那一边自己带来的，提示，不拦。"""
         edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
         for e in edits:
             cases._swap_footprint(e)
@@ -401,8 +418,10 @@ class Editor(CommandCase):
         edits[2].value(cases.P2, "R4", "1k")
         copies = [e.project for e in edits]
         result, _ = settle(*copies)
-        self.assertTrue(verify(*copies, result).ok)
-        self.assertIn("1 个器件换了封装、器件或符号：R3（ours）封装 HDR_1x2 → （没有写明）", result.notes)
+        seen = verify(*copies, result)
+        self.assertTrue(seen.ok)
+        check, = (c for c in seen.checks if c.name == "原理图与 PCB 封装")
+        self.assertEqual(check.notes, ["R3：原理图上是 SMD_2P，PCB 上是 HDR_1x2。ours 的副本里就不一致，起点不是这样"])
         used = lambda project: {p["Designator"]: p["FootprintName"] for props in observe(project, set()).props.values() for p in props.values() if "Default" == p.get("PCB Layer")}
         self.assertEqual([used(p).get("R3") for p in (copies[0], result.project)], ["HDR_1x2", "SMD_2P"])
 

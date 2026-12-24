@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import eda
-from .merge import Result, label, owner_id
+from .merge import OURS, THEIRS, Result, label, owner_id
 from .netcompare import compare, compare_props, desync
 from .observe import STAMPS, Observation, _fill_owner, observe
 from .project import Project
@@ -34,6 +34,7 @@ class Check:
     summary: str = ""
     joined: list[tuple] = field(default_factory=list)      # (原理图或 PCB, uuid, 网络, 引脚)：两边各自新建的同名网络
     violations: list[dict] = field(default_factory=list)   # 新增的 DRC 违例，带坐标和两个对象的来源
+    footprints: list[dict] = field(default_factory=list)   # 原理图和 PCB 上封装不同的器件，起点里就这样的不列
 
     @property
     def ok(self) -> bool:
@@ -94,7 +95,7 @@ def verify(base: Project, ours: Project, theirs: Project, result: Result, observ
         for group in (seen, expected):
             _apply_renames(group, result, merged)
         checks = [formats.result(), check_untouched(seen)]
-    checks += [check_connections(expected, result), check_sync(seen, merged), check_drc(seen, result)]
+    checks += [check_connections(expected, result), check_sync(seen, merged), check_footprints(seen, merged), check_drc(seen, result)]
     for c in checks:
         say(f"{c.name}：" + ("通过" if c.ok else f"不通过，{len(c.problems)} 处"))
     return Verification(checks, round(time.time() - start, 1), retries)
@@ -235,26 +236,68 @@ def _plain_net(token: str, names: dict[str, str]) -> str:
     return f"自动命名的网络（含 {names.get(comp, comp)}.{pin}）"
 
 
+def _pairs(seen: list[Observation], merged: Project) -> list[tuple[str, str, dict[str, str]]]:
+    """同一块板子的 (原理图, PCB, {唯一 ID: 位号})。"""
+    boards = _boards(merged)
+    return [(sch, pcb, {**_designators(seen, pcb), **_designators(seen, sch)})
+            for pcb in sorted(seen[3].pcbs) for sch in sorted(seen[3].schematics) if pcb in boards and boards[pcb] == boards.get(sch)]
+
+
 def check_sync(seen: list[Observation], merged: Project) -> Check:
     """原理图与 PCB 是否对得上。单边副本里已有的只提示，合并新引入的才算不通过。"""
     check = Check("原理图与 PCB 同步")
-    boards = _boards(merged)
     known = 0
-    for pcb in sorted(seen[3].pcbs):
-        for sch in sorted(seen[3].schematics):
-            if boards.get(pcb) != boards.get(sch) or pcb not in boards:
-                continue
-            gaps = [desync(s.schematics.get(sch, {}), s.pcbs.get(pcb, {})) for s in seen[1:]]
-            for key, text in gaps[2].items():
-                if key in gaps[0] or key in gaps[1]:
-                    known += 1
-                else:
-                    comp, pin = key
-                    names = {**_designators(seen, pcb), **_designators(seen, sch)}
-                    check.problems.append(names.get(comp, comp) + (f".{pin}" if pin != "*" else "") + f"：{text}")
+    for sch, pcb, names in _pairs(seen, merged):
+        gaps = [desync(s.schematics.get(sch, {}), s.pcbs.get(pcb, {})) for s in seen[1:]]
+        for key, text in gaps[2].items():
+            if key in gaps[0] or key in gaps[1]:
+                known += 1
+            else:
+                comp, pin = key
+                check.problems.append(names.get(comp, comp) + (f".{pin}" if pin != "*" else "") + f"：{text}")
     if known:
         check.notes.append(f"有 {known} 处原理图与 PCB 不一致，合并前的副本里就有")
     check.summary = f"新增不一致 {len(check.problems)} 处，原有 {known} 处"
+    return check
+
+
+def _footprints(one: Observation, uuid: str) -> dict[str, str]:
+    """{位号: 封装名}。几个部件共用位号时放在一起，其中没有写封装的不算。"""
+    out: dict[str, set] = {}
+    for part in one.props.get(uuid, {}).values():
+        if part.get("Designator"):
+            out.setdefault(part["Designator"], set()).add(part.get("FootprintName") or "")
+    return {name: "、".join(sorted(filter(None, used))) for name, used in out.items()}
+
+
+def check_footprints(seen: list[Observation], merged: Project) -> Check:
+    """同一个位号在原理图和 PCB 上用的封装是不是同一种，按编辑器给出的名字比。合并凑出来的才算不通过；某一边带来的只提示。
+
+    按位号而不按唯一 ID 对应：没有同步过的工程里，同一个唯一 ID 在两处可以是不相干的器件（gps_tracker 就是），那由同步检查管。
+    """
+    check = Check("原理图与 PCB 封装")
+    total = known = 0
+    for sch, pcb, _ in _pairs(seen, merged):
+        both = [(_footprints(s, sch), _footprints(s, pcb)) for s in seen]
+        base, ours, theirs, now = ({name: (a[name], b[name]) for name in a.keys() & b.keys()} for a, b in both)
+        total += len(now)
+        for name, pair in sorted(now.items()):
+            if pair[0] == pair[1]:
+                continue
+            if base.get(name) == pair:
+                known += 1
+                continue
+            who = [side for side, found in ((OURS, ours), (THEIRS, theirs)) if found.get(name) == pair]
+            check.footprints.append({"designator": name, "schematic": pair[0], "pcb": pair[1], "from": "both" if len(who) == 2 else who[0] if who else None})
+            text = f"{name}：" + "，".join(f"{where}{f'是 {used}' if used else '没有封装'}" for where, used in zip(("原理图上", "PCB 上"), pair))
+            if who:
+                check.notes.append(f"{text}。{' 和 '.join(who)} 的副本里就不一致，起点不是这样")
+            else:
+                check.problems.append(f"{text}，两份副本里都不是这样")
+    brought = len(check.notes)
+    if brought > 5:
+        check.notes[5:] = [f"其余 {brought - 5} 个见 JSON 报告里这一项的 footprints"]
+    check.summary = f"核对 {total} 个位号，合并新增的不一致 {len(check.problems)} 个" + (f"，某一边带来的 {brought} 个" if brought else "") + (f"，起点就有的 {known} 个" if known else "")
     return check
 
 

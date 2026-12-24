@@ -94,7 +94,7 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "verification": None if verification is None else {
             "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
             "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes,
-                        **({"violations": c.violations} if c.violations else {})} for c in verification.checks]},
+                        **{k: getattr(c, k) for k in ("violations", "footprints") if getattr(c, k)}} for c in verification.checks]},
     }
 
 

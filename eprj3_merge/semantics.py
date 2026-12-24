@@ -404,7 +404,7 @@ def _rebound(old: dict, new: dict) -> dict[tuple, tuple[str, str]]:
 
 
 def find_part_changes(result: Result, base: Project, ours: Project, theirs: Project) -> None:
-    """换了或清空了封装、器件、符号的器件。换封装是正常操作，所以不拦；但它影响能不能焊，提示一句。
+    """换了或清空了封装、器件、符号的器件，记进报告。换封装是正常操作，所以不拦也不提示；原理图和 PCB 是否还一致，由复验核对。
 
     编辑器里换器件常常是删掉重放，记录标识会变，所以按位号对应。改成不同值的已经报冲突，这里不重复。"""
     was, now, *sides = map(_bindings, (base, result.project, ours, theirs))
@@ -415,7 +415,6 @@ def find_part_changes(result: Result, base: Project, ours: Project, theirs: Proj
                 if doc.doc_type in ("DEVICE", "SYMBOL", "FOOTPRINT"):
                     titles[doc.uuid] = next((r.fields.get("title") for r in doc.live().values() if r.type == "META"), None) or doc.uuid
     fought = {c.record for c in result.conflicts if c.record}
-    told: dict[str, dict] = {}
     for key in sorted(was.keys() & now.keys()):
         if any(r.id in fought for rel, doc, rid in now[key] for r in _live_in(result.project, rel, doc).values()
                if r.type == "ATTR" and r.fields.get("parentId") == rid and r.fields.get("key") in LIBRARY_KEYS):
@@ -427,16 +426,20 @@ def find_part_changes(result: Result, base: Project, ours: Project, theirs: Proj
                 names = [f"{n}（{u[:8]}）" for n, u in zip(names, (old, new))]
             result.part_changes.append({"designator": key[2], "side": "both" if len(who) != 1 else who[0], "in": {"SCH_PAGE": "原理图", "PCB": "PCB"}[key[1]],
                                         "where": sorted({rel for rel, *_ in now[key]}), "what": LIBRARY_KEYS[what], "from": names[0], "to": names[1],
-                                        "replaced": replaced})
+                                        "replaced": replaced, "in_both": (key[0], {"SCH_PAGE": "PCB", "PCB": "SCH_PAGE"}[key[1]], key[2]) in now})
+
+
+def footprints_in_one_place(result: Result) -> str | None:
+    """不复验时的提示：原理图和 PCB 上都有的器件，只在其中一处换了封装，或者两处换成了不同的。合起来是否一致要编辑器才看得准。"""
+    found = defaultdict(list)
     for row in result.part_changes:
-        part = told.setdefault(row["designator"], {"side": set(), "text": []})
-        part["side"].add(row["side"])
-        text = f"{row['what']} {row['from'] or '（没有写明）'} → {row['to'] or '（没有写明）'}"
-        part["text"] += [text] if text not in part["text"] else []
-    if told:
-        side = lambda s: "两边" if len(s) > 1 or "both" in s else next(iter(s))
-        listed = "；".join(f"{name}（{side(p['side'])}）{'，'.join(p['text'])}" for name, p in list(told.items())[:5])
-        result.notes.append(f"{len(told)} 个器件换了封装、器件或符号：{listed}" + (f"；其余 {len(told) - 5} 个见 JSON 报告的 part_changes" if len(told) > 5 else ""))
+        if row["what"] == "封装" and row["in_both"]:
+            found[row["designator"]].append(row)
+    told = [f"{name}（{'两边' if row['side'] == 'both' else row['side']}）{'PCB 上' if row['in'] == 'PCB' else '原理图上'} {row['from'] or '（没有写明）'} → {row['to'] or '（没有写明）'}"
+            for name, rows in found.items() if len(rows) == 1 or len({r["to"] for r in rows}) > 1 for row in rows]
+    if not told:
+        return None
+    return "没有复验，不知道这些器件在原理图和 PCB 上的封装是否还一致：" + "；".join(told[:5]) + ("；其余见 JSON 报告的 part_changes" if len(told) > 5 else "")
 
 
 def _renamed_to(net: str, lives: list, side: int) -> str | None:
