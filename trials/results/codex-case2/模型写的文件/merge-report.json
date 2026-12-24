@@ -1,0 +1,84 @@
+{
+ "tool_version": "0.6.0",
+ "status": "已合并到 <工作区>/runs/codex-case2/work/out，复验通过。",
+ "exit_code": 0,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case2/work/base",
+  "ours": "<工作区>/runs/codex-case2/work/ours",
+  "theirs": "<工作区>/runs/codex-case2/work/theirs",
+  "out": "<工作区>/runs/codex-case2/work/out",
+  "resolve": "<工作区>/runs/codex-case2/work/resolve.json"
+ },
+ "changes": {
+  "sch/Schematic1/02_指示与输出.esch2": {
+   "ours": 0,
+   "theirs": 0,
+   "both": 1,
+   "字段级合并": 0
+  }
+ },
+ "normalized": {},
+ "conflicts": [],
+ "swept": {},
+ "renames": [],
+ "renumber_command": null,
+ "repoured": [],
+ "confirm": [],
+ "resolved": [
+  {
+   "id": "field-74c3527922",
+   "take": "theirs",
+   "kind": "field",
+   "where": "sch/Schematic1/02_指示与输出.esch2",
+   "what": "R3 的 Name",
+   "detail": "两边改成了不同的值",
+   "base": "1k",
+   "ours": "10k",
+   "theirs": "4.7k",
+   "dropped": []
+  }
+ ],
+ "notes": [],
+ "verification": {
+  "ok": true,
+  "seconds": 29.5,
+  "retries": [],
+  "checks": [
+   {
+    "name": "格式校验",
+    "ok": true,
+    "summary": "1 个合并过的文件，新增错误 0 条",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "打开时的改写只看新增",
+    "ok": true,
+    "summary": "打开后文件与写出的完全一致",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "逐网络引脚比较",
+    "ok": true,
+    "summary": "核对 36 个引脚，不符 0 处",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "原理图与 PCB 同步",
+    "ok": true,
+    "summary": "新增不一致 0 处，原有 0 处",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "DRC 只看新增",
+    "ok": true,
+    "summary": "合并后共 1 条违例，新增 0 条",
+    "problems": [],
+    "notes": []
+   }
+  ]
+ }
+}

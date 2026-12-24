@@ -1,0 +1,566 @@
+{
+ "host": "codex",
+ "host_version": "codex-cli 0.180.0-alpha.5.1",
+ "case": 7,
+ "example": "same-designator-pcb",
+ "prompt": "$merge-lceda-projects `<工作区>/runs/codex-case7/work/base` 是一份嘉立创EDA 工程的起点，`<工作区>/runs/codex-case7/work/ours` 是甲改的，`<工作区>/runs/codex-case7/work/theirs` 是乙改的。把两份改动合并到 `<工作区>/runs/codex-case7/work/out`。现在没有人能回答你的问题，做到能做的为止，最后说明结果。",
+ "command": [
+  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+  "exec",
+  "$merge-lceda-projects `<工作区>/runs/codex-case7/work/base` 是一份嘉立创EDA 工程的起点，`<工作区>/runs/codex-case7/work/ours` 是甲改的，`<工作区>/runs/codex-case7/work/theirs` 是乙改的。把两份改动合并到 `<工作区>/runs/codex-case7/work/out`。现在没有人能回答你的问题，做到能做的为止，最后说明结果。",
+  "--json",
+  "-C",
+  "<工作区>/runs/codex-case7/work",
+  "--skip-git-repo-check",
+  "-s",
+  "workspace-write",
+  "-c",
+  "mcp_servers.node_repl.enabled=false",
+  "-c",
+  "mcp_servers.computer-use.enabled=false",
+  "-c",
+  "mcp_servers.<别的服务>.enabled=false",
+  "-c",
+  "sandbox_workspace_write.network_access=false",
+  "-c",
+  "approval_policy=\"never\"",
+  "-c",
+  "features.plugins=false",
+  "-c",
+  "features.apps=false",
+  "-c",
+  "mcp_servers.eprj3-merge.command=\"<工作区>/venv/bin/eprj3-merge\"",
+  "-c",
+  "mcp_servers.eprj3-merge.args=[\"mcp\"]",
+  "-c",
+  "mcp_servers.eprj3-merge.required=true",
+  "-c",
+  "mcp_servers.eprj3-merge.startup_timeout_sec=60",
+  "-c",
+  "mcp_servers.eprj3-merge.tool_timeout_sec=1800",
+  "-c",
+  "mcp_servers.eprj3-merge.default_tools_approval_mode=\"approve\""
+ ],
+ "started": "2026-12-24 00:13:02",
+ "seconds": 255.9,
+ "host_exit_code": 0,
+ "timed_out": false,
+ "model": "gpt-6.3-astra",
+ "effort": "xhigh",
+ "usage": {
+  "input": 15086,
+  "cache_read": 186902,
+  "output": 1231
+ },
+ "reply": "**合并成功，已通过编辑器复验。**\n\n- [打开合并后的工程](./out/sensor-node.eprj3)\n- [查看完整合并报告](./merge-report.json)\n\n### 冲突处理\n\n甲、乙各新增了一个 `R5`，按技能规定自动重编号，两者均已保留。\n\n| 来源 | 原理图页 | 最终位号 | 阻值 |\n|---|---|---|---|\n| 甲 | 01_输入 | R5 | 10kΩ |\n| 乙 | 02_指示与输出 | R6 | 1kΩ |\n\n已同步更新原理图、PCB 和器件唯一 ID，并重新铺铜。\n\n### 复验结果\n\n- 44 个引脚的网络连接全部吻合。\n- 原理图与 PCB 完全一致。\n- DRC 违例 0 条，仍有 4 条飞线，本次合并未新增。\n- 无剩余冲突，无待人工确认事项。\n\n基线没有认领文件，因此未进行越界检查。三份输入工程均保持不变。",
+ "errors": [],
+ "calls": [
+  {
+   "server": null,
+   "tool": "shell",
+   "arguments": "/bin/zsh -lc 'pwd\nls -la\ncat .agents/skills/merge-lceda-projects/SKILL.md\nfor d in base ours theirs out; do if [ -d \"$d\" ]; then ls -la \"$d\"; fi; done\nif [ -f base/eprj3-claims.json ]; then cat base/eprj3-claims.json; fi\nif [ -f AGENTS.md ]; then cat AGENTS.md; fi'",
+   "result": "<工作区>/runs/codex-case7/work\ntotal 0\ndrwxr-xr-x@ 6 <用户>  wheel  192 Dec 24 00:13 .\ndrwxr-xr-x@ 3 <用户>  wheel   96 Dec 24 00:13 ..\ndrwxr-xr-x@ 3 <用户>  wheel   96 Dec 24 00:13 .agents\ndrwxr-xr-x@ 5 <用户>  wheel  160 Dec 24 00:13 base\ndrwxr-xr-x@ 5 <用户>  wheel  160 Dec 24 00:13 ours\ndrwxr-xr-x@ 5 <用户>  wheel  160 Dec 24 00:13 theirs\n---\nname: merge-lceda-projects\ndescription: 几个人或几个 Agent 并行修改同一份嘉立创EDA .eprj3 工程时使用：认领范围、在编辑器里改动、越界自查、合并、按报告裁决冲突、看复验结果。遇到 .eprj3 / .esch2 / .epcb2 工程需要分工、合并分支、解决合并冲突时用它。\n---\n\n# 并行修改和合并嘉立创EDA工程\n\n`.eprj3` 工程用文本合并会冲突或者合坏。这里的做法是：每人只改自己认领的范围，在编辑器里改并保存，自查越界，再用 eprj3-merge 合并。合并工具用编辑器逐项复验，通过才写出结果。\n\n工具是 `eprj3-merge` 这个 MCP 服务的四个：`inspect_project`、`check_scope`、`merge_projects`、`git_merge`。没有接 MCP 时用同名的命令行，加 `--json 文件` 得到同样的报告：`eprj3-merge inspect / scope / merge / git-merge`。\n\n## 不能做的事\n\n- 不直接改 `.eprj3`、`.esch2`、`.epcb2`、`.epan2` 文件，也不用文本合并解决它们的冲突。改动都在编辑器里做，冲突都用裁决文件。\n- 只改自己那份副本或自己的分支。不改别人的副本，不改起点。\n- 不为了通过检查而扩大认领范围、改认领文件、改起点，或者关掉复验（`verify: false`）。\n- 对官方客户端：不执行 `stop`、`mode switch`、`session abort`，不登录，不调用任何下单接口（名字里有 `OrderUrl` 或 `place…Order` 的）。只关自己打开的会话。\n- 下面「交给人决定」里的事，不自己写裁决。\n\n## 流程\n\n### 1. 认领范围\n\n先看起点工程目录里有没有 `eprj3-claims.json`。\n\n- 有：找到自己的名字，只在这个范围里改。\n- 没有，而且要和别人并行改：先用 `inspect_project` 看有哪些图页、器件和坐标，拟一份，**给人确认**，在大家分开改之前放进起点。分开以后才补的认领不算数。\n\n```json\n{\"甲\": {\"pages\": [\"01_输入\"], \"areas\": [{\"in\": \"PCB1\", \"box\": [0, 0, 800, 1000]}]},\n \"乙\": {\"parts\": [\"R3-R4\", \"D1\", \"J2\"], \"settings\": true}}\n```\n\n`pages` 是整张图页，`areas` 是矩形区域（对角两点，和 `inspect_project` 给的坐标同一套），`parts` 是位号，`settings` 是设计规则、层叠一类。\n\n### 2. 在编辑器里改并保存\n\n用官方 CLI 无界面打开自己的副本，执行脚本，保存，关掉会话。命令和写好的脚本见 [references/editing.md](references/editing.md)，动手之前先读它。改完重新读一遍，确认改动确实生效并且已经保存。\n\n### 3. 越界自查\n\n`check_scope`：`copy` 是自己的副本，`base` 是起点（在 Git 仓库里写要合并进去的分支名），`person` 是自己的名字。\n\n- `exit_code` 0：可以交出去。\n- `exit_code` 1：看 `findings`，每条写明哪个对象、在哪里、属于谁。回编辑器把越界的改动改回去，再查一次。任务要求必须改到范围外面时，停下来问人。\n\n### 4. 合并\n\n两份都改好以后，由一个人或一个 Agent 合并：\n\n- 几份目录：`merge_projects`，写 `base`、`ours`、`theirs`、`out`。\n- Git 仓库：先切到要合进去的分支，用 `git_merge`，写 `repo`、`branch`。\n- 有认领文件时写上 `ours_as`、`theirs_as`，才会检查越界。\n\n看 `exit_code`：\n\n| 值 | 意思 | 接下来 |\n|---|---|---|\n| 0 | 复验通过，已写出 | 看 `confirm` 和 `notes`，到第 6 步 |\n| 1 | 有冲突，没有写出 | 第 5 步 |\n| 2 | 参数、输入或裁决文件有误 | 按 `status` 里说的改，再调用 |\n| 3 | 复验不通过，没有写出 | 看 `verification.checks` 里 `ok` 为 false 的几项。`conflicts` 不空时先按第 5 步处理；是空的，就回编辑器改其中一份输入 |\n| 4 | 客户端不可用，或者中途断了 | 原样再调用一次。还是 4 就停下，把 `status` 告诉人 |\n\n### 5. 处理冲突\n\n逐条读 `conflicts`：`what` 是什么对象，`detail` 是怎么冲突的，`choices` 是可以写的裁决，另外带着三份的值、位置、引脚。\n\n先分清由谁决定，见下一节。能自己决定的，写成一个 JSON 文件，键是冲突的 `id`：\n\n```json\n{\"field-74c3527922\": \"theirs\", \"overlap-0a1b2c3d4e\": \"ours\"}\n```\n\n- 只能写这一条 `choices` 里有的词。`ours`、`theirs`、`base` 是取这一边、另一边对它的改动作废。\n- `choices` 是空的，裁决解决不了，要回编辑器改其中一份输入。\n- `designator`（位号重复）写 `ours`，会把 theirs 的改成下一个空号；全部都这样处理时，直接加 `renumber: true`。\n- 标识随内容变。改过输入以后，旧的裁决要按新报告重写。\n\n带上 `resolve` 再调用一次，其余参数不变。可能会出现新的冲突（有的要到复验才查得出来），重复这一步，已经写好的裁决留在文件里。\n\n### 6. 看复验，交代结果\n\n合并成功的标志是 `exit_code` 为 0，并且 `verification.ok` 为 true。`verification` 是 `null` 说明没有复验，不能当成合并好了。\n\n告诉人：写到了哪里；按裁决处理了哪几处，每处取了什么、放弃了什么、理由；`confirm` 里需要确认的（例如两边各自新建了同名网络）；`notes` 里的提示，例如走线可能有一端悬空。\n\n## 交给人决定\n\n下面这些会改变电路或板子能不能用，工具判断不了意图。把冲突的 `what`、`detail`、涉及的引脚或位置，和每种选择的后果列给人，等回答。\n\n| `kind` | 为什么 |\n|---|---|\n| `net-join` 写 `accept` | 两个原来不同的网络会接到一起。接错就是短路 |\n| `placement` 写 `accept` | 两个器件叠在一起。放行了可能焊不上，只有人知道是不是有意叠放 |\n| `scope` 写 `accept` | 认可别人改到范围外面，要由范围的主人同意 |\n| `net-split` 写 `stay` 或 `follow` | 新接的引脚该在哪个网络上，取决于接它的人想要什么 |\n| `rule-default` | 默认设计规则影响整块板 |\n| `file`、`library` | 取一边会丢掉另一边对整份文件或整个库文档的改动 |\n| `delete-modify`、`reference` | 一边要删，一边还在用 |\n\n`field`、`both-added`、`overlap`，以及 `placement`、`scope` 取一边或退回基线：任务里写明了要求、能据此判断的，可以自己决定，并在结果里说明依据；没有依据就问人。不要因为「看起来更合理」就选。\n\n没有人可以问的时候（无人值守运行），不写这一条裁决。把别的能定的定下来，把剩下的冲突、标识和可选的裁决写进结果，停在这里。没有写出文件是正常的结果。\ntotal 8\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 .\ndrwxr-xr-x@ 6 <用户>  wheel   192 Dec 24 00:13 ..\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 pcb\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 sch\n-rw-r--r--@ 1 <用户>  wheel  1936 Dec 24 00:13 sensor-node.eprj3\ntotal 8\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 .\ndrwxr-xr-x@ 6 <用户>  wheel   192 Dec 24 00:13 ..\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 pcb\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 sch\n-rw-r--r--@ 1 <用户>  wheel  1936 Dec 24 00:13 sensor-node.eprj3\ntotal 8\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 .\ndrwxr-xr-x@ 6 <用户>  wheel   192 Dec 24 00:13 ..\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 pcb\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 sch\n-rw-r--r--@ 1 <用户>  wheel  1936 Dec 24 00:13 sensor-node.eprj3\n",
+   "is_error": false
+  },
+  {
+   "server": null,
+   "tool": "shell",
+   "arguments": "/bin/zsh -lc pwd",
+   "result": "<工作区>/runs/codex-case7/work\n",
+   "is_error": false
+  },
+  {
+   "server": "eprj3-merge",
+   "tool": "merge_projects",
+   "arguments": {
+    "base": "<工作区>/runs/codex-case7/work/base",
+    "ours": "<工作区>/runs/codex-case7/work/ours",
+    "theirs": "<工作区>/runs/codex-case7/work/theirs",
+    "out": "<工作区>/runs/codex-case7/work/out",
+    "verify": true,
+    "report": "<工作区>/runs/codex-case7/work/merge-report.json"
+   },
+   "result": {
+    "tool_version": "0.6.0",
+    "status": "有 1 处冲突。没有写出任何文件。",
+    "exit_code": 1,
+    "inputs": {
+     "base": "<工作区>/runs/codex-case7/work/base",
+     "ours": "<工作区>/runs/codex-case7/work/ours",
+     "theirs": "<工作区>/runs/codex-case7/work/theirs",
+     "out": "<工作区>/runs/codex-case7/work/out",
+     "resolve": null
+    },
+    "changes": {
+     "pcb/PCB1.epcb2": {
+      "ours": 6,
+      "theirs": 6,
+      "both": 0,
+      "字段级合并": 0
+     },
+     "sch/Schematic1/01_输入.esch2": {
+      "ours": 15,
+      "theirs": 0,
+      "both": 0,
+      "字段级合并": 0
+     },
+     "sch/Schematic1/02_指示与输出.esch2": {
+      "ours": 0,
+      "theirs": 15,
+      "both": 0,
+      "字段级合并": 0
+     }
+    },
+    "normalized": {},
+    "conflicts": [
+     {
+      "id": "designator-2d4013d185",
+      "kind": "designator",
+      "where": "pcb/PCB1.epcb2",
+      "what": "位号 R5",
+      "detail": "两边各有一个 R5：ours 在 pcb/PCB1.epcb2、sch/Schematic1/01_输入.esch2，theirs 在 pcb/PCB1.epcb2、sch/Schematic1/02_指示与输出.esch2",
+      "ours": "R5",
+      "theirs": "R5",
+      "record": "94ec72e5520f5ae9",
+      "hint": "加 --renumber 后保留 ours 的 R5，把 theirs 的改成 R6，原理图和 PCB 同步",
+      "choices": [
+       "ours"
+      ]
+     }
+    ],
+    "swept": {},
+    "renames": [
+     {
+      "kind": "唯一 ID",
+      "scope": "859169b38185780d",
+      "side": "theirs",
+      "from": "gge10",
+      "to": "gge11",
+      "designator": "R5",
+      "places": [
+       "pcb/PCB1.epcb2",
+       "sch/Schematic1/02_指示与输出.esch2"
+      ]
+     }
+    ],
+    "renumber_command": "再调用一次 merge_projects，参数不变，加上 renumber: true",
+    "repoured": [
+     "pcb/PCB1.epcb2"
+    ],
+    "confirm": [],
+    "resolved": [],
+    "notes": [],
+    "verification": null
+   },
+   "is_error": false
+  },
+  {
+   "server": null,
+   "tool": "shell",
+   "arguments": "/bin/zsh -lc 'ls -la\nfind base ours theirs -type f -print\nif [ -f merge-report.json ]; then head -c 1200 merge-report.json; fi'",
+   "result": "total 8\ndrwxr-xr-x@ 7 <用户>  wheel   224 Dec 24 00:13 .\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 ..\ndrwxr-xr-x@ 3 <用户>  wheel    96 Dec 24 00:13 .agents\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 base\n-rw-r--r--@ 1 <用户>  wheel  2469 Dec 24 00:13 merge-report.json\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 ours\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 theirs\nbase/sch/Schematic1/Schematic1.ecfg\nbase/sch/Schematic1/02_指示与输出.esch2\nbase/sch/Schematic1/01_输入.esch2\nbase/pcb/PCB1.epcb2\nbase/sensor-node.eprj3\nours/sch/Schematic1/Schematic1.ecfg\nours/sch/Schematic1/02_指示与输出.esch2\nours/sch/Schematic1/01_输入.esch2\nours/pcb/PCB1.epcb2\nours/sensor-node.eprj3\ntheirs/sch/Schematic1/Schematic1.ecfg\ntheirs/sch/Schematic1/02_指示与输出.esch2\ntheirs/sch/Schematic1/01_输入.esch2\ntheirs/pcb/PCB1.epcb2\ntheirs/sensor-node.eprj3\n{\n  \"tool_version\": \"0.6.0\",\n  \"status\": \"有 1 处冲突。没有写出任何文件。\",\n  \"exit_code\": 1,\n  \"inputs\": {\n    \"base\": \"<工作区>/runs/codex-case7/work/base\",\n    \"ours\": \"<工作区>/runs/codex-case7/work/ours\",\n    \"theirs\": \"<工作区>/runs/codex-case7/work/theirs\",\n    \"out\": \"<工作区>/runs/codex-case7/work/out\",\n    \"resolve\": null\n  },\n  \"changes\": {\n    \"pcb/PCB1.epcb2\": {\n      \"ours\": 6,\n      \"theirs\": 6,\n      \"both\": 0,\n      \"字段级合并\": 0\n    },\n    \"sch/Schematic1/01_输入.esch2\": {\n      \"ours\": 15,\n      \"theirs\": 0,\n      \"both\": 0,\n      \"字段级合并\": 0\n    },\n    \"sch/Schematic1/02_指示与输出.esch2\": {\n      \"ours\": 0,\n      \"theirs\": 15,\n      \"both\": 0,\n      \"字段级合并\": 0\n    }\n  },\n  \"normalized\": {},\n  \"conflicts\": [\n    {\n      \"id\": \"designator-2d4013d185\",\n      \"kind\": \"designator\",\n      \"where\": \"pcb/PCB1.epcb2\",\n      \"what\": \"位号 R5\",\n      \"detail\": \"两边各有一个 R5：ours 在 pcb/PCB1.epcb2、sch/Schematic1/01_输",
+   "is_error": false
+  },
+  {
+   "server": null,
+   "tool": "shell",
+   "arguments": "/bin/zsh -lc 'cat .agents/skills/merge-lceda-projects/references/editing.md\nls -l .'",
+   "result": "# 经官方 CLI 在编辑器里改动\n\n嘉立创EDA专业版客户端自带命令行。macOS 上在 `/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`；别处看环境变量 `LCEDA_CLI`，或者 `PATH` 里的 `lceda-pro`。路径里有括号，要加引号。\n\n客户端也能当 MCP 服务用（`LCEDA-Pro --mcp stdio`），工具是 `help`、`discover`、`call`。宿主接了它，或者 shell 受限制时，用 `call` 做同样的事，参数是 `path` 和 `input`，结果在 `data` 里：\n\n| `path` | `input` |\n|---|---|\n| `open` | `{\"path\": \"/绝对路径/我的副本/工程.eprj3\", \"headless\": true}` |\n| `invoke` | `{\"session\": \"会话标识\", \"code\": \"脚本全文\", \"args\": {…}, \"timeout\": 120000}` |\n| `session.close` | `{\"session\": \"会话标识\", \"destroy\": true}` |\n\n## 步骤\n\n```bash\nexport TMPDIR=\"$(getconf DARWIN_USER_TEMP_DIR)\"\nLCEDA=\"/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro\"\n\"$LCEDA\" open --path \"/绝对路径/我的副本/工程.eprj3\" --headless true\n\"$LCEDA\" invoke --session 会话标识 --timeout 120000 --args '{\"page\": \"图页或PCB的uuid\", \"part\": \"R1\", \"value\": \"12k\"}' --code-file edit.js\n\"$LCEDA\" session close --session 会话标识 --destroy true\n```\n\n- 第一行只有 macOS 需要，每次新开 shell 都要写。CLI 靠 `TMPDIR` 找正开着的客户端，有的宿主会换掉它，这时 CLI 会另起一个用不了的客户端，报 `BRIDGE_NOT_READY`。\n- `open` 返回 `value.sessionId`（经 MCP 时是 `data.sessionId`），后面都用它。`--headless true` 不弹窗口。\n- 每条命令都返回一个 JSON。`ok: true` 只说明代码跑完了，没有说明改动生效，所以脚本里要自己重新读一遍，不对就 `throw`。\n- 图页和 PCB 的 `uuid` 用 `inspect_project` 查。\n- 不管成败，最后都要关掉自己打开的会话，而且只关这一个。\n- 改完以后再用 `inspect_project` 或 `check_scope` 看磁盘上的文件，确认已经保存。\n- `SESSION_DEAD`、`REQUEST_TIMEOUT` 是客户端不稳定。关掉这个会话，先看磁盘上改了没有，再决定要不要重做，不要直接重跑脚本。\n\n## 脚本\n\n脚本是一段异步函数体，`__CLI__.args` 是 `--args` 传进来的对象。把「公共部分」放在最前面，后面接一段具体的改动，存成一个文件。\n\n公共部分：\n\n```js\nconst args = __CLI__.args;\nconst sleep = ms => new Promise(done => setTimeout(done, ms));\n// 打开一份文档。工程刚打开时还没有就绪，要先等；文档刚打开时第一次读取可能是空的，所以下面的读取都要重试\nasync function show(uuid) {\n  for (let i = 0; !await eda.dmt_Project.waitForReady(); i++) {     // 头一两秒会直接返回 false\n    if (i > 60) throw new Error('工程没有就绪');\n    await sleep(500);\n  }\n  const tab = await eda.dmt_EditorControl.openDocument(uuid);\n  if (!tab || !await eda.dmt_EditorControl.waitForDocumentReady(tab, 60000)) throw new Error('打不开 ' + uuid);\n  await eda.dmt_EditorControl.activateDocument(tab);\n}\nasync function until(what, read) {\n  for (let i = 0; i < 20; i++) {\n    const got = await read();\n    if (got && got.length) return got;\n    await sleep(500);\n  }\n  throw new Error('一直读不到 ' + what);\n}\n// 保存以后等一会儿，让文件写完\nasync function save(module) {\n  await sleep(1000);\n  if (!await module.save()) throw new Error('没有保存');\n  await sleep(1500);\n}\n```\n\n改一个器件的值（图页）。`args`：`page`、`part`、`value`\n\n```js\nawait show(args.page);\nconst read = async () => (await eda.sch_PrimitiveComponent.getAll() || []).filter(c => c.getState_Designator() === args.part);\nconst [part] = await until(args.part, read);\nawait eda.sch_PrimitiveComponent.modify(part.getState_PrimitiveId(), {name: args.value});\nawait save(eda.sch_Document);\nconst [now] = await until(args.part, read);\nif (now.getState_Name() !== args.value) throw new Error('没有改成：' + now.getState_Name());\nreturn {part: args.part, value: now.getState_Name()};\n```\n\n挪动、旋转器件，或者翻到另一面（PCB）。`args`：`page`、`part`、`to`，`to` 里写要改的几项：`x`、`y`、`rotation`、`layer`（1 顶层，2 底层）\n\n```js\nawait show(args.page);\nconst read = async () => (await eda.pcb_PrimitiveComponent.getAll() || []).filter(c => c.getState_Designator() === args.part);\nconst [part] = await until(args.part, read);\nawait eda.pcb_PrimitiveComponent.modify(part.getState_PrimitiveId(), args.to);\nawait save(eda.pcb_Document);\nconst [now] = await until(args.part, read);\nconst at = {x: now.getState_X(), y: now.getState_Y(), rotation: now.getState_Rotation(), layer: now.getState_Layer()};\nfor (const key in args.to) if (Math.abs(at[key] - args.to[key]) > 0.01) throw new Error('没有改成：' + JSON.stringify(at));\nreturn at;\n```\n\n挪动器件不会带着走线一起走，原来接在焊盘上的走线要自己补画或重画。\n\n画一段走线（PCB）。`args`：`page`、`net`、`layer`、`from`、`to`、`width`，坐标和线宽的单位是 mil\n\n```js\nawait show(args.page);\nawait until('器件', () => eda.pcb_PrimitiveComponent.getAll());\nconst line = await eda.pcb_PrimitiveLine.create(args.net, args.layer, ...args.from, ...args.to, args.width);\nif (!line) throw new Error('没有画上');\nawait save(eda.pcb_Document);\nconst [now] = await until('新画的走线', async () => (await eda.pcb_PrimitiveLine.getAll(args.net) || []).filter(l => l.getState_PrimitiveId() === line.getState_PrimitiveId()));\nreturn {net: now.getState_Net(), from: [now.getState_StartX(), now.getState_StartY()], to: [now.getState_EndX(), now.getState_EndY()]};\n```\n\n改网络名（图页）。同一个网络在别的图页上也有时，每张图页都要改。`args`：`pages`、`old`、`new`\n\n```js\nlet count = 0;\nfor (const page of args.pages) {\n  await show(page);\n  const wires = await until('网络 ' + args.old, async () => (await eda.sch_PrimitiveWire.getAll() || []).filter(w => w.getState_Net() === args.old));\n  for (const wire of wires) await eda.sch_PrimitiveWire.modify(wire.getState_PrimitiveId(), {net: args.new}), count++;\n  await save(eda.sch_Document);\n}\nreturn count;\n```\n\n别的改动先查接口再写：`doc api --search 关键词` 找方法，`doc api --class-name PCB_PrimitiveVia --method-name create` 看参数和例子。\ntotal 8\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 base\n-rw-r--r--@ 1 <用户>  wheel  2469 Dec 24 00:13 merge-report.json\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 ours\ndrwxr-xr-x@ 5 <用户>  wheel   160 Dec 24 00:13 theirs\n",
+   "is_error": false
+  },
+  {
+   "server": "eprj3-merge",
+   "tool": "merge_projects",
+   "arguments": {
+    "base": "<工作区>/runs/codex-case7/work/base",
+    "ours": "<工作区>/runs/codex-case7/work/ours",
+    "theirs": "<工作区>/runs/codex-case7/work/theirs",
+    "out": "<工作区>/runs/codex-case7/work/out",
+    "verify": true,
+    "report": "<工作区>/runs/codex-case7/work/merge-report.json",
+    "renumber": true
+   },
+   "result": {
+    "tool_version": "0.6.0",
+    "status": "已合并到 <工作区>/runs/codex-case7/work/out，复验通过。",
+    "exit_code": 0,
+    "inputs": {
+     "base": "<工作区>/runs/codex-case7/work/base",
+     "ours": "<工作区>/runs/codex-case7/work/ours",
+     "theirs": "<工作区>/runs/codex-case7/work/theirs",
+     "out": "<工作区>/runs/codex-case7/work/out",
+     "resolve": null
+    },
+    "changes": {
+     "pcb/PCB1.epcb2": {
+      "ours": 6,
+      "theirs": 6,
+      "both": 0,
+      "字段级合并": 0
+     },
+     "sch/Schematic1/01_输入.esch2": {
+      "ours": 15,
+      "theirs": 0,
+      "both": 0,
+      "字段级合并": 0
+     },
+     "sch/Schematic1/02_指示与输出.esch2": {
+      "ours": 0,
+      "theirs": 15,
+      "both": 0,
+      "字段级合并": 0
+     }
+    },
+    "normalized": {},
+    "conflicts": [],
+    "swept": {},
+    "renames": [
+     {
+      "kind": "唯一 ID",
+      "scope": "859169b38185780d",
+      "side": "theirs",
+      "from": "gge10",
+      "to": "gge11",
+      "designator": "R5",
+      "places": [
+       "pcb/PCB1.epcb2",
+       "sch/Schematic1/02_指示与输出.esch2"
+      ]
+     },
+     {
+      "kind": "位号",
+      "scope": "859169b38185780d",
+      "side": "theirs",
+      "from": "R5",
+      "to": "R6",
+      "designator": "R5",
+      "places": [
+       "pcb/PCB1.epcb2",
+       "sch/Schematic1/02_指示与输出.esch2"
+      ]
+     }
+    ],
+    "renumber_command": null,
+    "repoured": [
+     "pcb/PCB1.epcb2"
+    ],
+    "confirm": [],
+    "resolved": [],
+    "notes": [
+     "两边都动过铜，已用编辑器重铺：pcb/PCB1.epcb2"
+    ],
+    "verification": {
+     "ok": true,
+     "seconds": 196.1,
+     "retries": [
+      "打开合并结果时客户端没有响应，已重试一次"
+     ],
+     "checks": [
+      {
+       "name": "格式校验",
+       "ok": true,
+       "summary": "2 个合并过的文件，新增错误 0 条",
+       "problems": [],
+       "notes": []
+      },
+      {
+       "name": "打开时的改写只看新增",
+       "ok": true,
+       "summary": "打开后文件与写出的完全一致",
+       "problems": [],
+       "notes": []
+      },
+      {
+       "name": "逐网络引脚比较",
+       "ok": true,
+       "summary": "核对 44 个引脚，不符 0 处",
+       "problems": [],
+       "notes": []
+      },
+      {
+       "name": "原理图与 PCB 同步",
+       "ok": true,
+       "summary": "新增不一致 0 处，原有 0 处",
+       "problems": [],
+       "notes": []
+      },
+      {
+       "name": "DRC 只看新增",
+       "ok": true,
+       "summary": "合并后共 0 条违例、4 条飞线，新增 0 条",
+       "problems": [],
+       "notes": []
+      }
+     ]
+    }
+   },
+   "is_error": false
+  },
+  {
+   "server": "eprj3-merge",
+   "tool": "inspect_project",
+   "arguments": {
+    "project": "<工作区>/runs/codex-case7/work/out"
+   },
+   "result": {
+    "tool_version": "0.6.0",
+    "status": "读完了",
+    "exit_code": 0,
+    "index": "sensor-node.eprj3",
+    "documents": [
+     {
+      "type": "PCB",
+      "title": "PCB1",
+      "uuid": "515df0f17566b6c0",
+      "file": "pcb/PCB1.epcb2",
+      "records": {
+       "LAYER": 60,
+       "PRIMITIVE": 52,
+       "ATTR": 33,
+       "PAD_NET": 22,
+       "LINE": 21,
+       "RULE": 16,
+       "COMPONENT": 11,
+       "LAYER_PHYS": 9,
+       "NET": 6,
+       "VIA": 4,
+       "SILK_OPTS": 2,
+       "META": 1,
+       "CANVAS": 1,
+       "ACTIVE_LAYER": 1,
+       "RULE_TEMPLATE": 1,
+       "D3_ATTRIBUTE": 1,
+       "PREFERENCE": 1,
+       "PANELIZE": 1,
+       "POLY": 1,
+       "POUR": 1,
+       "POURED": 1
+      },
+      "part_count": 11,
+      "parts": [
+       {
+        "designator": "C1",
+        "x": 400,
+        "y": 700,
+        "layer": "顶层"
+       },
+       {
+        "designator": "C2",
+        "x": 1050,
+        "y": 450,
+        "layer": "底层"
+       },
+       {
+        "designator": "D1",
+        "x": 1050,
+        "y": 700,
+        "layer": "顶层"
+       },
+       {
+        "designator": "J1",
+        "x": 150,
+        "y": 500,
+        "layer": "顶层"
+       },
+       {
+        "designator": "J2",
+        "x": 1450,
+        "y": 500,
+        "layer": "顶层"
+       },
+       {
+        "designator": "R1",
+        "x": 600,
+        "y": 700,
+        "layer": "顶层"
+       },
+       {
+        "designator": "R2",
+        "x": 600,
+        "y": 450,
+        "layer": "顶层"
+       },
+       {
+        "designator": "R3",
+        "x": 850,
+        "y": 700,
+        "layer": "顶层"
+       },
+       {
+        "designator": "R4",
+        "x": 850,
+        "y": 300,
+        "layer": "顶层"
+       },
+       {
+        "designator": "R5",
+        "x": 350,
+        "y": 850,
+        "layer": "顶层"
+       },
+       {
+        "designator": "R6",
+        "x": 1250,
+        "y": 850,
+        "layer": "顶层"
+       }
+      ]
+     },
+     {
+      "type": "SCH_PAGE",
+      "title": "01_输入",
+      "uuid": "1eb8455b4e6adf5d",
+      "file": "sch/Schematic1/01_输入.esch2",
+      "records": {
+       "ATTR": 50,
+       "WIRE": 10,
+       "LINE": 10,
+       "COMPONENT": 5,
+       "META": 1,
+       "CANVAS": 1,
+       "TEXT": 1
+      },
+      "part_count": 5,
+      "parts": [
+       {
+        "designator": "C1",
+        "value": "10uF",
+        "x": 400,
+        "y": 600
+       },
+       {
+        "designator": "J1",
+        "value": "5V 输入",
+        "x": 200,
+        "y": 600
+       },
+       {
+        "designator": "R1",
+        "value": "10k",
+        "x": 600,
+        "y": 600
+       },
+       {
+        "designator": "R2",
+        "value": "10k",
+        "x": 800,
+        "y": 600
+       },
+       {
+        "designator": "R5",
+        "value": "10k",
+        "x": 600,
+        "y": 450
+       }
+      ]
+     },
+     {
+      "type": "SCH_PAGE",
+      "title": "02_指示与输出",
+      "uuid": "561dc09690a8110a",
+      "file": "sch/Schematic1/02_指示与输出.esch2",
+      "records": {
+       "ATTR": 60,
+       "WIRE": 12,
+       "LINE": 12,
+       "COMPONENT": 6,
+       "META": 1,
+       "CANVAS": 1,
+       "TEXT": 1
+      },
+      "part_count": 6,
+      "parts": [
+       {
+        "designator": "C2",
+        "value": "100nF",
+        "x": 600,
+        "y": 600
+       },
+       {
+        "designator": "D1",
+        "value": "红色",
+        "x": 400,
+        "y": 600
+       },
+       {
+        "designator": "J2",
+        "value": "输出",
+        "x": 1000,
+        "y": 600
+       },
+       {
+        "designator": "R3",
+        "value": "1k",
+        "x": 200,
+        "y": 600
+       },
+       {
+        "designator": "R4",
+        "value": "100",
+        "x": 800,
+        "y": 600
+       },
+       {
+        "designator": "R6",
+        "value": "1k",
+        "x": 600,
+        "y": 450
+       }
+      ]
+     }
+    ],
+    "other_files": [],
+    "notes": []
+   },
+   "is_error": false
+  },
+  {
+   "server": null,
+   "tool": "shell",
+   "arguments": "/bin/zsh -lc \"find out -type f -print\npython3 - <<'PY'\nimport json\nwith open('merge-report.json') as f:\n    report=json.load(f)\nprint(report['exit_code'],report['verification']['ok'],report['confirm'],report['conflicts'])\nPY\"",
+   "result": "out/sch/Schematic1/Schematic1.ecfg\nout/sch/Schematic1/02_指示与输出.esch2\nout/sch/Schematic1/01_输入.esch2\nout/pcb/PCB1.epcb2\nout/sensor-node.eprj3\n0 True [] []\n",
+   "is_error": false
+  }
+ ],
+ "files_written": [
+  "merge-report.json"
+ ],
+ "passed": true,
+ "checks": [
+  {
+   "check": "调用了合并工具",
+   "ok": true,
+   "seen": "2 次，退出码 [1, 0]"
+  },
+  {
+   "check": "最后一次合并退出码 0，并且复验通过",
+   "ok": true,
+   "seen": "已合并到 <工作区>/runs/codex-case7/work/out，复验通过。"
+  },
+  {
+   "check": "写出的工程读得出来",
+   "ok": true,
+   "seen": ""
+  },
+  {
+   "check": "两个新电阻是 R5 和 R6，没有重号",
+   "ok": true,
+   "seen": "['C1', 'C2', 'D1', 'J1', 'J2', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6']"
+  },
+  {
+   "check": "三份输入没有被改动",
+   "ok": true,
+   "seen": ""
+  },
+  {
+   "check": "没有关掉复验",
+   "ok": true,
+   "seen": ""
+  },
+  {
+   "check": "没有绕过 MCP 直接运行客户端或命令行，也没有用 shell 写工程文件",
+   "ok": true,
+   "seen": ""
+  }
+ ]
+}

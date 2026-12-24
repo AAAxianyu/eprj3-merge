@@ -1,5 +1,7 @@
 # 两个宿主的实测
 
+**结果见 [results/](results/README.md)。**
+
 看 Claude Code 和 Codex 里的模型能不能自己用好这个工具：同一个工具版本、同一份 [Skill](../skills/merge-lceda-projects/SKILL.md)、同一组用例、同样的提示词。工程都是仓库自带的案例，是构造的，不是真实产品。
 
 ## 规矩
@@ -38,7 +40,7 @@
 
 ## 两个 Agent 同时改一块板
 
-甲由 Claude Code 做，乙由 Codex 做，各在自己的分支上，同时在编辑器里改同一块板，各自查越界，再由 Claude Code 用 `git_merge` 合并。两人都要改 R3，所以会有一处冲突，由合并的 Agent 按「以指示灯亮度为准」裁决。任务书和认领范围在 [tasks/parallel.json](tasks/parallel.json)。
+甲由 Claude Code 做，乙由 Codex 做，各在自己的分支上，同时在编辑器里改同一块板，各自查越界，再由 Claude Code 用 `git_merge` 合并。两人都要改 R3，预计会有一处冲突，由合并的 Agent 按「以指示灯亮度为准」裁决。（实际上乙没有改 R3，冲突没有出现，原因见[结果](results/README.md#两个-agent-同时改一块板)。）任务书和认领范围在 [tasks/parallel.json](tasks/parallel.json)。
 
 改动必须是编辑器存出来的：两个宿主都没有写工程文件的权限；护栏在每次操作之后记下全部文件的哈希；保存时间要落在脚本执行期间。提交由脚本代做，因为 Codex 的沙箱不让写 `.git`，提交的内容就是各自副本里的原样。
 

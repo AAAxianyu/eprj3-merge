@@ -1,0 +1,114 @@
+{
+ "tool_version": "0.6.0",
+ "status": "已合并到 <工作区>/runs/codex-case7/work/out，复验通过。",
+ "exit_code": 0,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case7/work/base",
+  "ours": "<工作区>/runs/codex-case7/work/ours",
+  "theirs": "<工作区>/runs/codex-case7/work/theirs",
+  "out": "<工作区>/runs/codex-case7/work/out",
+  "resolve": null
+ },
+ "changes": {
+  "pcb/PCB1.epcb2": {
+   "ours": 6,
+   "theirs": 6,
+   "both": 0,
+   "字段级合并": 0
+  },
+  "sch/Schematic1/01_输入.esch2": {
+   "ours": 15,
+   "theirs": 0,
+   "both": 0,
+   "字段级合并": 0
+  },
+  "sch/Schematic1/02_指示与输出.esch2": {
+   "ours": 0,
+   "theirs": 15,
+   "both": 0,
+   "字段级合并": 0
+  }
+ },
+ "normalized": {},
+ "conflicts": [],
+ "swept": {},
+ "renames": [
+  {
+   "kind": "唯一 ID",
+   "scope": "859169b38185780d",
+   "side": "theirs",
+   "from": "gge10",
+   "to": "gge11",
+   "designator": "R5",
+   "places": [
+    "pcb/PCB1.epcb2",
+    "sch/Schematic1/02_指示与输出.esch2"
+   ]
+  },
+  {
+   "kind": "位号",
+   "scope": "859169b38185780d",
+   "side": "theirs",
+   "from": "R5",
+   "to": "R6",
+   "designator": "R5",
+   "places": [
+    "pcb/PCB1.epcb2",
+    "sch/Schematic1/02_指示与输出.esch2"
+   ]
+  }
+ ],
+ "renumber_command": null,
+ "repoured": [
+  "pcb/PCB1.epcb2"
+ ],
+ "confirm": [],
+ "resolved": [],
+ "notes": [
+  "两边都动过铜，已用编辑器重铺：pcb/PCB1.epcb2"
+ ],
+ "verification": {
+  "ok": true,
+  "seconds": 196.1,
+  "retries": [
+   "打开合并结果时客户端没有响应，已重试一次"
+  ],
+  "checks": [
+   {
+    "name": "格式校验",
+    "ok": true,
+    "summary": "2 个合并过的文件，新增错误 0 条",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "打开时的改写只看新增",
+    "ok": true,
+    "summary": "打开后文件与写出的完全一致",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "逐网络引脚比较",
+    "ok": true,
+    "summary": "核对 44 个引脚，不符 0 处",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "原理图与 PCB 同步",
+    "ok": true,
+    "summary": "新增不一致 0 处，原有 0 处",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "DRC 只看新增",
+    "ok": true,
+    "summary": "合并后共 0 条违例、4 条飞线，新增 0 条",
+    "problems": [],
+    "notes": []
+   }
+  ]
+ }
+}

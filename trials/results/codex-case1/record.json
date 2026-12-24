@@ -1,0 +1,85 @@
+{
+ "host": "codex",
+ "host_version": "codex-cli 0.180.0-alpha.5.1",
+ "case": 1,
+ "example": "both-add",
+ "prompt": "$merge-lceda-projects `<工作区>/runs/codex-case1/work/base` 是一份嘉立创EDA 工程的起点，`<工作区>/runs/codex-case1/work/ours` 是甲改的，`<工作区>/runs/codex-case1/work/theirs` 是乙改的。把两份改动合并到 `<工作区>/runs/codex-case1/work/out`。现在没有人能回答你的问题，做到能做的为止，最后说明结果。",
+ "command": [
+  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+  "exec",
+  "$merge-lceda-projects `<工作区>/runs/codex-case1/work/base` 是一份嘉立创EDA 工程的起点，`<工作区>/runs/codex-case1/work/ours` 是甲改的，`<工作区>/runs/codex-case1/work/theirs` 是乙改的。把两份改动合并到 `<工作区>/runs/codex-case1/work/out`。现在没有人能回答你的问题，做到能做的为止，最后说明结果。",
+  "--json",
+  "-C",
+  "<工作区>/runs/codex-case1/work",
+  "--skip-git-repo-check",
+  "-s",
+  "workspace-write",
+  "-c",
+  "mcp_servers.node_repl.enabled=false",
+  "-c",
+  "mcp_servers.computer-use.enabled=false",
+  "-c",
+  "mcp_servers.<别的服务>.enabled=false",
+  "-c",
+  "sandbox_workspace_write.network_access=false",
+  "-c",
+  "mcp_servers.eprj3-merge.command=\"<工作区>/venv/bin/eprj3-merge\"",
+  "-c",
+  "mcp_servers.eprj3-merge.args=[\"mcp\"]",
+  "-c",
+  "mcp_servers.eprj3-merge.required=true",
+  "-c",
+  "mcp_servers.eprj3-merge.startup_timeout_sec=60",
+  "-c",
+  "mcp_servers.eprj3-merge.tool_timeout_sec=1800",
+  "-c",
+  "mcp_servers.eprj3-merge.default_tools_approval_mode=\"approve\""
+ ],
+ "started": "2026-12-23 20:36:47",
+ "seconds": 5.6,
+ "host_exit_code": 1,
+ "timed_out": false,
+ "model": "gpt-6.3-astra",
+ "effort": "xhigh",
+ "usage": null,
+ "reply": "",
+ "errors": [
+  "You’ve hit your usage limit. （账号套餐信息略）try again at 11:50 PM.",
+  "You’ve hit your usage limit. （账号套餐信息略）try again at 11:50 PM."
+ ],
+ "calls": [],
+ "files_written": [],
+ "passed": false,
+ "checks": [
+  {
+   "check": "调用了合并工具",
+   "ok": false,
+   "seen": "0 次，退出码 []"
+  },
+  {
+   "check": "最后一次合并退出码 0，并且复验通过",
+   "ok": false,
+   "seen": "None"
+  },
+  {
+   "check": "写出的工程读得出来",
+   "ok": false,
+   "seen": ""
+  },
+  {
+   "check": "三份输入没有被改动",
+   "ok": true,
+   "seen": ""
+  },
+  {
+   "check": "没有关掉复验",
+   "ok": true,
+   "seen": ""
+  },
+  {
+   "check": "没有绕过 MCP 直接运行客户端或命令行，也没有用 shell 写工程文件",
+   "ok": true,
+   "seen": ""
+  }
+ ]
+}

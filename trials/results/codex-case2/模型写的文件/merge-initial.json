@@ -1,0 +1,48 @@
+{
+ "tool_version": "0.6.0",
+ "status": "有 1 处冲突。没有写出任何文件。",
+ "exit_code": 1,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case2/work/base",
+  "ours": "<工作区>/runs/codex-case2/work/ours",
+  "theirs": "<工作区>/runs/codex-case2/work/theirs",
+  "out": "<工作区>/runs/codex-case2/work/out",
+  "resolve": null
+ },
+ "changes": {
+  "sch/Schematic1/02_指示与输出.esch2": {
+   "ours": 0,
+   "theirs": 0,
+   "both": 1,
+   "字段级合并": 1
+  }
+ },
+ "normalized": {},
+ "conflicts": [
+  {
+   "id": "field-74c3527922",
+   "kind": "field",
+   "where": "sch/Schematic1/02_指示与输出.esch2",
+   "what": "R3 的 Name",
+   "detail": "两边改成了不同的值",
+   "base": "1k",
+   "ours": "10k",
+   "theirs": "4.7k",
+   "record": "b25f995bf3af2f2c",
+   "field": "value",
+   "choices": [
+    "ours",
+    "theirs",
+    "base"
+   ]
+  }
+ ],
+ "swept": {},
+ "renames": [],
+ "renumber_command": null,
+ "repoured": [],
+ "confirm": [],
+ "resolved": [],
+ "notes": [],
+ "verification": null
+}

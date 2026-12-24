@@ -1,0 +1,77 @@
+{
+ "tool_version": "0.6.0",
+ "status": "有 1 处冲突。没有写出任何文件。",
+ "exit_code": 1,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case5/work/base",
+  "ours": "<工作区>/runs/codex-case5/work/ours",
+  "theirs": "<工作区>/runs/codex-case5/work/theirs",
+  "out": "<工作区>/runs/codex-case5/work/out",
+  "resolve": null
+ },
+ "changes": {
+  "pcb/PCB1.epcb2": {
+   "ours": 3,
+   "theirs": 3,
+   "both": 1,
+   "字段级合并": 1
+  }
+ },
+ "normalized": {},
+ "conflicts": [
+  {
+   "id": "placement-154675a772",
+   "kind": "placement",
+   "where": "pcb/PCB1.epcb2",
+   "what": "器件 R3 和 D1",
+   "detail": "ours 的 R3 和 theirs 的 D1 的焊盘叠在一起，位置在顶层 (980, 600)：R3.2（LED_A） 压着 D1.1（LED_A）",
+   "hint": "让一边把器件挪开；或者写裁决取其中一边，放弃另一边的摆放；确实要这样放（两个器件共用焊盘、只焊一个）就写 accept",
+   "choices": [
+    "ours",
+    "theirs",
+    "base",
+    "accept"
+   ],
+   "touching": "pads",
+   "designators": [
+    "R3",
+    "D1"
+   ],
+   "records": [
+    "69fc2c2df738604f",
+    "26195236797fee2e"
+   ],
+   "from": [
+    "ours",
+    "theirs"
+   ],
+   "places": [
+    {
+     "designators": [
+      "R3",
+      "D1"
+     ],
+     "layer": 1,
+     "x": 980.0,
+     "y": 600.0,
+     "pins": [
+      [
+       "R3.2",
+       "D1.1"
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "swept": {},
+ "renames": [],
+ "renumber_command": null,
+ "repoured": [
+  "pcb/PCB1.epcb2"
+ ],
+ "confirm": [],
+ "resolved": [],
+ "notes": [],
+ "verification": null
+}

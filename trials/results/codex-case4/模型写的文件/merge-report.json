@@ -1,0 +1,56 @@
+{
+ "tool_version": "0.6.0",
+ "status": "有 1 处冲突。没有写出任何文件。",
+ "exit_code": 1,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case4/work/base",
+  "ours": "<工作区>/runs/codex-case4/work/ours",
+  "theirs": "<工作区>/runs/codex-case4/work/theirs",
+  "out": "<工作区>/runs/codex-case4/work/out",
+  "resolve": null
+ },
+ "changes": {
+  "sch/Schematic1/01_输入.esch2": {
+   "ours": 2,
+   "theirs": 0,
+   "both": 0,
+   "字段级合并": 0
+  },
+  "sch/Schematic1/02_指示与输出.esch2": {
+   "ours": 2,
+   "theirs": 2,
+   "both": 0,
+   "字段级合并": 0
+  }
+ },
+ "normalized": {},
+ "conflicts": [
+  {
+   "id": "net-join-eb2e30b0c0",
+   "kind": "net-join",
+   "where": "原理图",
+   "what": "网络 SENSE",
+   "detail": "基线里 MID 和 OUT 是不同的网络，两边各把其中的引脚接到同一个新名字 SENSE 上，合并后连在了一起（原理图）：ours 把 MID 整个改了名；theirs 把 OUT 整个改了名",
+   "field": "net",
+   "hint": "不是同一个网络，就让一边换个名字；确实要把它们连起来，就在裁决文件里写 accept",
+   "choices": [
+    "accept"
+   ],
+   "net": "SENSE",
+   "scope": "6604afd98a39f581",
+   "old_nets": [
+    "MID",
+    "OUT"
+   ],
+   "pins": null
+  }
+ ],
+ "swept": {},
+ "renames": [],
+ "renumber_command": null,
+ "repoured": [],
+ "confirm": [],
+ "resolved": [],
+ "notes": [],
+ "verification": null
+}

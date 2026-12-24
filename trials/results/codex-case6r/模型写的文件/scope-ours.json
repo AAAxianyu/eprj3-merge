@@ -1,0 +1,27 @@
+{
+ "tool_version": "0.6.0",
+ "status": "越界",
+ "exit_code": 1,
+ "base": "<工作区>/runs/codex-case6r/work/base",
+ "copy": "<工作区>/runs/codex-case6r/work/ours",
+ "person": "甲",
+ "findings": [
+  {
+   "kind": "scope",
+   "where": "sch/Schematic1/02_指示与输出.esch2",
+   "what": "器件 R3",
+   "detail": "甲 修改了它，位置 02_指示与输出 (200,600)；这里属于 乙 的范围",
+   "side": "甲",
+   "person": "甲",
+   "owners": [
+    "乙"
+   ],
+   "at": [
+    200,
+    600
+   ],
+   "page": "02_指示与输出"
+  }
+ ],
+ "notes": []
+}

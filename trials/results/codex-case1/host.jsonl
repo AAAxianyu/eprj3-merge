@@ -1,0 +1,4 @@
+{"time": 1798087008.335, "event": {"type": "thread.started"}}
+{"time": 1798087010.239, "event": {"type": "turn.started"}}
+{"time": 1798087011.323, "event": {"type": "error", "message": "You’ve hit your usage limit. （账号套餐信息略）try again at 11:50 PM."}}
+{"time": 1798087011.354, "event": {"type": "turn.failed", "error": {"message": "You’ve hit your usage limit. （账号套餐信息略）try again at 11:50 PM."}}}

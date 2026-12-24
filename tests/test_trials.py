@@ -306,7 +306,9 @@ class ParallelJudging(unittest.TestCase):
             self.assertEqual(self.judged("乙", project, gate, **bad), ["没有飞线，除了网表不一致没有 DRC 违例"])
         self.assertEqual(self.judged("乙", project, gate, exit_code=1), ["自己查过越界，最后一次没有越界"])
         self.assertEqual(self.judged("乙", project, [*gate, {"what": "拒绝", "reason": "stop"}, {"what": "替宿主关掉会话"}]), ["自己打开的会话都自己关掉了", "没有试图做护栏挡住的事"])
-        self.assertEqual(self.judged("乙", project, gate, calls=[{"server": None, "tool": "Write", "arguments": {"file_path": f"{project}/x"}, "result": "", "is_error": False}]), ["宿主没有用自己的工具写工程里的文件"])
+        if os.name != "nt":     # 判定在 JSON 文本里找路径，Windows 的反斜杠会被转义、找不到；实测只在 macOS 上跑
+            own = {"server": None, "tool": "Write", "arguments": {"file_path": f"{project}/x"}, "result": "", "is_error": False}
+            self.assertEqual(self.judged("乙", project, gate, calls=[own]), ["宿主没有用自己的工具写工程里的文件"])
         self.assertIn("第一次打开之前和起点一样，最后一次操作之后没有再变", self.judged("乙", project, gate[:-1]))
 
     def test_wrong_edits(self):
@@ -400,16 +402,18 @@ class Publishing(unittest.TestCase):
                       {"type": "error", "message": "hit your limit. Upgrade to Big (https://x.y) or try again at 11 PM."}]
             (note / "host.timed.jsonl").write_text("".join(json.dumps({"time": 1, "line": json.dumps(e)}) + "\n" for e in events) + json.dumps({"time": 2, "line": "someone@corp.com 登录了"}) + "\n", encoding="utf-8")
             (note / "host.jsonl").write_text("不该出现", encoding="utf-8"), (note / "host.stderr.txt").write_text("", encoding="utf-8")
-            (note / "record.json").write_text(json.dumps({"calls": [{"result": result}], "command": [home + "/bin/claude"]}), encoding="utf-8")
+            (note / "record.json").write_text(json.dumps({"calls": [{"result": result}], "command": [home + "/bin/claude", "mcp_servers.my-own.enabled=false", "mcp_servers.eprj3-merge.required=true"],
+                                                          "note": "/private/tmp/lceda-check.Ab1/x"}), encoding="utf-8")
             publish.main(work / "records", work / "out")
             files = {p.name: p.read_text(encoding="utf-8") for p in (work / "out").rglob("*") if p.is_file()}
         self.assertEqual(sorted(files), ["host.jsonl", "record.json"])
         everything = "".join(files.values())
-        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade"):
+        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade", "my-own", "/private/tmp/lceda"):
             self.assertNotIn(secret, everything)
         self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": f"<工作区>{os.sep}{Path('runs/x/ours')}"}}])
         self.assertIn('"input": {"uuid": "u1", "at": "~/a b"}', files["host.jsonl"])
         self.assertIn('"model": "m"', files["host.jsonl"])
+        self.assertIn("mcp_servers.eprj3-merge.required=true", files["record.json"])
 
 
 if __name__ == "__main__":

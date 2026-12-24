@@ -14,6 +14,7 @@ from pathlib import Path
 # 只从宿主事件的外层和 message 里去掉；工具的参数和结果原样留着
 DROP = {"signature", "session_id", "uuid", "thread_id", "apiKeySource", "memory_paths", "request_id", "parent_tool_use_id", "cwd", "plugins",
         "slash_commands", "agents", "output_style", "total_cost_usd", "rate_limit_info", "email", "organization", "account"}
+SERVERS = ("eprj3-merge", "lceda-editor", "node_repl", "computer-use")     # 实测接的两个和 Codex 自带的两个；本机另外装的不写名字
 KEEP_INIT = {"type", "subtype", "model", "claude_code_version", "tools", "mcp_servers", "permissionMode"}
 
 
@@ -21,6 +22,8 @@ def cleaner(work: Path):
     """长的先换：运行目录、工作区、主目录、用户名。"""
     pairs = [(str(p), name) for p, name in ((work, "<工作区>"), (Path(__file__).resolve().parents[1], "<仓库>"), (Path.home(), "~"))]
     pairs += [("/private" + a, b) for a, b in pairs if not a.startswith("/private")] + [(a.removeprefix("/private"), b) for a, b in pairs if a.startswith("/private/")]
+    if who := subprocess.run(["git", "config", "--global", "user.name"], capture_output=True, encoding="utf-8").stdout.strip():
+        pairs.append((who, "<提交人>"))
     pairs.sort(key=lambda p: -len(p[0]))
 
     def text(value: str) -> str:
@@ -29,6 +32,8 @@ def cleaner(work: Path):
         value = re.sub(r"(\.claude/projects)/-[^/\s\"]+", r"\1/<工作区>", value)
         value = re.sub(r"Upgrade to .*? or (?=try again)", "（账号套餐信息略）", value)
         value = re.sub(r"(/private)?/var/folders/[\w+-]+/[\w+-]+/T/?", "<临时目录>/", value)
+        value = re.sub(r"(/private)?/tmp/(?=lceda-)", "<临时目录>/", value)
+        value = re.sub(rf"\bmcp_servers\.(?!(?:{'|'.join(SERVERS)})\.)[\w-]+\.", "mcp_servers.<别的服务>.", value)
         value = re.sub(r"[\w.+-]+@(?!example\.invalid)[\w-]+\.[\w.]+", "<邮箱>", value)
         return re.sub(rf"\b{re.escape(os.environ.get('USER') or '无此用户')}\b", "<用户>", value)
 
@@ -72,8 +77,6 @@ def main(source: Path, target: Path) -> None:
             raw = json.dumps(clean(json.loads(raw)), ensure_ascii=False, indent=1) + "\n"
         else:
             raw = text(raw)
-            if file.name == "git-log.txt" and (who := subprocess.run(["git", "config", "--global", "user.name"], capture_output=True, encoding="utf-8").stdout.strip()):
-                raw = raw.replace(who, "<提交人>")
         out = target / name.with_name(name.name.replace("host.timed.jsonl", "host.jsonl"))
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(raw, encoding="utf-8")
