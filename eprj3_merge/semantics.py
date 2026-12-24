@@ -378,6 +378,67 @@ def find_same_additions(result: Result, base: Project) -> None:
                 result.notes.append(f"两边各加了一份完全相同的{names}（{rel}），合并后重叠在一起。连接不受影响，可以在编辑器里删掉一份")
 
 
+def _bindings(project: Project) -> dict[tuple, dict]:
+    """每个有位号的器件用的封装、器件和符号：{(范围, 图页还是 PCB, 位号): {(文件, 文档键, 记录 id): {属性名: uuid}}}。"""
+    out, attrs = defaultdict(dict), {}
+    for place, part in parts(project).items():
+        if part.designator:
+            if part.key not in attrs:
+                attrs[part.key] = attributes(_live_in(project, part.rel, part.key))
+            mine = attrs[part.key].get(part.rid, {})
+            out[part.scope, part.key[0], part.designator][place] = {k: mine[k].fields.get("value") or "" if k in mine else "" for k in LIBRARY_KEYS}
+    return out
+
+
+def _rebound(old: dict, new: dict) -> dict[tuple, tuple[str, str]]:
+    """同一个位号前后用的库不同：{(属性名, 删掉重放的吗): (原来的 uuid, 现在的 uuid)}。删掉重放的按位号对应，几个部件共用位号时放在一起比。"""
+    out = {}
+    for place in old.keys() & new.keys():
+        out |= {(k, False): (old[place][k], new[place][k]) for k in LIBRARY_KEYS if old[place][k] != new[place][k]}
+    gone, come = ([side[p] for p in side if p not in other] for side, other in ((old, new), (new, old)))
+    for k in LIBRARY_KEYS if gone and come else ():
+        a, b = (sorted({v[k] for v in side}) for side in (gone, come))
+        if a != b:
+            out[k, True] = "、".join(a), "、".join(b)
+    return out
+
+
+def find_part_changes(result: Result, base: Project, ours: Project, theirs: Project) -> None:
+    """换了或清空了封装、器件、符号的器件。换封装是正常操作，所以不拦；但它影响能不能焊，提示一句。
+
+    编辑器里换器件常常是删掉重放，记录标识会变，所以按位号对应。改成不同值的已经报冲突，这里不重复。"""
+    was, now, *sides = map(_bindings, (base, result.project, ours, theirs))
+    titles = {}
+    for project in (base, ours, theirs):
+        for src in project.sources.values():
+            for doc in src.documents:
+                if doc.doc_type in ("DEVICE", "SYMBOL", "FOOTPRINT"):
+                    titles[doc.uuid] = next((r.fields.get("title") for r in doc.live().values() if r.type == "META"), None) or doc.uuid
+    fought = {c.record for c in result.conflicts if c.record}
+    told: dict[str, dict] = {}
+    for key in sorted(was.keys() & now.keys()):
+        if any(r.id in fought for rel, doc, rid in now[key] for r in _live_in(result.project, rel, doc).values()
+               if r.type == "ATTR" and r.fields.get("parentId") == rid and r.fields.get("key") in LIBRARY_KEYS):
+            continue
+        for (what, replaced), (old, new) in _rebound(was[key], now[key]).items():
+            who = [name for name, side in zip((OURS, THEIRS), sides) if (what, replaced) in _rebound(was[key], side.get(key, {}))]
+            names = [" 和 ".join(titles.get(u, u) for u in v.split("、")) if v else "" for v in (old, new)]
+            if names[0] == names[1]:        # 同名的另一份，名字分不出来
+                names = [f"{n}（{u[:8]}）" for n, u in zip(names, (old, new))]
+            result.part_changes.append({"designator": key[2], "side": "both" if len(who) != 1 else who[0], "in": {"SCH_PAGE": "原理图", "PCB": "PCB"}[key[1]],
+                                        "where": sorted({rel for rel, *_ in now[key]}), "what": LIBRARY_KEYS[what], "from": names[0], "to": names[1],
+                                        "replaced": replaced})
+    for row in result.part_changes:
+        part = told.setdefault(row["designator"], {"side": set(), "text": []})
+        part["side"].add(row["side"])
+        text = f"{row['what']} {row['from'] or '（没有写明）'} → {row['to'] or '（没有写明）'}"
+        part["text"] += [text] if text not in part["text"] else []
+    if told:
+        side = lambda s: "两边" if len(s) > 1 or "both" in s else next(iter(s))
+        listed = "；".join(f"{name}（{side(p['side'])}）{'，'.join(p['text'])}" for name, p in list(told.items())[:5])
+        result.notes.append(f"{len(told)} 个器件换了封装、器件或符号：{listed}" + (f"；其余 {len(told) - 5} 个见 JSON 报告的 part_changes" if len(told) > 5 else ""))
+
+
 def _renamed_to(net: str, lives: list, side: int) -> str | None:
     """基线里接在 net 上的焊盘，在 side 那边大多改接到了哪个网络。"""
     if len(lives) < 3:
@@ -706,5 +767,6 @@ def check(result: Result, base: Project, ours: Project, theirs: Project, renumbe
     placement.check_placement(result, ours, theirs)
     find_same_new_nets(result, base, ours, theirs, strict)
     find_same_additions(result, base)
+    find_part_changes(result, base, ours, theirs)
     find_stale_pours(result)
     return result

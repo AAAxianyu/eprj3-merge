@@ -46,6 +46,18 @@ RULE_RANGES = [
 VIEW_FIELDS = {"zIndex"}
 VIEW_TYPES = {"ACTIVE_LAYER", "PREFERENCE", "PRIMITIVE"}
 STAMP_FIELDS = {"client", "version", "updateTime", "updated_at", "modifier_uuid", "ticket", "g_ticket"}
+# 编辑器改到一条记录时会去掉或补上的空字段：写着这个值和没有这个字段是一个意思。
+# 只列实测见过的，按记录类型分开，证据见 docs/format-notes.md
+EMPTY_FIELDS = {
+    "ATTR": {"groupId": "", "strikeout": False},
+    "COMPONENT": {"groupId": "", "specialColor": None, "attrs": {"isSwitchClose": False}},
+    "WIRE": {"groupId": ""},
+    "TEXT": {"groupId": ""},
+    "RECT": {"groupId": "", "text": {**dict.fromkeys(("align", "color", "fillColor", "groupId", "locked", "strikeout", "zIndex")), "rotation": 0, "x": 0, "y": 0}},
+    "STRING": {"specialColor": None},
+    "VIA": {"propagationDelay": 0},
+    "PRIMITIVE": {"transparency": None, "viewMode": None},
+}
 # 编辑器保存时把坐标舍入到 4 位小数，差异不超过这个值视为没有改动
 ROUNDING = 5.1e-5
 
@@ -94,6 +106,7 @@ class Result:
     normalized: dict[str, dict] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     renames: list[dict] = field(default_factory=list)       # 位号、唯一 ID 的改动
+    part_changes: list[dict] = field(default_factory=list)  # 哪些器件换了封装、器件或符号，只提示
     stale_pours: list[str] = field(default_factory=list)    # 需要重铺铜的 PCB 文件
     swept: dict[str, list[str]] = field(default_factory=dict)   # 合并后没人再用、已清理的网络和库文档
     confirm: list[Conflict] = field(default_factory=list)   # 没有拦下、但需要人确认的事
@@ -149,10 +162,22 @@ def same(a: Record | None, b: Record | None) -> bool:
         return False
 
 
+def plain(rec: Record):
+    """记录的内容，去掉等于没有写的空字段。"""
+    return _strip(rec.body, EMPTY_FIELDS.get(rec.type) or {})
+
+
+def _strip(body, empty: dict):
+    if not empty or not isinstance(body, dict):
+        return body
+    out = {k: _strip(v, empty[k]) if k in NESTED and k in empty else v for k, v in body.items()}
+    return {k: v for k, v in out.items() if k in NESTED or k not in empty or v != empty[k]}
+
+
 def change(base: Record | None, side: Record | None) -> str | None:
     """这条记录相对基线变了没有：None 没变，"client" 只是客户端保存时的规范化，"user" 是真的改动。
 
-    规范化只认实测见过的几种：写法不同、坐标舍入、旧工程首次保存时补上显示设置和空网络。
+    规范化只认实测见过的几种：写法不同、坐标舍入、增减空字段、旧工程首次保存时补上显示设置和空网络。
     """
     if same(base, side):
         return "client" if side is not None and base.payload != side.payload else None
@@ -161,7 +186,7 @@ def change(base: Record | None, side: Record | None) -> str | None:
     if base is None:
         return "client" if side.type in VIEW_TYPES or side.id == '["NET",""]' else "user"
     try:
-        return "client" if base.type == side.type and close(base.body, side.body) else "user"
+        return "client" if base.type == side.type and close(plain(base), plain(side)) else "user"
     except FormatError:
         return "user"
 
@@ -179,9 +204,10 @@ def pick(base, ours, theirs):
     return ours, True
 
 
-def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False, pose: bool = False):
+def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False, pose: bool = False, empty: dict = {}):
     """按字段合并三个对象，返回 (结果, [(字段路径, 基线值, ours 值, theirs 值)])。
-    路径的每一级是一组必须一起取舍的键，例如 (("attrs",), ("Name",)) 或 (("x", "y"),)。pose 表示这是器件，摆法算一组。"""
+    路径的每一级是一组必须一起取舍的键，例如 (("attrs",), ("Name",)) 或 (("x", "y"),)。pose 表示这是器件，摆法算一组。
+    empty 是这种记录的空字段，见 EMPTY_FIELDS。"""
     groups = {**GROUP_OF, **dict.fromkeys(POSE, POSE)} if pose else GROUP_OF
     out, clashes, done = {}, [], set()
     for key in [*ours, *(k for k in theirs if k not in ours)]:
@@ -195,11 +221,15 @@ def merge_body(base: dict, ours: dict, theirs: dict, view: bool = False, pose: b
             clashes += [(((key,), *path), *values) for path, *values in inner]
             continue
         if key in NESTED and isinstance(o[0], dict) and isinstance(t[0], dict):
-            value, inner = merge_body(b[0] if isinstance(b[0], dict) else {}, o[0], t[0], view)
+            value, inner = merge_body(b[0] if isinstance(b[0], dict) else {}, o[0], t[0], view, empty=empty.get(key) or {})
             out[key] = value
             clashes += [(((key,), *path), *values) for path, *values in inner]
             continue
         value, clash = pick(b, o, t)
+        if clash and key in empty:          # 有一边只是编辑器增减了空字段，不算改动
+            blank = [v[0] is MISSING or v[0] == empty[key] for v in (b, o, t)]
+            if sum(blank) > 1:
+                value, clash = (t if blank[1] else o), False
         if clash and not view and key not in VIEW_FIELDS:
             clashes.append(((tuple(group),), *(v if len(group) > 1 else v[0] for v in (b, o, t))))
         for k, v in zip(group, value):
@@ -623,7 +653,7 @@ class Merger:
             if clash or o.type != t.type:
                 self.conflict("field", rel, name, "两边改成了不同的内容", _short(b), o.body, t.body, **whole)
             return o if value == o.body else t
-        body, clashes = merge_body(*bodies, view=o.type in VIEW_TYPES, pose=o.type == "COMPONENT")
+        body, clashes = merge_body(*bodies, view=o.type in VIEW_TYPES, pose=o.type == "COMPONENT", empty=EMPTY_FIELDS.get(o.type) or {})
         if clashes and b is None:
             self.conflict("both-added", rel, name, "两边新增了标识相同、内容不同的记录：" + "、".join(path_name(c[0]) for c in clashes),
                           None, *({path_name(c[0]): c[n] for c in clashes} for n in (2, 3)), **whole)

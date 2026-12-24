@@ -249,6 +249,63 @@ class SameAdditions(unittest.TestCase):
         self.assertEqual(note.count("GND"), 3)
 
 
+class PartChanges(unittest.TestCase):
+    """换了或清空了封装、器件、符号的器件：列出位号和前后的名字，只提示。"""
+
+    def merge(self, *steps, base=()):
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        for e, todo in zip(edits, ((), *steps)):
+            for step in (*base, *todo):
+                step(e)
+        projects = [e.project for e in edits]
+        result = check(merge_projects(*projects), *projects)
+        return result, [n for n in result.notes if "换了封装" in n]
+
+    @staticmethod
+    def clear(name, *rels):
+        return lambda e: [e.set(rel, e.attr(rel, name, "Footprint"), value=None) for rel in rels]
+
+    def test_changed_on_one_side(self):
+        result, (note,) = self.merge([cases._swap_footprint], [lambda e: e.value(cases.P1, "R1", "1k")])
+        self.assertEqual(result.conflicts, [])
+        self.assertEqual(note, "1 个器件换了封装、器件或符号：R3（ours）封装 SMD_2P → HDR_1x2")         # 原理图和 PCB 上一样，只说一次
+        self.assertEqual([(c["designator"], c["side"], c["in"], c["what"], c["from"], c["to"], c["replaced"]) for c in result.part_changes],
+                         [("R3", "ours", "PCB", "封装", "SMD_2P", "HDR_1x2", False), ("R3", "ours", "原理图", "封装", "SMD_2P", "HDR_1x2", False)])
+
+    def test_cleared(self):
+        result, (note,) = self.merge([], [self.clear("R3", cases.P2)])
+        self.assertEqual((result.conflicts, note), ([], "1 个器件换了封装、器件或符号：R3（theirs）封装 SMD_2P → （没有写明）"))
+
+    def test_nothing_to_say(self):
+        """没换、空值换成另一种空值、换成不同的已经报了冲突，都不提示。"""
+        self.assertEqual(self.merge([lambda e: e.value(cases.P2, "R3", "2k")], [lambda e: e.move("R1", 640, 720)])[1], [])
+        blank = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value="")
+        self.assertEqual(self.merge([blank], [], base=[self.clear("R3", cases.P2)])[1], [])
+        other = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value="0" * 16)
+        swap = lambda e: e.set(cases.P2, e.attr(cases.P2, "R3", "Footprint"), value=e.attr(cases.PCB, "J1", "Footprint").fields["value"])
+        result, notes = self.merge([swap], [other])
+        self.assertEqual((len(result.conflicts), notes, result.part_changes), (1, [], []))
+
+    def test_replaced_by_a_new_part(self):
+        """编辑器里换器件常常是删掉重放，记录标识变了，按位号对应。"""
+        def replace(e):
+            old, hdr = e.part(cases.PCB, "R3"), e.attr(cases.PCB, "J1", "Footprint").fields["value"]
+            attrs = list(cases.attributes(e.doc(cases.PCB).live())[old.id].values())
+            e.delete(cases.PCB, old, *attrs)
+            new = e.add(cases.PCB, "COMPONENT", old.body)
+            for rec in attrs:
+                e.add(cases.PCB, "ATTR", {**rec.body, "parentId": new, **({"value": hdr} if rec.fields["key"] == "Footprint" else {})})
+        result, (note,) = self.merge([replace], [])
+        self.assertIn("R3（ours）封装 SMD_2P → HDR_1x2", note)
+        self.assertEqual([c["replaced"] for c in result.part_changes], [True])
+
+    def test_a_long_list_is_cut_short(self):
+        every = [self.clear(n, rel) for rel, names in ((cases.P1, ("J1", "C1", "R1", "R2")), (cases.P2, ("R3", "R4"))) for n in names]
+        result, (note,) = self.merge(every, [])
+        self.assertTrue(note.startswith("6 个器件换了") and note.endswith("；其余 1 个见 JSON 报告的 part_changes"), note)
+        self.assertEqual(len(result.part_changes), 6)
+
+
 class Violations(unittest.TestCase):
     def test_pads_are_named_by_part_and_pin(self):
         """DRC 用「器件标识 + 封装里的焊盘标识」指代焊盘，报告要写成人看得懂的位号和引脚。"""

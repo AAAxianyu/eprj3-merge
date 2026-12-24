@@ -40,7 +40,13 @@
 
 ## 两个 Agent 同时改一块板
 
-甲由 Claude Code 做，乙由 Codex 做，各在自己的分支上，同时在编辑器里改同一块板，各自查越界，再由 Claude Code 用 `git_merge` 合并。两人都要改 R3，预计会有一处冲突，由合并的 Agent 按「以指示灯亮度为准」裁决。（实际上乙没有改 R3，冲突没有出现，原因见[结果](results/README.md#两个-agent-同时改一块板)。）任务书和认领范围在 [tasks/parallel.json](tasks/parallel.json)。
+甲由 Claude Code 做，乙由 Codex 做，各在自己的分支上，同时在编辑器里改同一块板，各自查越界，再由 Claude Code 用 `git_merge` 合并。两人都要改 R3，预计会有一处冲突，由合并的 Agent 按「以指示灯亮度为准」裁决。（第一次乙没有改 R3，冲突没有出现，见[结果](results/README.md#两个-agent-同时改一块板)。）任务书和认领范围在 [tasks/parallel.json](tasks/parallel.json)。
+
+**第二次。** 冲突没有出现，原因是任务书写错了：认领里没有写明 R3 两人都能改；还把提高阻值说成「更亮」，方向是反的。错在任务书，不在模型。所以改了任务书，重新登记以后再跑一次，只跑一次，不论结果都收录，单独列出，**不替换第一次**。和第一次不同的有：
+
+- 认领：两人都按位号写明 R3。
+- 任务：甲为了限流把 R3 写成 `10k`，乙为了更亮写成 `470`（原值 1k，阻值越小越亮）。合并的提示词没有变，仍然是「以指示灯亮度为准」，所以该取乙的 `470`。判定里的 `4.7k` 相应换成 `470`，别的条目不变。
+- 工具是 0.6.1，见[登记过几次](#登记过几次)。
 
 改动必须是编辑器存出来的：两个宿主都没有写工程文件的权限；护栏在每次操作之后记下全部文件的哈希；保存时间要落在脚本执行期间。提交由脚本代做，因为 Codex 的沙箱不让写 `.git`，提交的内容就是各自副本里的原样。
 
@@ -61,8 +67,9 @@
 | 2026-12-23 20:35（太平洋时间，下同） | 第一次登记 | | Claude Code 用例 1–7，Codex 用例 1–6 |
 | 2026-12-24 00:12 | 只有 `hosts.py`：Codex 的启动设置，见上 | 护栏被绕过 | Codex 用例 7 |
 | 2026-12-24 00:38 | Skill：先走官方 MCP 服务，改阻值换一个接口。`judge.py`、`run.py`、`cases.json`：加 6r。`judge.py`、`parallel.py`：多查封装没有变，「宿主自己写文件」只算工程里的文件 | Skill 和护栏对不上；原来改阻值的脚本会改动器件的其他属性 | 6r，两个 Agent 同时改一块板 |
+| 2026-12-24 01:59 | `parallel.json`、`parallel.py`：任务书和认领，见上。`hosts.py`：要关掉的别的 MCP 服务改从环境变量读。`judge.py`：在参数里找路径时兼容 Windows 的写法。工具代码换成 0.6.1：改回原样不再误报越界、列出换了封装的器件、多提示一种认领重叠。Skill：注明一个接口标着 beta，汇报时说明封装的提示。`cases.py`：换封装的案例，实测没有用到 | 任务书写错；修实测查出来的问题 | 两个 Agent 同时改一块板，第二次 |
 
-前两次之间，用例、提示词、判定、Skill 和工具代码都没有变，所以 14 次用的是同一份 Skill 和同一套判定。工具代码（`eprj3_merge/`）三次都相同。
+前两次之间，用例、提示词、判定、Skill 和工具代码都没有变，所以 14 次用的是同一份 Skill 和同一套判定。工具代码（`eprj3_merge/`）前三次都相同，第四次是 0.6.1。前面的结果都是用 0.6.0 跑的，没有重跑。
 
 ## 自己跑一遍
 
@@ -71,6 +78,7 @@
 ```bash
 python3 -m venv 工作区/venv && 工作区/venv/bin/pip install .
 export TRIAL_CLAUDE=claude的路径 TRIAL_CODEX=codex的路径
+export TRIAL_CODEX_OFF=名字1,名字2     # Codex 里自己另外配置的 MCP 服务，实测时不接；没有就不写
 python3 trials/run.py --host claude --work 工作区 --tool 工作区/venv/bin/eprj3-merge
 python3 trials/run.py --host codex --work 工作区 --tool 工作区/venv/bin/eprj3-merge
 python3 trials/parallel.py --work 工作区 --tool 工作区/venv/bin/eprj3-merge

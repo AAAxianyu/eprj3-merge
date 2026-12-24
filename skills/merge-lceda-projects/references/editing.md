@@ -92,6 +92,8 @@ if (now !== args.value) throw new Error('没有改成：' + now);
 return {part: args.part, key, value: now};
 ```
 
+`sch_PrimitiveAttribute` 的这几个方法在官方文档里标着 beta，换了客户端版本可能会变。脚本改完会重新读一遍，值不对就报错。
+
 改值不要用 `sch_PrimitiveComponent.modify`：它会把整个器件重写一遍，挪动位号和值的文字、多出几条属性，还可能清空写明的封装。
 
 挪动、旋转器件，或者翻到另一面（PCB）。`args`：`page`、`part`、`to`，`to` 里写要改的几项：`x`、`y`、`rotation`、`layer`（1 顶层，2 底层）

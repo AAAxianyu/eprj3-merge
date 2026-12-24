@@ -204,6 +204,37 @@ class ClientNormalization(unittest.TestCase):
         self.assertEqual(len(live(r)), 2)
         self.assertEqual((r.normalized, r.stats[REL]["ours"]), ({REL: {"ours": 1}}, 0))
 
+    def test_empty_fields_come_and_go(self):
+        """编辑器会去掉或补上空字段：不算改动，遇上另一边真的改了同一个字段也不冲突。"""
+        for kind, field, blank, real in (("ATTR", "groupId", "", "g1"), ("ATTR", "strikeout", False, True), ("WIRE", "groupId", "", "g1"),
+                                         ("VIA", "propagationDelay", 0, 3), ("STRING", "specialColor", None, "#FF0000")):
+            at = {"centerX": 0, "centerY": 0, "x": 1}
+            bare, full = ({**at, **more} for more in ({}, {field: blank}))
+            for old, new in ((bare, full), (full, bare)):
+                with self.subTest(kind=kind, field=field, old=old):
+                    copy = lambda body: pcb(line(kind, "a", body))
+                    r = merge_projects(copy(old), copy(new), copy(old))
+                    self.assertEqual((r.conflicts, r.stats[REL]["ours"], r.normalized), ([], 0, {REL: {"ours": 1}}))
+                    r = merge_projects(copy(old), copy(new), copy({**at, field: real}))
+                    self.assertEqual((r.conflicts, live(r)["a"].body[field]), ([], real))
+                    r = merge_projects(copy(old), copy({**new, "x": 2}), copy({**at, field: real}))     # 还改了别的，两边都留下
+                    self.assertEqual((r.conflicts, live(r)["a"].body), ([], {**at, "x": 2, field: real}))
+
+    def test_only_the_listed_empty_fields(self):
+        """没有列出来的字段、不是空的值、别的记录类型，照旧算改动。"""
+        for kind, old, new in (("ATTR", {"x": 1, "value": ""}, {"x": 1}), ("ATTR", {"x": 1, "groupId": "g"}, {"x": 1}), ("LINE", {"x": 1, "groupId": ""}, {"x": 1}),
+                               ("ATTR", {"x": 1}, {"x": 1, "strikeout": True}), ("COMPONENT", {"x": 1, "attrs": {"isSwitchClose": True}}, {"x": 1, "attrs": {}})):
+            with self.subTest(kind=kind, old=old, new=new):
+                r = merge_projects(*(pcb(line(kind, "a", b)) for b in (old, new, old)))
+                self.assertEqual((r.stats[REL]["ours"], r.normalized), (1, {}))
+        r = merge_projects(*(pcb(line("ATTR", "a", {"x": 1, "groupId": g})) for g in ("", "g1", "g2")))
+        self.assertEqual(len(r.conflicts), 1)
+
+    def test_empty_fields_inside_a_nested_object(self):
+        copy = lambda **attrs: pcb(line("COMPONENT", "a", {"x": 1, "attrs": attrs}))
+        r = merge_projects(copy(Name="1k"), copy(Name="1k", isSwitchClose=False), copy(Name="2k"))
+        self.assertEqual((r.conflicts, r.stats[REL]["ours"], live(r)["a"].body["attrs"]["Name"]), ([], 0, "2k"))
+
     def test_escaping_is_not_a_change(self):
         base = project(doc("PCB", "p1", '{"type":"STRING","ticket":2,"id":"s"}||{"text":"\\u4e2d"}'))
         side = project(doc("PCB", "p1", '{"type":"STRING","ticket":2,"id":"s"}||{"text":"中"}'))

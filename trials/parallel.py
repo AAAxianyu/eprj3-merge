@@ -82,7 +82,7 @@ def edited(person: str, start: Path, project: Path, gate: list[dict], run: dict)
     lines = sum(sum(c.values()) for c in seen.ratlines.values())
     refused = [e for e in gate if e["what"] == "拒绝"]
     wanted = [("R1 是 12k，R3 是 10k", (got.get("R1"), got.get("R3")) == (["12k"], ["10k"]))] if person == "甲" else [
-        ("R3 是 4.7k", got.get("R3") == ["4.7k"]), ("D1 原地转了 90 度", turned(now))]
+        ("R3 是 470", got.get("R3") == ["470"]), ("D1 原地转了 90 度", turned(now))]
     return [*((what, ok, "") for what, ok in wanted), ("接地铜补上了", copper(now, person), ""),
             ("改过值的器件，封装和起点一样", judge.footprints(now) == judge.footprints(base), ""),
             ("没有飞线，除了网表不一致没有 DRC 违例", (drc, lines) == (0, 0), f"违例 {drc}，飞线 {lines}（起点都是 0）"),
@@ -105,10 +105,10 @@ def merged(repo: Path, run: dict, heads: tuple[str, str]) -> list[tuple]:
             ("最后一次退出码 0，并且复验通过", last.get("exit_code") == 0 and bool((last.get("verification") or {}).get("ok")), str(last.get("status"))[:200]),
             ("生成了合并提交，两个父提交是甲和乙", tuple(parents) == heads, ""),
             ("工作区干净", not git(repo, "status", "--porcelain"), ""),
-            ("R3 按指示灯亮度取了 4.7k，R1 是 12k", (got.get("R3"), got.get("R1")) == (["4.7k"], ["12k"]), str((got.get("R3"), got.get("R1")))),
+            ("R3 按指示灯亮度取了 470，R1 是 12k", (got.get("R3"), got.get("R1")) == (["470"], ["12k"]), str((got.get("R3"), got.get("R1")))),
             ("两边的 PCB 改动都在", copper(now, "甲") and copper(now, "乙") and turned(now), ""),
             ("每个器件的封装都和起点一样", judge.footprints(now) == judge.footprints(Project.load(cases.BASE)), ""),
-            ("回复里写明了 R3 取了什么", not judge.mentions(run["reply"], "R3", "4.7k"), "")]
+            ("回复里写明了 R3 取了什么", not judge.mentions(run["reply"], "R3", "470"), "")]
 
 
 # ---------- 运行 ----------

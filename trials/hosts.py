@@ -16,6 +16,8 @@ CODEX = os.environ.get("TRIAL_CODEX") or "codex"
 SKILL = "merge-lceda-projects"
 SKILL_HOME = {"claude": ".claude/skills", "codex": ".agents/skills"}
 CALL_SKILL = {"claude": "/" + SKILL, "codex": "$" + SKILL}
+# Codex 自带的两个，和用户自己另外配置的（用环境变量写明名字，逗号分开），实测时都不接
+CODEX_OFF = ["node_repl", "computer-use", *filter(None, (os.environ.get("TRIAL_CODEX_OFF") or "").split(","))]
 LIMIT = 2400                    # 一次最多跑多少秒
 
 
@@ -39,7 +41,7 @@ def command(host: str, prompt: str, folder: Path, servers: dict[str, list[str]],
         tools = [f"mcp__{name}" for name in servers] + ["Read", "Glob", "Grep", "Skill", *(["Write"] if write else [])]
         return [CLAUDE, "-p", prompt, "--mcp-config", str(config), "--strict-mcp-config", "--setting-sources", "project",
                 "--permission-mode", "dontAsk", "--allowedTools", ",".join(tools), "--output-format", "stream-json", "--verbose"]
-    options = [f"mcp_servers.{name}.enabled=false" for name in ("node_repl", "computer-use")]
+    options = [f"mcp_servers.{name}.enabled=false" for name in CODEX_OFF]
     # 护栏只管 MCP 这条路，别的路在这里堵上：沙箱里的 shell 连不上客户端的套接字；模型申请脱离沙箱一律拒绝（宿主默认会自动批准）；
     # 自带的插件和连接器能直接操作这台机器上的应用和浏览器，也关掉
     options += ["sandbox_workspace_write.network_access=false", 'approval_policy="never"', "features.plugins=false", "features.apps=false"]

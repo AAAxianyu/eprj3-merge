@@ -126,6 +126,20 @@ class Divisions(unittest.TestCase):
                 e.set(PCB, poured, pourFill=[])
         self.assertEqual(found("甲", edit(quiet), BY_AREA), [])
 
+    def test_a_value_changed_and_changed_back(self):
+        """编辑器改到一条属性时会去掉空的 groupId、补上 strikeout，值改回去就不算改过；值不一样仍然算。"""
+        def back(value):
+            def steps(e):
+                old = e.attr(P2, "R3", "Name")
+                doc = e.doc(P2)
+                body = {k: v for k, v in old.body.items() if k != "groupId"} | {"value": value, "strikeout": False, "zIndex": 99}
+                doc.records[doc.records.index(old)] = old.replace(body=body)
+            return steps
+        old = cases.Edit("base").attr(P2, "R3", "Name")
+        self.assertEqual(old.fields["groupId"], "")
+        self.assertEqual(found("甲", edit(back(old.fields["value"])), BY_PART), [])
+        self.assertEqual(names(found("甲", edit(back("10k")), BY_PART)), ["器件 R3"])
+
     def test_shared_library(self):
         """改了共用的库文档：自己有器件在用就算自己的，另外提示还有谁在用。"""
         def change_footprint(e):
@@ -204,6 +218,18 @@ class Files(unittest.TestCase):
         text = "\n".join(notes)
         for part in ("重叠的图页或 PCB 01_输入", "重叠的区域，在 PCB1", "重叠的器件 R3", "没有这页"):
             self.assertIn(part, text)
+
+    def test_a_part_claimed_inside_someone_elses_page(self):
+        """一人按位号、另一人按图页或区域认领了同一个器件，也提示；只提示，两个人改都不算越界。三个人时两两都比。"""
+        base, side = cases.Edit("base").project, edit(lambda e: e.value(P2, "R3", "2k"))
+        people = {"甲": {"pages": ["01_输入"], "parts": ["R3"]}, "乙": {"pages": ["02_指示与输出"]}, "丙": {"areas": BY_AREA["乙"]["areas"], "parts": ["D1"]}}
+        bad, notes = claims.check(base, {"ours": (side, "甲")}, json.dumps(people).encode())
+        self.assertEqual((bad, found("乙", side, people)), ([], []))
+        self.assertEqual(sorted(notes), sorted([
+            "甲 按位号认领的 R3 也在 乙 认领的 02_指示与输出里，两个人都可以改",
+            "甲 按位号认领的 R3 也在 丙 认领的 PCB1 的区域里，两个人都可以改",
+            "丙 按位号认领的 D1 也在 乙 认领的 02_指示与输出里，两个人都可以改"]))
+        self.assertEqual(claims.check(base, {"ours": (side, "乙")}, json.dumps(BY_PART).encode())[1], [])     # 都按位号分，没有重叠
 
     def test_shapes(self):
         rec = lambda kind, **f: Record.new(kind, "a", 1, f)

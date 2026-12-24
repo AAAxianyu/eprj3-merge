@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Callable
 
-from .merge import MAIN_DOCS, OURS, STAMP_FIELDS, THEIRS, VIEW_FIELDS, VIEW_TYPES, Conflict, attributes, change, close, label, owner_id
+from .merge import MAIN_DOCS, OURS, STAMP_FIELDS, THEIRS, VIEW_FIELDS, VIEW_TYPES, Conflict, attributes, change, close, label, owner_id, plain
 from .project import Project
 from .records import Document, FormatError, Record, dumps
 from .semantics import LIBRARY_KEYS, Part, pads, parts, pins
@@ -344,7 +344,7 @@ def _matters(old: Record | None, new: Record | None) -> bool:
     if old is None or new is None:
         return True
     try:
-        a, b = ({k: v for k, v in r.body.items() if k not in VIEW_FIELDS} for r in (old, new))
+        a, b = ({k: v for k, v in plain(r).items() if k not in VIEW_FIELDS} for r in (old, new))
     except (FormatError, AttributeError):
         return True
     for body in (a, b):
@@ -614,7 +614,7 @@ def judge(claims: dict[str, Claim], name: str, base: View, side: View, number: i
 
 
 def overlaps(claims: dict[str, Claim], base: View) -> list[str]:
-    """几个人的认领互相重叠的地方。重叠不算错，两个人都可以改，但多半是写漏了。"""
+    """几个人的认领互相重叠的地方。重叠不算错，两个人都可以改，但多半是写漏了，所以只提示。"""
     court = Judge(claims, base, base)
     out, names = [], list(claims)
     for n, a in enumerate(names):
@@ -626,6 +626,18 @@ def overlaps(claims: dict[str, Claim], base: View) -> list[str]:
             for what, found in (("图页或 PCB", pages), ("区域，在", areas), ("器件", both)):
                 if found:
                     out.append(f"{a} 和 {b} 的认领有重叠的{what} {'、'.join(dict.fromkeys(found))}")
+            for one, other in ((a, b), (b, a)):         # 一人按位号、另一人按图页或区域认领了同一个器件
+                shared = defaultdict(list)
+                for (key, rid), part in base.parts.items():
+                    if part.designator and claims[one].names(part.designator) and not claims[other].names(part.designator):
+                        if key in court.pages[other]:
+                            shared[base.titles[key]].append(part.designator)
+                        elif court.boxes[other][key] and outside(base.anchor(key, rid), court.boxes[other][key]) is None:
+                            shared[f"{base.titles[key]} 的区域"].append(part.designator)
+                for where, found in shared.items():
+                    found = sorted(set(found))
+                    out.append(f"{one} 按位号认领的 {'、'.join(found[:8])}" + (f" 等 {len(found)} 个" if len(found) > 8 else "")
+                               + f" 也在 {other} 认领的 {where}里，两个人都可以改")
     missing = {name: [w for w in [*c.pages, *(w for w, _ in c.areas)] if not base.find(w)] for name, c in claims.items()}
     out += [f"{name} 认领的 {'、'.join(dict.fromkeys(what))} 在基线里找不到，可能写错了，也可能还没有建" for name, what in missing.items() if what]
     return out

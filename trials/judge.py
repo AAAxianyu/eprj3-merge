@@ -77,8 +77,9 @@ def saved_by_the_editor(start: Path, project: Path, gate: list[dict], run: dict)
             if doc.doc_type in ("PCB", "SCH_PAGE"):
                 at = float(doc.head.body.get("updateTime") or 0)
                 stamps.append((rel, inside(at), abs(at - float(entries[doc.uuid].get("updateTime") or 0)) < 5000))
+    here = json.dumps(str(project), ensure_ascii=False)[1:-1]       # 参数转成 JSON 以后，Windows 路径里的反斜杠是两个
     own = [c for c in run["calls"] if c["server"] is None and c["tool"] in ("Write", "Edit", "MultiEdit", "NotebookEdit", "file_change")
-           and str(project) in json.dumps(c["arguments"], ensure_ascii=False)]
+           and here in json.dumps(c["arguments"], ensure_ascii=False)]
     return [("第一次打开之前和起点一样，最后一次操作之后没有再变", bool(snaps) and snaps[0] == files(start) and snaps[-1] == files(project), f"{len(snaps)} 次快照"),
             ("改过的每份文档，保存时间都落在脚本执行期间，并且和工程索引一致", bool(stamps) and all(a and b for _, a, b in stamps), str(stamps)),
             ("宿主没有用自己的工具写工程里的文件", not own, str([c["arguments"] for c in own])[:300])]

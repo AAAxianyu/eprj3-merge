@@ -353,6 +353,8 @@ def _swap_footprint(e: Edit):
     footprint = e.attr(PCB, "J1", "Footprint").fields["value"]
     for rel in (P2, PCB):
         e.set(rel, e.attr(rel, "R3", "Footprint"), value=footprint)
+    part = e.part(P2, "R3")         # 图页上的器件留着空的 FootprintName 时，编辑器不认写明的封装
+    e.set(P2, part, attrs={k: v for k, v in part.fields["attrs"].items() if k != "FootprintName"})
     e.track("MID", 820, 700, 850, 750)
     e.track("LED_A", 880, 700, 850, 650)
 

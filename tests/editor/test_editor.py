@@ -18,6 +18,7 @@ from test_git import GitCase                                    # noqa: E402
 from test_mcp import MODERN, Client                             # noqa: E402
 from test_skill import scripts                                  # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
+from eprj3_merge import claims                                  # noqa: E402
 from eprj3_merge.claims import CLAIMS                           # noqa: E402
 from eprj3_merge.merge import merge_projects                    # noqa: E402
 from eprj3_merge.observe import LIST, observe                   # noqa: E402
@@ -378,6 +379,32 @@ class Editor(CommandCase):
                 changed = {rid: {k for k in {*before.get(rid, {}), *after.get(rid, {})} if before.get(rid, {}).get(k) != after.get(rid, {}).get(k)}
                            for rid in {*before, *after} if before.get(rid) != after.get(rid)}
                 self.assertEqual(changed, {start.attr(cases.P2, part, key).id: {"value"}})
+
+    def test_a_value_changed_back_in_the_editor_is_no_trespass(self):
+        """改了别人的器件，自查报越界；在编辑器里改回原值再查，就不报了。编辑器会顺手增减空字段，不能算成改动。"""
+        base, copy = cases.Edit("起点"), self.root / "甲的副本"
+        base.project.save(copy)
+        people = json.dumps({"甲": {"pages": ["01_输入"]}, "乙": {"parts": ["R3"]}}).encode()
+        for value, bad in (("10k", ["器件 R3"]), (base.attr(cases.P2, "R3", "Name").fields["value"], [])):
+            with self.subTest(value=value), eda.session(next(copy.glob("*.eprj3"))) as session:
+                session.run(scripts()["改一个器件的值"], {"page": base.doc(cases.P2).uuid, "part": "R3", "value": value})
+                found = claims.check(base.project, {"甲": (Project.load(copy), "甲")}, people)[0]
+                self.assertEqual([c.what for c in found], bad)
+        self.assertNotEqual(snapshot(copy), base.project.files(), "编辑器应该留下了痕迹")
+
+    def test_a_cleared_footprint_only_shows_up_as_a_notice(self):
+        """写明的封装和器件默认的不同，一边清空了它：原理图上的封装真的变了，复验五项都看不出来，只有合并时的提示写着。"""
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        for e in edits:
+            cases._swap_footprint(e)
+        edits[1].set(cases.P2, edits[1].attr(cases.P2, "R3", "Footprint"), value=None)
+        edits[2].value(cases.P2, "R4", "1k")
+        copies = [e.project for e in edits]
+        result, _ = settle(*copies)
+        self.assertTrue(verify(*copies, result).ok)
+        self.assertIn("1 个器件换了封装、器件或符号：R3（ours）封装 HDR_1x2 → （没有写明）", result.notes)
+        used = lambda project: {p["Designator"]: p["FootprintName"] for props in observe(project, set()).props.values() for p in props.values() if "Default" == p.get("PCB Layer")}
+        self.assertEqual([used(p).get("R3") for p in (copies[0], result.project)], ["HDR_1x2", "SMD_2P"])
 
     def test_cancelled_call_closes_its_sessions(self):
         """复验中途取消：不写出结果，自己打开的客户端会话都关掉。"""

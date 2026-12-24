@@ -84,6 +84,7 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "conflicts": [_conflict(c) for c in result.conflicts],
         "swept": result.swept,
         "renames": result.renames,
+        "part_changes": result.part_changes,
         "renumber_command": (_command([*argv, "--renumber"])
                              if any(c.kind == "designator" for c in result.conflicts) else None),
         "repoured": result.stale_pours,
