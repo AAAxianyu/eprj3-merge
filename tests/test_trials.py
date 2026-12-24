@@ -322,6 +322,23 @@ class Logs(unittest.TestCase):
 
 
 
+class Launching(unittest.TestCase):
+    def test_codex_cannot_go_around_the_gate(self):
+        """转发层只管 MCP：脱离沙箱的申请、能操作本机应用的插件，要在启动参数里关掉。"""
+        for write in (True, False):
+            with self.subTest(write=write):
+                argv = hosts.command("codex", "提示词", Path("目录"), {"eprj3-merge": ["工具", "mcp"]}, write=write)
+                given = {argv[i + 1] for i, word in enumerate(argv) if word == "-c"}
+                self.assertLessEqual({'approval_policy="never"', "sandbox_workspace_write.network_access=false", "features.plugins=false", "features.apps=false"}, given)
+                self.assertEqual(argv[argv.index("-s") + 1], "workspace-write" if write else "read-only")
+
+    def test_claude_code_only_gets_listed_tools(self):
+        with tempfile.TemporaryDirectory() as temp:
+            argv = hosts.command("claude", "提示词", Path(temp) / "work", {"eprj3-merge": ["工具", "mcp"]}, write=False)
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(set(argv[argv.index("--allowedTools") + 1].split(",")), {"mcp__eprj3-merge", "Read", "Glob", "Grep", "Skill"})
+
+
 class Publishing(unittest.TestCase):
     def test_nothing_personal_is_left_and_tool_results_stay(self):
         with tempfile.TemporaryDirectory() as tmp:

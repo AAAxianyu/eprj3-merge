@@ -40,7 +40,9 @@ def command(host: str, prompt: str, folder: Path, servers: dict[str, list[str]],
         return [CLAUDE, "-p", prompt, "--mcp-config", str(config), "--strict-mcp-config", "--setting-sources", "project",
                 "--permission-mode", "dontAsk", "--allowedTools", ",".join(tools), "--output-format", "stream-json", "--verbose"]
     options = [f"mcp_servers.{name}.enabled=false" for name in ("node_repl", "computer-use")]
-    options.append("sandbox_workspace_write.network_access=false")     # 沙箱里的 shell 连不上客户端的套接字
+    # 护栏只管 MCP 这条路，别的路在这里堵上：沙箱里的 shell 连不上客户端的套接字；模型申请脱离沙箱一律拒绝（宿主默认会自动批准）；
+    # 自带的插件和连接器能直接操作这台机器上的应用和浏览器，也关掉
+    options += ["sandbox_workspace_write.network_access=false", 'approval_policy="never"', "features.plugins=false", "features.apps=false"]
     for name, argv in servers.items():
         options += [f"mcp_servers.{name}.command={json.dumps(argv[0])}", f"mcp_servers.{name}.args={json.dumps(argv[1:], ensure_ascii=False)}",
                     f"mcp_servers.{name}.required=true", f"mcp_servers.{name}.startup_timeout_sec=60", f"mcp_servers.{name}.tool_timeout_sec=1800",
