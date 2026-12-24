@@ -264,6 +264,7 @@ class Server:
                             "progressToken": token, "progress": count, "message": re.sub(r"^\[ *[\d.]+ 秒\] ", "", said[-1])}})
                 code = process.wait()
                 reader.join()
+                process.stdout.close(), process.stderr.close()
             if not file.exists():           # 没有报告：输入有误，或者没有要合并的
                 return {"tool_version": __version__, "status": "\n".join(said[-20:] if code else [*spoken]).strip() or f"没有完成，退出码 {code}", "exit_code": code}
             if given.get("report"):
@@ -286,6 +287,7 @@ def serve() -> int:
     target, sys.stdout = sys.stdout.buffer, sys.stderr
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, signal.default_int_handler)    # 从后台脚本里启动时它是被忽略的，子进程会继承，取消就不起作用
     try:
         Server(sys.stdin.buffer, target).serve()
     except KeyboardInterrupt:

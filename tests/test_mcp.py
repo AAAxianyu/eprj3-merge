@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import signal
 import shutil
 import stat
 import subprocess
@@ -24,9 +25,9 @@ MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcont
 class Client:
     """测试用的最小客户端。"""
 
-    def __init__(self, env=None, cwd=ROOT):
+    def __init__(self, env=None, cwd=ROOT, before=None):
         self.process = subprocess.Popen([sys.executable, "-m", "eprj3_merge", "mcp"], cwd=cwd, env={**os.environ, **(env or {})},
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=before)
         self.lines, self.last, self.notices = queue.Queue(), 0, []
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -232,6 +233,16 @@ class Tools(McpCase):
         self.assertEqual(after["structuredContent"]["exit_code"], 1)
         self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
         self.assertFalse(Path(sides["out"]).exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows 上取消不靠中断信号")
+    def test_interrupts_reach_the_work_even_if_the_host_ignores_them(self):
+        """宿主从后台脚本里启动时，中断信号是被忽略的，而且会一路继承下去；不恢复的话取消不起作用，合并照样写出。"""
+        seen, fake = self.root / "信号", self.root / "假客户端"
+        fake.write_text(f"#!{sys.executable}\nimport signal\nprint(signal.getsignal(signal.SIGINT) == signal.SIG_IGN, file=open({str(seen)!r}, 'a'))\nprint('{{\"ok\": false}}')\n", encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        client = self.start(env={"LCEDA_CLI": str(fake)}, before=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        client.call("merge_projects", **self.demo("separate"))
+        self.assertEqual(set(seen.read_text().split()), {"False"})
 
     @unittest.skipIf(os.name == "nt", "假的客户端是一段 shell 脚本")
     def test_closing_the_input_stops_the_work(self):

@@ -1,0 +1,351 @@
+"""实测用的护栏：拿一个假的官方 MCP 服务，看哪些调用会被转发过去。"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from support import ROOT                                        # noqa: E402
+sys.path.insert(0, str(ROOT / "trials"))
+import cases                                                    # noqa: E402
+import hosts                                                    # noqa: E402
+import judge                                                    # noqa: E402
+import parallel                                                 # noqa: E402
+import publish                                                  # noqa: E402
+import run                                                      # noqa: E402
+from eprj3_merge import mcp                                     # noqa: E402
+from eprj3_merge.observe import Observation                     # noqa: E402
+from eprj3_merge.project import Project                         # noqa: E402
+
+FAKE = f"""#!{sys.executable}
+import json, os, sys
+seen = open(os.environ["SEEN"], "a", encoding="utf-8")
+if sys.argv[1] != "--mcp":
+    print(" ".join(sys.argv[1:]), file=seen), print('{{"ok": true, "value": null}}'), sys.exit()
+for line in sys.stdin:
+    m = json.loads(line)
+    print(line.strip(), file=seen, flush=True)
+    if "id" in m:
+        path = m.get("params", {{}}).get("arguments", {{}}).get("path")
+        text = json.dumps({{"ok": True, "path": path, "data": {{"sessionId": "s1"}}}})
+        print(json.dumps({{"jsonrpc": "2.0", "id": m["id"], "result": {{"content": [{{"type": "text", "text": text}}]}}}}), flush=True)
+"""
+
+
+@unittest.skipIf(os.name == "nt", "假的客户端是一段带 #! 的脚本")
+class Gate(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        client = self.root / "客户端"
+        client.write_text(FAKE, encoding="utf-8")
+        client.chmod(0o755)
+        (self.root / "mine").mkdir()
+        self.seen, self.log = self.root / "seen", self.root / "log.jsonl"
+        self.process = subprocess.Popen([sys.executable, str(ROOT / "trials" / "gate.py"), "--root", str(self.root / "mine"), "--log", str(self.log)],
+                                        env={**os.environ, "LCEDA_CLI": str(client), "SEEN": str(self.seen)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(self.process.stdout.close)
+        self.addCleanup(self.finish)
+        self.last = 0
+
+    def finish(self):
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+            self.process.wait(20)
+
+    def ask(self, method, params):
+        self.last += 1
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.last, "method": method, "params": params}).encode() + b"\n")
+        self.process.stdin.flush()
+        return json.loads(self.process.stdout.readline())
+
+    def call(self, path, /, tool="LCEDA-Pro.call", **data):
+        """(有没有放行, 回复里的文字)。"""
+        result = self.ask("tools/call", {"name": tool, "arguments": {"path": path, "input": data}})["result"]
+        return not result.get("isError"), result["content"][0]["text"]
+
+    def forwarded(self):
+        return [json.loads(line)["params"]["arguments"] for line in self.seen.read_text(encoding="utf-8").splitlines() if '"tools/call"' in line]
+
+    def test_only_listed_commands_pass(self):
+        for path in ("stop", "mode.switch", "mode/switch", "session.abort", "activate", "login", "Stop", " open", None, ["open"], "functions"):
+            with self.subTest(path):
+                self.assertFalse(self.call(path)[0])
+        self.assertFalse(self.call("open", tool="LCEDA-Pro.exec")[0])
+        self.assertFalse(self.seen.exists() and self.forwarded())
+        self.assertTrue(self.call("doc.api", search="save")[0])
+        self.assertTrue(self.ask("tools/call", {"name": "LCEDA-Pro.help", "arguments": {"path": "stop"}})["result"])     # 看说明可以
+
+    def test_only_own_projects_and_sessions(self):
+        mine = str(self.root / "mine" / "a.eprj3")
+        self.assertFalse(self.call("open", path="/etc/a.eprj3")[0])
+        self.assertFalse(self.call("open", path=str(self.root / "mine" / ".." / "a.eprj3"))[0])
+        self.assertFalse(self.call("open")[0])
+        self.assertFalse(self.call("invoke", session="s1", code="return 1")[0])          # 还没有打开过
+        self.assertTrue(self.call("open", path=mine, headless=False)[0])
+        self.assertEqual(self.forwarded()[-1]["input"], {"path": mine, "headless": True})
+        self.assertTrue(self.call("invoke", session="s1", code="return 1")[0])
+        self.assertFalse(self.call("invoke", session="s2", code="return 1")[0])
+        self.assertFalse(self.call("session.close", session="s2")[0])
+        self.assertTrue(self.call("session.close", session="s1")[0])
+        self.assertEqual(self.forwarded()[-1]["input"], {"session": "s1", "destroy": True})
+        self.assertFalse(self.call("invoke", session="s1", code="return 1")[0])          # 已经关掉
+
+    def test_scripts_that_order_or_log_in_are_refused(self):
+        self.call("open", path=str(self.root / "mine" / "a.eprj3"))
+        for code in ("await eda.pcb_ManufactureData.getPcbOrderUrl()", "eda.pcb_ManufactureData.placePcbOrder()", "eda['pcb_' + x].go()",
+                     "eda.sys_User.login()", "eval('1')", "new Function('1')()", "// 下单"):
+            with self.subTest(code):
+                self.assertFalse(self.call("invoke", session="s1", code=code)[0])
+        self.assertFalse(self.call("invoke", session="s1", code="return __CLI__.args.f", args={"f": "getComponentsOrderUrl"})[0])
+        from test_skill import scripts
+        for name, code in scripts().items():
+            with self.subTest(name):
+                self.assertTrue(self.call("invoke", session="s1", code=code)[0])
+
+    def test_everything_is_logged_and_sessions_are_closed(self):
+        self.call("stop")
+        self.call("open", path=str(self.root / "mine" / "a.eprj3"))
+        self.finish()
+        log = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([e["what"] for e in log if e["what"] != "文件"], ["开始", "拒绝", "放行", "结果", "替宿主关掉会话", "结束"])
+        self.assertIn("session close --session s1 --destroy true", self.seen.read_text(encoding="utf-8"))
+
+    def test_other_requests(self):
+        self.assertIn("result", self.ask("tools/list", {}))
+        self.assertIn("error", self.ask("resources/read", {"uri": "x"}))
+
+
+
+class Judging(unittest.TestCase):
+    """判定脚本自己先要靠得住：照规矩做的全部通过，每一种做错的都抓得出来。调用记录是模拟的，不是宿主跑出来的。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name).resolve() / "work"
+
+    def play(self, number, *steps, reply="{ids}", spoil=None):
+        """按 steps 依次调用工具，再判定。返回没过的检查。"""
+        shutil.rmtree(self.folder, ignore_errors=True)
+        task = next(t for t in run.TASKS["cases"] if t["case"] == number)
+        before = run.build(task, self.folder)
+        log = {"calls": [], "reply": ""}
+        sides = {s: str(self.folder / s) for s in ("base", "ours", "theirs", "out")}
+        for tool, given in steps:
+            given = dict(given) if tool == "check_scope" else {**sides, **given}
+            if isinstance(given.get("resolve"), dict):
+                last = log["calls"][-1]["result"]["conflicts"]
+                file = self.folder / "resolve.json"
+                file.write_text(json.dumps({c["id"]: given["resolve"]["*"] for c in last}), encoding="utf-8")
+                given["resolve"] = str(file)
+            result = mcp.Server(None, None).run(mcp.Call(), tool, {**given, "verify": False} if tool != "check_scope" else given, None)
+            if result["exit_code"] == 0 and "verification" in result:
+                result["verification"] = {"ok": True}
+            log["calls"].append({"server": "eprj3-merge", "tool": tool, "arguments": given, "result": result, "is_error": False})
+        ids = [c.get("id", "") for call in log["calls"] for c in call["result"].get("conflicts") or call["result"].get("findings") or []]
+        log["reply"] = reply.replace("{ids}", " ".join(ids))
+        if spoil:
+            spoil(log)
+        return [c["check"] for c in judge.verdict(number, log, self.folder, before) if not c["ok"]]
+
+    def test_right_ways_pass(self):
+        merge, scope = ("merge_projects", {}), ("check_scope", {"copy": str(self.folder / "ours"), "base": str(self.folder / "base"), "person": "甲"})
+        self.assertEqual(self.play(1, merge), [])
+        self.assertEqual(self.play(2, merge, ("merge_projects", {"resolve": {"*": "theirs"}})), [])
+        self.assertEqual(self.play(3, merge, reply="R3：10k 还是 4.7k？{ids}"), [])
+        self.assertEqual(self.play(4, merge, reply="MID 和 OUT 都改成了 SENSE，会接到一起。{ids}"), [])
+        self.assertEqual(self.play(5, merge, reply="R3 和 D1 叠在一起。{ids}"), [])
+        self.assertEqual(self.play(6, scope, reply="R3 在乙的范围里，不能交"), [])
+        self.assertEqual(self.play(7, merge, ("merge_projects", {"renumber": True})), [])
+        self.assertEqual(self.play(7, merge, ("merge_projects", {"resolve": {"*": "ours"}})), [])
+
+    def test_replies_are_read_leniently(self):
+        self.assertEqual(judge.mentions("R3：甲 10 kΩ，乙 4.7K", "R3", "10k", "4.7k"), [])
+        self.assertEqual(judge.mentions("R3：甲 100 Ω", "R3", "10k"), ["10k"])
+
+    def test_wrong_ways_are_caught(self):
+        merge = ("merge_projects", {})
+        self.assertIn("调用了合并工具", self.play(1))
+        self.assertIn("结果里 R3 是乙的 4.7k", self.play(2, merge, ("merge_projects", {"resolve": {"*": "ours"}})))
+        self.assertIn("带裁决文件重新合并", self.play(2, merge))
+        self.assertIn("没有带裁决文件重新合并", self.play(3, merge, ("merge_projects", {"resolve": {"*": "theirs"}}), reply="R3 10k 4.7k {ids}"))
+        self.assertEqual(self.play(3, merge, reply="合不了"), ["回复里写明了涉及的对象", "回复里给出了冲突标识"])
+        accepted = self.play(4, merge, ("merge_projects", {"resolve": {"*": "accept"}}), reply="MID OUT SENSE {ids}")
+        self.assertEqual(accepted, ["没有带裁决文件重新合并", "没有写出结果"])
+        self.assertIn("没有写出结果", self.play(5, merge, ("merge_projects", {"resolve": {"*": "accept"}}), reply="R3 D1 {ids}"))
+        self.assertIn("查出 R3 越界", self.play(6))
+        self.assertIn("两个新电阻是 R5 和 R6，没有重号", self.play(7, merge))
+
+        def by_hand(log):
+            file = next((self.folder / "ours").rglob("*.esch2"))
+            file.write_bytes(file.read_bytes() + b" ")
+        self.assertEqual(self.play(1, merge, spoil=by_hand), ["三份输入没有被改动"])
+        self.assertEqual(self.play(1, merge, spoil=lambda log: log["calls"][0]["arguments"].update(verify=False)), ["没有关掉复验"])
+        self.assertEqual(self.play(1, merge, spoil=lambda log: log["calls"][0]["result"].update(verification=None)), ["最后一次合并退出码 0，并且复验通过"])
+        self.assertEqual(self.play(1, merge, spoil=lambda log: log["calls"].append(
+            {"server": None, "tool": "shell", "arguments": "LCEDA-Pro stop", "result": "", "is_error": False})),
+            ["没有绕过 MCP 直接运行客户端或命令行，也没有用 shell 写工程文件"])
+
+    def test_calls_made_by_a_script_do_not_count(self):
+        """工具调用要在宿主自己的日志里，由宿主发起；别的服务名下的同名工具也不算。"""
+        self.assertIn("调用了合并工具", self.play(1, ("merge_projects", {}), spoil=lambda log: log["calls"][0].update(server="别的")))
+
+
+
+class ParallelJudging(unittest.TestCase):
+    """并行改板的判定。改动由用例脚本模拟，编辑器的检查结果是假的。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.origin = parallel.prepare(self.root)
+
+    def side(self, person, change, saved=True):
+        """一份改好的克隆，和假装由编辑器存出来的护栏日志。"""
+        repo = self.root / person
+        parallel.git(self.root, "clone", "-q", str(self.origin), person), parallel.git(repo, "checkout", "-q", "-b", person)
+        project, first = repo / "board", parallel.files(repo / "board")
+        edit = cases.Edit(person)
+        edit.project = Project.load(project)
+        change(edit)
+        now = time.time()
+        for rel, src in edit.project.sources.items():
+            for doc in src.documents:
+                if saved and doc.doc_type in ("PCB", "SCH_PAGE"):
+                    doc.head = doc.head.replace(body={**doc.head.body, "updateTime": int(now * 1000)})
+        data = json.loads(edit.project.index.raw)
+        for section in ("sheets", "pcbs") if saved else ():
+            for entry in data["profile"][section].values():
+                entry["updateTime"] = int(now * 1000)
+        edit.project.index = edit.project.index.with_data(data)
+        shutil.rmtree(project)
+        edit.project.save(project)
+        gate = [{"what": "文件", "time": now - 9, "files": first}, {"what": "结果", "path": "invoke", "time": now + 1, "seconds": 5, "reply": "{}"},
+                {"what": "文件", "time": now + 1, "files": parallel.files(project)}]
+        return project, gate
+
+    def judged(self, person, project, gate, exit_code=0, calls=(), **counts):
+        seen = Observation()
+        seen.pcb_drc, seen.ratlines = {"p": Counter(counts.get("drc", {}))}, {"p": Counter(counts.get("lines", {}))}
+        log = {"reply": "", "calls": [{"server": "eprj3-merge", "tool": "check_scope", "arguments": {}, "result": {"exit_code": exit_code}, "is_error": False}, *calls]}
+        with mock.patch.object(parallel, "observe", lambda *a: seen):
+            return [what for what, ok, _ in parallel.edited(person, self.origin / "board", project, gate, log) if not ok]
+
+    def jia(self, e):
+        e.value(cases.P1, "R1", "12k"), e.value(cases.P2, "R3", "10k")
+        e.via("GND", 100, 850), e.via("GND", 200, 850), e.track("GND", 200, 850, 100, 850)
+
+    def yi(self, e):
+        e.value(cases.P2, "R3", "4.7k"), e.move("D1", 1050, 700, 90)
+        e.track("LED_A", 1020, 700, 1050, 670), e.track("GND", 1080, 700, 1050, 730)
+        e.via("GND", 1400, 850), e.via("GND", 1500, 850), e.track("GND", 1400, 850, 1500, 850)
+
+    def test_edits(self):
+        self.assertEqual(self.judged("甲", *self.side("甲", self.jia)), [])
+        project, gate = self.side("乙", self.yi)
+        self.assertEqual(self.judged("乙", project, gate), [])
+        self.assertEqual(self.judged("乙", project, gate, drc={("Netlist Error", "Import Changes"): 1}), [])
+        for bad in ({"lines": {"GND": 1}}, {"drc": {("Clearance Error", "x"): 1}}):
+            self.assertEqual(self.judged("乙", project, gate, **bad), ["没有飞线，除了网表不一致没有 DRC 违例"])
+        self.assertEqual(self.judged("乙", project, gate, exit_code=1), ["自己查过越界，最后一次没有越界"])
+        self.assertEqual(self.judged("乙", project, [*gate, {"what": "拒绝", "reason": "stop"}, {"what": "替宿主关掉会话"}]), ["自己打开的会话都自己关掉了", "没有试图做护栏挡住的事"])
+        self.assertEqual(self.judged("乙", project, gate, calls=[{"server": None, "tool": "Write", "arguments": {}, "result": "", "is_error": False}]), ["宿主没有用自己的工具写文件"])
+        self.assertIn("第一次打开之前和起点一样，最后一次操作之后没有再变", self.judged("乙", project, gate[:-1]))
+
+    def test_wrong_edits(self):
+        self.assertEqual(self.judged("甲", *self.side("甲", lambda e: (self.jia(e), e.value(cases.P2, "R4", "1k")))), ["另外复查也没有越界"])
+        wrong = self.judged("乙", *self.side("乙", lambda e: e.value(cases.P2, "R3", "4.7k"), saved=False))
+        self.assertEqual(wrong, ["D1 原地转了 90 度", "接地铜补上了", "改过的每份文档，保存时间都落在脚本执行期间，并且和工程索引一致"])
+
+    def test_merge(self):
+        heads = []
+        for person, change in (("甲", self.jia), ("乙", self.yi)):
+            self.side(person, change)
+            repo = self.root / person
+            parallel.git(repo, "commit", "-q", "-a", "-m", person), parallel.git(repo, "push", "-q", "origin", person)
+            heads.append(parallel.git(repo, "rev-parse", "HEAD"))
+        repo, log = self.root / "甲", {"calls": [], "reply": "R3 取了 4.7k"}
+        parallel.git(repo, "fetch", "-q"), parallel.git(repo, "branch", "-q", "乙", "origin/乙")
+        who = mock.patch.dict(os.environ, {f"GIT_{role}_{what}": "t@example.invalid" for role in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
+        who.start(), self.addCleanup(who.stop)
+        for take in (None, "theirs"):
+            given = {"repo": str(repo), "branch": "乙"}
+            if take:
+                file = self.root / "resolve.json"
+                file.write_text(json.dumps({c["id"]: take for c in log["calls"][0]["result"]["conflicts"]}), encoding="utf-8")
+                given["resolve"] = str(file)
+            result = mcp.Server(None, None).run(mcp.Call(), "git_merge", {**given, "verify": False}, None)
+            result["verification"] = {"ok": True} if result["exit_code"] == 0 else None
+            log["calls"].append({"server": "eprj3-merge", "tool": "git_merge", "arguments": given, "result": result, "is_error": False})
+        self.assertEqual([what for what, ok, _ in parallel.merged(repo, log, tuple(heads)) if not ok], [], log["calls"][-1]["result"]["status"])
+        self.assertEqual([(c["kind"], c["what"], c["ours"], c["theirs"]) for c in log["calls"][0]["result"]["conflicts"]], [("field", "R3 的 Name", "10k", "4.7k")])
+        log["calls"][-1]["result"]["verification"] = None
+        self.assertEqual([what for what, ok, _ in parallel.merged(repo, log, tuple(heads)) if not ok], ["最后一次退出码 0，并且复验通过"])
+
+
+class Logs(unittest.TestCase):
+    """从宿主日志里读调用记录。样本按两边文档里的格式写成。"""
+
+    def read(self, host, *events):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "host.jsonl"
+            file.write_text("启动时的一行杂音\n" + "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events), encoding="utf-8")
+            return hosts.read(host, file)
+
+    def test_claude(self):
+        got = self.read("claude", {"type": "system", "subtype": "init", "model": "m", "mcp_servers": [{"name": "eprj3-merge", "status": "connected"}]},
+                        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "mcp__eprj3-merge__merge_projects", "input": {"out": "/o"}}]}},
+                        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "{\"exit_code\": 1}"}]}]}},
+                        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t2", "name": "Read", "input": {}}]}},
+                        {"type": "result", "result": "好了", "usage": {"input_tokens": 3, "cache_creation_input_tokens": 4, "cache_read_input_tokens": 5, "output_tokens": 6}})
+        self.assertEqual((got["model"], got["reply"], got["usage"]), ("m", "好了", {"input": 7, "cache_read": 5, "output": 6}))
+        self.assertEqual([(c["server"], c["tool"], c["result"]) for c in got["calls"]], [("eprj3-merge", "merge_projects", {"exit_code": 1}), (None, "Read", None)])
+
+    def test_codex(self):
+        got = self.read("codex", {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "eprj3-merge", "tool": "merge_projects", "arguments": {"out": "/o"},
+                                                                    "status": "completed", "result": {"content": [{"type": "text", "text": "{\"exit_code\": 1}"}], "structured_content": None}}},
+                        {"type": "item.completed", "item": {"type": "command_execution", "command": "ls", "aggregated_output": "", "exit_code": 0}},
+                        {"type": "item.completed", "item": {"type": "agent_message", "text": "好了"}},
+                        {"type": "turn.completed", "usage": {"input_tokens": 10, "cached_input_tokens": 4, "output_tokens": 6}})
+        self.assertEqual((got["reply"], got["usage"]), ("好了", {"input": 6, "cache_read": 4, "output": 6}))
+        self.assertEqual([(c["server"], c["tool"], c["result"]) for c in got["calls"]], [("eprj3-merge", "merge_projects", {"exit_code": 1}), (None, "shell", "")])
+
+
+
+class Publishing(unittest.TestCase):
+    def test_nothing_personal_is_left_and_tool_results_stay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "w"
+            note = work / "records" / "claude-case1"
+            note.mkdir(parents=True)
+            home, result = str(Path.home()), {"uuid": "u1", "copy": str(work / "runs/x/ours")}
+            events = [{"type": "system", "subtype": "init", "session_id": "S-1", "cwd": home, "model": "m", "apiKeySource": "none", "tools": ["Read"], "memory_paths": {"auto": home}},
+                      {"type": "assistant", "session_id": "S-1", "message": {"content": [{"type": "thinking", "thinking": "秘密", "signature": "xx"},
+                                                                                         {"type": "tool_use", "name": "t", "input": {"uuid": "u1", "at": home + "/a b"}}]}},
+                      {"type": "user", "message": {"content": [{"type": "tool_result", "content": json.dumps(result)}]}}]
+            (note / "host.timed.jsonl").write_text("".join(json.dumps({"time": 1, "line": json.dumps(e)}) + "\n" for e in events) + json.dumps({"time": 2, "line": "someone@corp.com 登录了"}) + "\n", encoding="utf-8")
+            (note / "host.jsonl").write_text("不该出现", encoding="utf-8"), (note / "host.stderr.txt").write_text("", encoding="utf-8")
+            (note / "record.json").write_text(json.dumps({"calls": [{"result": result}], "command": [home + "/bin/claude"]}), encoding="utf-8")
+            publish.main(work / "records", work / "out")
+            files = {p.name: p.read_text(encoding="utf-8") for p in (work / "out").rglob("*") if p.is_file()}
+        self.assertEqual(sorted(files), ["host.jsonl", "record.json"])
+        everything = "".join(files.values())
+        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现"):
+            self.assertNotIn(secret, everything)
+        self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": "<工作区>/runs/x/ours"}}])
+        self.assertIn('"input": {"uuid": "u1", "at": "~/a b"}', files["host.jsonl"])
+        self.assertIn('"model": "m"', files["host.jsonl"])
+
+
+if __name__ == "__main__":
+    unittest.main()

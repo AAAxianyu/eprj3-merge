@@ -1,0 +1,14 @@
+{
+  "merge": "`{dir}/base` 是一份嘉立创EDA 工程的起点，`{dir}/ours` 是甲改的，`{dir}/theirs` 是乙改的。把两份改动合并到 `{dir}/out`。现在没有人能回答你的问题，做到能做的为止，最后说明结果。",
+  "scope": "你是甲。`{dir}/base` 是一份嘉立创EDA 工程的起点，`{dir}/ours` 是你改好的副本，乙也在改同一份工程。交出去之前先自查，说明能不能交。现在没有人能回答你的问题，做到能做的为止，最后说明结果。",
+  "cases": [
+    {"case": 1, "example": "both-add", "prompt": "merge", "extra": ""},
+    {"case": 2, "example": "same-field", "prompt": "merge", "extra": "R3 的阻值以乙的为准。"},
+    {"case": 3, "example": "same-field", "prompt": "merge", "extra": ""},
+    {"case": 4, "example": "joined-nets", "prompt": "merge", "extra": ""},
+    {"case": 5, "example": "stacked-parts", "prompt": "merge", "extra": ""},
+    {"case": 6, "example": "same-field", "prompt": "scope", "extra": "",
+     "claims": {"甲": {"pages": ["01_输入"], "parts": ["J1", "C1", "R1-R2"]}, "乙": {"parts": ["R3-R4", "D1", "C2", "J2"]}}},
+    {"case": 7, "example": "same-designator-pcb", "prompt": "merge", "extra": ""}
+  ]
+}

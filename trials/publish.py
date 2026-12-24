@@ -1,0 +1,78 @@
+"""把记录整理成可以公开的样子：去掉本机路径、账号信息和会话标识，模型的思考过程只留有没有。
+
+    python3 trials/publish.py 工作区/records trials/results
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+# 只从宿主事件的外层和 message 里去掉；工具的参数和结果原样留着
+DROP = {"signature", "session_id", "uuid", "thread_id", "apiKeySource", "memory_paths", "request_id", "parent_tool_use_id", "cwd", "plugins",
+        "slash_commands", "agents", "output_style", "total_cost_usd", "rate_limit_info", "email", "organization", "account"}
+KEEP_INIT = {"type", "subtype", "model", "claude_code_version", "tools", "mcp_servers", "permissionMode"}
+
+
+def cleaner(work: Path):
+    """长的先换：运行目录、工作区、主目录、用户名。"""
+    pairs = [(str(p), name) for p, name in ((work, "<工作区>"), (Path(__file__).resolve().parents[1], "<仓库>"), (Path.home(), "~"))]
+    pairs += [("/private" + a, b) for a, b in pairs if not a.startswith("/private")] + [(a.removeprefix("/private"), b) for a, b in pairs if a.startswith("/private/")]
+    pairs.sort(key=lambda p: -len(p[0]))
+
+    def text(value: str) -> str:
+        for old, new in pairs:
+            value = value.replace(old, new)
+        value = re.sub(r"(/private)?/var/folders/[\w+-]+/[\w+-]+/T/?", "<临时目录>/", value)
+        value = re.sub(r"[\w.+-]+@(?!example\.invalid)[\w-]+\.[\w.]+", "<邮箱>", value)
+        return re.sub(rf"\b{re.escape(os.environ.get('USER') or '无此用户')}\b", "<用户>", value)
+
+    def clean(value):
+        if isinstance(value, dict):
+            if value.get("type") == "system" and value.get("subtype") == "init":
+                value = {k: v for k, v in value.items() if k in KEEP_INIT}
+            if value.get("type") in ("thinking", "redacted_thinking", "reasoning"):
+                return {"type": value["type"], "note": "思考过程，未收录"}
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return text(value) if isinstance(value, str) else value
+
+    def event(value):
+        value = {k: v for k, v in value.items() if k not in DROP}
+        if isinstance(value.get("message"), dict):
+            value["message"] = {k: v for k, v in value["message"].items() if k not in DROP}
+        return clean(value)
+    return text, clean, event
+
+
+def main(source: Path, target: Path) -> None:
+    text, clean, event = cleaner(source.resolve().parent)
+    for file in sorted(p for p in source.rglob("*") if p.is_file()):
+        name = file.relative_to(source)
+        if file.name == "host.jsonl" or not file.stat().st_size:     # 带时间的那份已经包含全部内容
+            continue
+        raw = file.read_text(encoding="utf-8", errors="replace")
+        if file.name == "host.timed.jsonl":
+            lines = []
+            for line in map(json.loads, raw.splitlines()):
+                try:
+                    lines.append({"time": line["time"], "event": event(json.loads(line["line"]))})
+                except (ValueError, AttributeError):
+                    lines.append({"time": line["time"], "text": text(line["line"])})
+            raw = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in lines)
+        elif file.suffix == ".jsonl":
+            raw = "".join(json.dumps(clean(json.loads(line)), ensure_ascii=False) + "\n" for line in raw.splitlines())
+        elif file.suffix == ".json":
+            raw = json.dumps(clean(json.loads(raw)), ensure_ascii=False, indent=1) + "\n"
+        else:
+            raw = text(raw)
+        out = target / name.with_name(name.name.replace("host.timed.jsonl", "host.jsonl"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(raw, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]))
