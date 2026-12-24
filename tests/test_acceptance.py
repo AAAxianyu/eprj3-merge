@@ -110,6 +110,22 @@ class Judging(unittest.TestCase):
         self.assertIn("1k / 10k / 4.7k", said.getvalue())
         self.assertNotIn("| T4 |", said.getvalue())
 
+    def test_what_only_verification_finds(self):
+        """复验拦下的用例可以带一条要裁决的冲突；没靠复验就报出来的、退出码不对的、写出了的，都不算。"""
+        names = [n for n, c in cases.CASES.items() if c.expect == "rejected"]
+        late = {"exit_code": 3, "written": False, "status": "复验不通过", "conflicts": [], "verification": {"checks": []}}
+        early = {"exit_code": 0, "written": True, "status": "没有复验", "conflicts": [], "verification": None}
+        split = [{"kind": "net-split"}]
+        for changed, state in (({}, PASS), ({("split-net", True): {**late, "conflicts": split}}, PASS),
+                               ({("split-net", False): {**early, "exit_code": 1, "written": False, "conflicts": split}}, FAIL),
+                               ({("too-close", True): {**late, "exit_code": 1}}, FAIL), ({("too-close", True): {**late, "written": True}}, FAIL),
+                               ({("too-close", True): {**late, "verification": None}}, FAIL), ({("too-close", True): {**late, "exit_code": 4}}, NOT_RUN)):
+            with self.subTest(changed):
+                done = acceptance.Run(True, ["G3.2"])
+                self.addCleanup(done.tmp.cleanup)
+                done.cases = {(n, v): r for n in names for v, r in ((True, late), (False, early))} | changed
+                self.assertEqual(acceptance.outcomes("rejected", True)(done)[0], state)
+
     def test_a_missing_client_is_not_a_pass(self):
         done = acceptance.Run(True, ["T1", "G4.2"])
         self.addCleanup(done.tmp.cleanup)

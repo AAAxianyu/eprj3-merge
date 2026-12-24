@@ -47,11 +47,13 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 | 编号 | 怎样算达到 | 档 | 命令或测试 |
 |---|---|---|---|
 | G3.1 | 合并阶段能发现的冲突：退出码 1，报告列出冲突，不写出，不少于 8 类 | 离线档 | 对每个用例运行 `merge --no-verify --json` |
-| G3.2 | 要靠复验发现的冲突：退出码 3，不写出 | 完整档 | 对每个用例运行 `merge --json` |
+| G3.2 | 要靠复验发现的冲突：退出码 3，不写出 | 完整档 | 对每个用例运行 `merge --no-verify --json`，能合并；再运行 `merge --json`，拦下 |
 | G3.3 | 同样的改动交给 git merge，五类语义冲突都有用例合并成功、没有提示 | 离线档 | `test_cases.PlainGit` |
 | G3.4 | JSON 报告、冲突标识和裁决文件的测试通过 | 离线档 | `test_resolve`、`test_cases.CommandLine`、`test_cases.SemanticConflicts` |
 
 九类冲突各有哪些用例，见 [semantic-conflicts.md](semantic-conflicts.md)。离线档能拦下其中 8 类；「网络拆分与新增连接相撞」要由编辑器给出网表才看得出来，所以五类语义冲突全部拦下要看完整档。裁决文件的写法见 [resolving.md](resolving.md)。
+
+完整档第一次跑时（`aff171f`）G3.2 记成了没过：`split-net` 的退出码和写出情况都对，但复验拦下它时会同时给出一条可以裁决的 `net-split`，而脚本当时要求这类用例的冲突列表是空的。这个要求写错了，工具没有改；现在改成核对「不复验能合并，复验才拦下」，然后重跑。
 
 ### G4 经官方 CLI 复验，不通过不落盘（20%）
 

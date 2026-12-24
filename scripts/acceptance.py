@@ -226,7 +226,8 @@ def roundtrip(run: Run) -> tuple[str, str]:
 
 
 def outcomes(expect: str, verify: bool) -> Callable[[Run], tuple[str, str]]:
-    """expect 是用例表里写的结局。merged：写出；conflict：退出码 1；rejected：复验不通过，退出码 3。后两种都不写出。"""
+    """expect 是用例表里写的结局。merged：写出；conflict：退出码 1，报告列出冲突；rejected：不复验能合并，复验不通过，退出码 3。
+    后两种都不写出。复验时也可能给出一条可以裁决的冲突（net-split），所以 rejected 不看有没有冲突，看是不是靠复验才发现。"""
     code = {"merged": 0, "conflict": 1, "rejected": 3}[expect]
 
     def check(run: Run) -> tuple[str, str]:
@@ -234,8 +235,11 @@ def outcomes(expect: str, verify: bool) -> Callable[[Run], tuple[str, str]]:
         with ThreadPoolExecutor(1 if verify else 4) as pool:
             reports = dict(zip(names, pool.map(lambda n: run.case(n, verify), names)))
         wrong = [f"{n}（退出码 {r['exit_code']}，{r['status']}）" for n, r in reports.items()
-                 if r["exit_code"] != code or r["written"] != (code == 0) or (expect == "conflict") != bool(r["conflicts"])
-                 or (verify and not r["verification"])]
+                 if r["exit_code"] != code or r["written"] != (code == 0) or (verify and not r["verification"])
+                 or (expect != "rejected" and (expect == "conflict") != bool(r["conflicts"]))]
+        if expect == "rejected":
+            early = {n: run.case(n, False) for n in names}
+            wrong += [f"{n}（不复验时退出码 {r['exit_code']}，{r['status']}）" for n, r in early.items() if r["exit_code"] or r["conflicts"]]
         kinds = [title for title, members in CLASSES.values() if set(members) & set(names)]
         said = f"{len(names)} 个用例，符合 {len(names) - len(wrong)}" + (f"；分属 {len(kinds)} 类冲突" if code else "")
         if expect == "conflict" and len(kinds) < 8:
