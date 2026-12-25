@@ -221,7 +221,8 @@ class Pours(ReportCase):
 
     def test_repoured_by_the_editor(self):
         fake = lambda *copies, **more: verify(*copies, observer=lambda project, pages: Observation(), **more)
-        with mock.patch.object(cli, "verify", fake), mock.patch.object(cli, "repour", lambda project, rels: None):
+        with mock.patch.object(cli, "verify", fake), mock.patch.object(cli, "repour", lambda project, rels: None), \
+                mock.patch.object(eda, "validate", lambda *a, **k: {"problems": []}):
             code, text = self.run_case("both-add")
         self.assertEqual((code, self.json()["repoured"], self.json()["stale_pours"]), (0, [cases.PCB], []))
         self.assertIn("已用编辑器重铺", text)
