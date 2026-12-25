@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 
 from . import __version__
-from .output import check_report
+from .output import check_report, reason
 from .records import FormatError
 
 MODERN = ("2026-07-28",)
@@ -281,8 +281,8 @@ class Server:
                 try:
                     check_report(given["report"])           # 开头查过，但合并结果可能刚好写在这个位置
                     shutil.copyfile(file, given["report"])
-                except (FormatError, OSError) as exc:
-                    return refused(f"报告写不到 {given['report']}：{getattr(exc, 'strerror', None) or exc}；这一次的结论：{report['status']}")
+                except (FormatError, OSError) as exc:       # 结果已经有了，退出码照旧，和命令行一样
+                    report.setdefault("notes", []).append(f"报告没有写成：{reason(exc)}")
             if report.get("renumber_command"):
                 report["renumber_command"] = f"再调用一次 {name}，参数不变，加上 renumber: true"
             if report.get("next_command"):

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import eda
 from .merge import OURS, THEIRS, Result, label, owner_id
-from .netcompare import compare, compare_props, desync
+from .netcompare import compare, compare_props, desync, is_auto
 from .observe import STAMPS, Observation, _fill_owner, observe
 from .project import Project
 from .semantics import joined_nets, judge_split, net_split
@@ -35,6 +35,9 @@ class Check:
     joined: list[tuple] = field(default_factory=list)      # (原理图或 PCB, uuid, 网络, 引脚)：两边各自新建的同名网络
     violations: list[dict] = field(default_factory=list)   # 新增的 DRC 违例，带坐标和两个对象的来源
     footprints: list[dict] = field(default_factory=list)   # 原理图和 PCB 上封装不同的器件，起点里就这样的不列
+    mismatches: list[dict] = field(default_factory=list)   # 原理图和 PCB 对不上的引脚，按说法和来源分组，起点里就这样的不列
+    renamed: list[dict] = field(default_factory=list)      # 一边在原理图上、另一边在 PCB 上把网络改成了同一个名字
+    unplaced: list[str] = field(default_factory=list)      # 没有坐标或对象、画不了图的问题（飞线、整块板的网表错误一类）
 
     @property
     def ok(self) -> bool:
@@ -244,21 +247,80 @@ def _pairs(seen: list[Observation], merged: Project) -> list[tuple[str, str, dic
 
 
 def check_sync(seen: list[Observation], merged: Project) -> Check:
-    """原理图与 PCB 是否对得上。单边副本里已有的只提示，合并新引入的才算不通过。"""
+    """原理图与 PCB 是否对得上。两份单边副本里都没有的不一致才算不通过；某一边带来的写进提示，起点就有的只计数。
+    一边在原理图上、另一边在 PCB 上把网络改成同一个名字的，记进 renamed，见 _renamed_apart。"""
     check = Check("原理图与 PCB 同步")
-    known = 0
+    known = brought = 0
     for sch, pcb, names in _pairs(seen, merged):
-        gaps = [desync(s.schematics.get(sch, {}), s.pcbs.get(pcb, {})) for s in seen[1:]]
-        for key, text in gaps[2].items():
-            if key in gaps[0] or key in gaps[1]:
+        views = [(s.schematics.get(sch, {}), s.pcbs.get(pcb, {})) for s in seen]
+        gaps = [desync(*view) for view in views]
+        groups: dict[tuple, list[str]] = {}
+        for key, text in gaps[3].items():
+            comp, pin = key
+            shown = names.get(comp, comp) + (f".{pin}" if pin != "*" else "")
+            sides = ((OURS, gaps[1]), (THEIRS, gaps[2]))
+            who = [side for side, gap in sides if gap.get(key) == text] or [side for side, gap in sides if key in gap]
+            if not who:
+                check.problems.append(f"{shown}：{text}")
+            elif gaps[0].get(key) == text:
                 known += 1
             else:
-                comp, pin = key
-                check.problems.append(names.get(comp, comp) + (f".{pin}" if pin != "*" else "") + f"：{text}")
-    if known:
-        check.notes.append(f"有 {known} 处原理图与 PCB 不一致，合并前的副本里就有")
-    check.summary = f"新增不一致 {len(check.problems)} 处，原有 {known} 处"
+                brought += 1
+                groups.setdefault((text, "both" if len(who) == 2 else who[0]), []).append(shown)
+        for (text, side), pins in groups.items():
+            check.mismatches.append({"what": text, "pins": pins, "from": side})
+            check.notes.append(f"{text}：{_some(pins)}。{'ours 和 theirs' if side == 'both' else side} 的副本里就不一致，起点不是这样")
+        check.renamed += _renamed_apart(views, names, sch, pcb)
+    if len(check.notes) > 5:
+        check.notes[5:] = [f"其余 {len(check.notes) - 5} 组见 JSON 报告里这一项的 mismatches"]
+    check.summary = f"新增不一致 {len(check.problems)} 处" + (f"，某一边带来的 {brought} 处" if brought else "") + (f"，起点就有的 {known} 处" if known else "")
     return check
+
+
+def _renamed_apart(views: list[tuple], names: dict[str, str], sch: str, pcb: str) -> list[dict]:
+    """一边在原理图上、另一边在 PCB 上，各自把一些引脚改接到同一个名字的网络，而另一处的这些引脚不在这个网络上。
+    合并后两处同名、引脚不同，各自的副本里都没有这个情况；和两边各自新建同名网络一个口径，交给「需要确认」。
+    同一边在两处都改的、两边改在同一处的（那是逐网络比较里的「两个已有网络连在一起」）不算。
+    「另一处不在这个网络上」：两处都有的器件里，有引脚在另一处不是这个网络；或者改接的全是只在一处有的器件。"""
+    flat = [[{(comp, pin): net or "" for comp, pins in v.items() for pin, net in pins.items()} for v in view] for view in views]
+    found = defaultdict(lambda: defaultdict(list))      # (网络, 0 原理图 / 1 PCB) -> {哪一边: [(引脚, 原来的网络)]}
+    mirrored = defaultdict(lambda: defaultdict(set))    # (网络, 0 / 1) -> {哪一边: 两处都有的器件的引脚，另一处是不是也在这个网络上}
+    for view in (0, 1):
+        for key, net in sorted(flat[3][view].items()):
+            old = flat[0][view].get(key, "")
+            who = [side for side, n in ((OURS, 1), (THEIRS, 2)) if flat[n][view].get(key) == net]
+            if not net or is_auto(net) or net == old or not who:
+                continue
+            side = "both" if len(who) == 2 else who[0]
+            found[net, view][side].append((names.get(key[0], key[0]) + f".{key[1]}", old))
+            if side != "both" and key[0] in views[3][1 - view]:
+                mirrored[net, view][side].add(flat[3][1 - view].get(key) == net)
+    apart = {(net, view): {side for side in found[net, view] if side != "both" and mirrored[net, view][side] != {True}}
+             for net, view in found}
+    out = []
+    for net in sorted({net for net, view in apart if view == 0}):
+        if not any(a != b for a in apart[net, 0] for b in apart.get((net, 1), ())):
+            continue
+        places = [{"side": side, "view": where, "old": sorted({old for _, old in pins}), "pins": [p for p, _ in pins]}
+                  for view, where in ((0, "原理图"), (1, "PCB")) for side, pins in sorted(found[net, view].items())]
+        said = "，".join(f"{p['view']}{' ' if p['view'] == 'PCB' else ''}上的 {net} 是 {'ours 和 theirs 都' if p['side'] == 'both' else p['side']} 改的，"
+                        f"{_was(p['old'])}（{_some(p['pins'])}）" for p in places)
+        out.append({"net": net, "schematic": sch, "pcb": pcb, "places": places, "pins": sorted({pin for p in places for pin in p["pins"]}),
+                    "text": f"一边在原理图上、一边在 PCB 上把网络改成了同一个名字 {net}：{said}。两处同名，接的引脚不同"})
+    return out
+
+
+def _some(pins: list[str], most: int = 6) -> str:
+    return "、".join(pins[:most]) + (f" 等 {len(pins)} 个" if len(pins) > most else "")
+
+
+def _was(old: list[str]) -> str:
+    """原来接在哪些网络上。空的是没有接，$ 开头的是编辑器自动起的名字。"""
+    named = sorted({"自动命名的网络" if is_auto(n) else n for n in old if n})
+    text = f"原来是 {'、'.join(named)}" if named else ""
+    if "" in old:
+        text += "，有的原来没有接" if named else "原来没有接"
+    return text
 
 
 def _footprints(one: Observation, uuid: str) -> dict[str, str]:
@@ -316,7 +378,10 @@ def check_drc(seen: list[Observation], result: Result) -> Check:
             at = f"{'、'.join(found['layer_names'])} ({found['x']:g}, {found['y']:g})：" if "x" in found else ""
             objects = " 与 ".join(o["what"] for o in found["objects"])
             gap = f"，间距 {found['gap_mm']:.3f} mm，要求 {found['required_mm']:.3f} mm" if "gap_mm" in found else ""
-            check.problems.append(f"{found['rule']} {at}{objects}{gap}" + (f" ×{n}" if n > 1 else ""))
+            said = f"（编辑器的说明：{found['explanation']}）" if "explanation" in found else ""
+            check.problems.append(" ".join(filter(None, (found["rule"], f"{at}{objects}{gap}"))) + said + (f" ×{n}" if n > 1 else ""))
+            if "x" not in found or not found["objects"]:
+                check.unplaced.append(check.problems[-1])
         # 同一网络在各副本里可能叫不同的名字，按引脚换算成合并后的名字再比飞线
         lines = []
         for s in seen[:3]:
@@ -327,9 +392,11 @@ def check_drc(seen: list[Observation], result: Result) -> Check:
             lines.append(count)
         for net, n in added(*lines, seen[3].ratlines[pcb]).items():
             check.problems.append(f"网络 {net} 多了 {n} 条飞线（未布通）")
+            check.unplaced.append(check.problems[-1])
     for sch in sorted(seen[3].sch_drc):
         for key, n in added(*(_stable_names(s.sch_drc.get(sch, none)) for s in seen)).items():
             check.problems.append(f"原理图 {key}")
+            check.unplaced.append(check.problems[-1])
     wires = sum(sum(seen[3].ratlines[pcb].values()) for pcb in seen[3].pcbs)
     check.summary = f"合并后共 {total} 条违例" + (f"、{wires} 条飞线" if wires else "") + f"，新增 {len(check.problems)} 条"
     return check
@@ -342,8 +409,10 @@ def _locate(item: dict, pcb: str, result: Result, fills: dict[str, str]) -> dict
     where = item.get("position") or {}
     out = {"rule": item.get("errorType"), "file": rel, "layers": item.get("layerIds") or [],
            "layer_names": [layer_name(live, n) for n in item.get("layerIds") or []]}
-    if "x" in where:
+    if "x" in where and (item.get("layerIds") or item.get("obj1") or item.get("obj2")):     # 整块板的网表错误给的是 (0, 0)，不是位置
         out |= {"x": round(where["x"], 4), "y": round(where["y"], 4)}
+    if (note := item.get("explanation")) and note not in (item.get("ruleName"), item.get("errorType")):
+        out["explanation"] = note       # 多数违例这里只是规则名；网表错误一类写的是一句说明
     if "clearance" in item:
         out |= {"gap_mm": round(item["minDistance"] * DRC_UNIT, 4), "required_mm": round(item["clearance"] * DRC_UNIT, 4)}
     out["objects"] = []

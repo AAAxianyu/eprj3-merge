@@ -40,6 +40,7 @@ class Shot:
     legend: list[tuple[str | None, str]]
     reach: tuple[float, float]          # 图面横向一半最少、最多画多少 mil
     id: str | None = None               # 冲突标识；DRC 违例没有
+    holes: frozenset = frozenset()      # 参与的是焊盘或过孔的孔、不是铜的那几个：只给孔上色
 
 
 def shots(result: Result, verification) -> list[Shot]:
@@ -62,14 +63,15 @@ def shots(result: Result, verification) -> list[Shot]:
             where = "各铜层" if first["layer"] == MULTI else layer_name(live, first["layer"])
             out.append(Shot(c.id, f"{where} ({first['x']:g}, {first['y']:g}) {'焊盘' if d['touching'] == 'pads' else '外形'}叠在一起", rel, key, layers,
                             [(p["x"], p["y"]) for p in d["places"]], whose, legend, (220, 600), c.id))
-    found = [v for check in (verification.checks if verification else ()) for v in check.violations]
+    found = [v for check in (verification.checks if verification else ()) for v in check.violations if "x" in v and v["objects"]]
     for n, v in enumerate(found[:MOST], 1):
-        if "x" not in v or not v["objects"]:
-            continue
         key = next(key for rel, key in documents if rel == v["file"] and all(_known(documents[rel, key].live(), o["record"]) for o in v["objects"]))
         gap = f"间距 {v['gap_mm']:.3f} mm，要求 {v['required_mm']:.3f} mm" if "gap_mm" in v else str(v["rule"])
+        if "gap_mm" not in v and v.get("explanation"):
+            gap += f"：{v['explanation']}" if len(v["explanation"]) <= 60 else f"：{v['explanation'][:59]}…"
         out.append(Shot(f"drc-{n}", f"{'、'.join(v['layer_names'])} ({v['x']:g}, {v['y']:g}) {gap}", v["file"], key, v["layers"], [(v["x"], v["y"])],
-                        {o["record"]: o["from"] for o in v["objects"]}, [(o["from"], o["what"].split(" ", 1)[-1]) for o in v["objects"]], (60, 120)))
+                        {o["record"]: o["from"] for o in v["objects"]}, [(o["from"], o["what"].split(" ", 1)[-1]) for o in v["objects"]], (60, 120),
+                        holes=frozenset(o["record"] for o in v["objects"] if o.get("type") == "Hole")))
     return out
 
 
@@ -86,9 +88,14 @@ def picture(result: Result, shot: Shot, say=lambda text: text) -> str:
     plain, marked, names, bounds, drawn = [], [], [], [], set()     # 别的对象、参与的对象、位号、参与的对象占多大地方、画出来了哪些
 
     def add(item: tuple, *ids: str) -> None:
-        """item 是 (画法, 点, 粗细)；ids 里有参与冲突的，就用那一边的颜色。"""
+        """item 是 (画法, 点, 粗细)；ids 里有参与冲突的，就用那一边的颜色。参与的是孔时，铜照旧是灰的，孔换一种画法。"""
+        kind = item[0]
+        if kind in ("pad", "disc"):
+            ids = tuple(i for i in ids if i not in shot.holes)
         mine = next((i for i in ids if i in shot.whose), None)
-        (plain if mine is None else marked).append((item, shot.whose.get(mine)))
+        if kind == "hole" and mine in shot.holes:
+            item = ("bore", *item[1:])
+        (plain if mine is None else marked).append((item, shot.whose.get(mine), mine))
         if mine is not None:
             drawn.add(mine)
             bounds.append(box([item[1]]))
@@ -98,7 +105,7 @@ def picture(result: Result, shot: Shot, say=lambda text: text) -> str:
         if shape and rec.type == "VIA":
             r = max(shape.radius.values())
             add(("disc", _circle(shape.points[0], r), 0), rid)
-            (marked if rid in shot.whose else plain).append((("hole", _circle(shape.points[0], float(rec.fields["holeDiameter"]) / 2), 0), None))
+            add(("hole", _circle(shape.points[0], float(rec.fields["holeDiameter"]) / 2), 0), rid)
         elif shape and shown & shape.radius.keys():
             add(("track", shape.points, 2 * max(shape.radius.values())), rid)
     for rid, attrs in attributes(live).items():
@@ -120,7 +127,27 @@ def picture(result: Result, shot: Shot, say=lambda text: text) -> str:
     if missing := shot.whose.keys() - drawn:
         raise FormatError("画不出 " + "、".join(sorted(missing)))
     edges = [p for rec in live.values() if rec.fields.get("layerId") == BOARD_LAYER for p in _edges(rec)]
-    return _svg(shot, plain, marked, names, bounds, edges, say)
+    return _svg(shot, plain, marked, names, bounds, edges, say, _stacked(shot, marked))
+
+
+def _stacked(shot: Shot, marked: list) -> set[str]:
+    """两边的对象几乎完全叠在一起时，后列出的那个只画虚线轮廓，不然先画的颜色整个被盖住。"""
+    spans = {}
+    for (kind, points, _), _, mine in marked:
+        if kind != "track":
+            a = spans.get(mine)
+            b = box([points])
+            spans[mine] = b if a is None else (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+    area = lambda b: max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    order = [i for i in shot.whose if i in spans]
+    out = set()
+    for n, late in enumerate(order):
+        for early in order[:n]:
+            a, b = spans[early], spans[late]
+            both = area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
+            if shot.whose[early] != shot.whose[late] and both >= 0.9 * max(area(a), area(b)) > 0:
+                out.add(late)
+    return out
 
 
 def _circle(at: tuple, r: float) -> list[tuple]:
@@ -164,7 +191,7 @@ def _edges(rec: Record) -> list[list[tuple]]:
         return []
 
 
-def _svg(shot: Shot, plain, marked, names, bounds, edges, say) -> str:
+def _svg(shot: Shot, plain, marked, names, bounds, edges, say, dashed=frozenset()) -> str:
     cx, cy = (sum(c) / len(shot.at) for c in zip(*shot.at))
     x0, y0, x1, y1 = (f(v) for f, v in zip((min, min, max, max), zip(*bounds, *((*p, *p) for p in shot.at))))
     need = max(cx - x0, x1 - cx, (cy - y0) * WIDTH / HEIGHT, (y1 - cy) * WIDTH / HEIGHT) * 1.15
@@ -199,18 +226,24 @@ def _svg(shot: Shot, plain, marked, names, bounds, edges, say) -> str:
                 out.append(f'<line x1="{LEFT}" x2="{LEFT + WIDTH}" y1="{py(v):.2f}" y2="{py(v):.2f}" stroke="#e5e7eb"/>')
                 ticks.append(text(LEFT - 6, py(v), f"{v:g}", 11, "#6b7280", 'text-anchor="end" dominant-baseline="central" class="tick-y"'))
     out += [f'<polyline points="{path(p)}" fill="none" stroke="#111827" stroke-width="2"/>' for p in edges]
-    order = {"track": 0, "body": 1, "guess": 1, "pad": 2, "disc": 3, "hole": 4}
+    order = {"track": 0, "body": 1, "guess": 1, "pad": 2, "disc": 3, "hole": 4, "bore": 5}
     for items, faint in ((plain, True), (marked, False)):
-        for (kind, points, wide), who in sorted((i for i in items if inside(*i[0][1:])), key=lambda i: order[i[0][0]]):
+        for (kind, points, wide), who, mine in sorted((i for i in items if inside(*i[0][1:])), key=lambda i: order[i[0][0]]):
             color = "#c3c9d2" if faint else COLORS[who]
-            if kind == "track":
+            if mine in dashed and kind != "track":     # 和另一边叠在一起，只画轮廓
+                out.append(f'<polygon points="{path(points)}" fill="none" stroke="{color}" stroke-width="2" stroke-dasharray="6 4"/>')
+            elif kind == "track":
                 out.append(f'<polyline points="{path(points)}" fill="none" stroke="{color}" stroke-width="{max(1.0, wide * scale):.2f}" stroke-linecap="round" stroke-linejoin="round"'
                            + ('' if faint else ' opacity="0.72"') + '/>')
             elif kind in ("body", "guess"):
                 out.append(f'<polygon points="{path(points)}" fill="{color}" fill-opacity="{0.12 if faint else 0.16}" stroke="{"#9aa3af" if faint else color}" stroke-width="{1 if faint else 2}"'
                            + (' stroke-dasharray="6 4"' if kind == "guess" else "") + '/>')
-            elif kind == "hole":
+            elif kind == "hole" and faint:
                 out.append(f'<polygon points="{path(points)}" fill="#ffffff"/>')
+            elif kind == "hole":                # 参与冲突的焊盘或过孔的孔：只画轮廓，不盖住伸进孔里的东西
+                out.append(f'<polygon points="{path(points)}" fill="none" stroke="{color}" stroke-width="1.5" stroke-dasharray="3 2"/>')
+            elif kind == "bore":                # 参与冲突的就是这个孔：半透明，画在最上面
+                out.append(f'<polygon points="{path(points)}" fill="{color}" fill-opacity="0.3" stroke="{color}" stroke-width="2.5"/>')
             else:
                 out.append(f'<polygon points="{path(points)}" fill="{"#aab2bd" if faint else color}"' + ('' if faint else ' opacity="0.72"') + '/>')
     taken = [r for a, b in ((px(x), py(y)) for x, y in shot.at[:8]) for r in ((a - 27, b - 27, a + 27, b + 27), (a + 20, b - 32, a + 170, b - 10))]    # 标记和它的坐标
@@ -230,10 +263,13 @@ def _svg(shot: Shot, plain, marked, names, bounds, edges, say) -> str:
     out.append(_locator(edges, view))
     out += ["</g>", f'<rect x="{LEFT}" y="{HEAD}" width="{WIDTH}" height="{HEIGHT}" fill="none" stroke="#9ca3af"/>', *ticks]
     says = {None: "没有动过的", "both": "两边都改过的", OURS: say(OURS), THEIRS: say(THEIRS)}
-    for n, (who, what) in enumerate(shot.legend):
+    ids = list(shot.whose) if len(shot.whose) == len(shot.legend) else [None] * len(shot.legend)
+    for n, ((who, what), mine) in enumerate(zip(shot.legend, ids)):
         y = foot + 14 + 24 * n
-        words = f"{says[who]}：{what}"
-        out += [f'<rect x="{LEFT}" y="{y - 11}" width="22" height="13" rx="2" fill="{COLORS[who]}" opacity="0.8"/>', text(LEFT + 32, y, words if len(words) <= 90 else words[:89] + "…", 14, "#111827")]
+        words = f"{says[who]}：{what}" + ("（虚线）" if mine in dashed else "")
+        look = ('fill="none" stroke="{0}" stroke-width="2" stroke-dasharray="6 4"' if mine in dashed
+                else 'fill="{0}" fill-opacity="0.3" stroke="{0}" stroke-width="2.5"' if mine in shot.holes else 'fill="{0}" opacity="0.8"').format(COLORS[who])
+        out += [f'<rect x="{LEFT}" y="{y - 11}" width="22" height="13" rx="2" {look}/>', text(LEFT + 32, y, words if len(words) <= 90 else words[:89] + "…", 14, "#111827")]
     out += [text(LEFT, total - 28, "按文件里的坐标画的示意，不是编辑器截图。画的是两边合起来的样子，单位 mil，从顶面看。", 11, "#6b7280"),
             text(LEFT, total - 12, f"只画冲突所在的铜层，以及过孔和通孔焊盘；别的铜层、铺铜、填充、丝印没有画。eprj3-merge {__version__}", 11, "#6b7280")]
     return "\n".join([*out, "</svg>"]) + "\n"
@@ -269,6 +305,12 @@ def check_folder(folder: str | Path, *projects: str | Path) -> None:
 def save(result: Result, verification, folder: Path, typed: str, say, warn) -> list[dict]:
     """逐处画图，写进目录。返回画了哪些；画不出来的经 warn 说一句，不影响合并的结论。"""
     done = []
+    checks = verification.checks if verification else ()
+    unplaced = [line for c in checks for line in getattr(c, "unplaced", ())]
+    if unplaced:
+        warn(f"复验里有 {len(unplaced)} 处问题没有坐标，没有画图：" + "；".join(unplaced[:3]) + (" 等" if len(unplaced) > 3 else ""))
+    if (n := sum(1 for c in checks for v in c.violations if "x" in v and v["objects"])) > MOST:
+        warn(f"有坐标的新增 DRC 违例有 {n} 条，只画前 {MOST} 条")
     try:
         todo = shots(result, verification)
     except Exception as exc:

@@ -57,6 +57,15 @@ def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
     return current
 
 
+def reason(exc: Exception) -> str:
+    """给人看的错误说明；系统给的文件错误换成中文。"""
+    for kind, text in ((FileNotFoundError, "找不到 {}"), (PermissionError, "没有权限读写 {}"),
+                       (IsADirectoryError, "{} 是目录，应该是文件"), (NotADirectoryError, "{} 不是目录")):
+        if isinstance(exc, kind) and exc.filename:
+            return text.format(exc.filename)
+    return str(exc)
+
+
 def check_report(file: str | Path) -> None:
     """报告只写到新文件、空文件，或者盖掉本工具以前写的报告。别的文件一律不动：写错一个路径，盖掉的可能就是工程。"""
     path = Path(file)
@@ -124,7 +133,7 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "verification": None if verification is None else {
             "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
             "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes,
-                        **{k: getattr(c, k) for k in ("violations", "footprints") if getattr(c, k)}} for c in verification.checks]},
+                        **{k: getattr(c, k) for k in ("violations", "footprints", "mismatches") if getattr(c, k)}} for c in verification.checks]},
         "resolved": [_plain(r) for r in result.resolved],
         "renames": result.renames,
         "confirm": [_conflict(c) for c in result.confirm],

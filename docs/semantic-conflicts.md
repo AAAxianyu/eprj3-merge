@@ -58,6 +58,7 @@ python3 examples/cases.py renamed-label /tmp/demo3
 | 用例 | 两边的改动 | 怎么处理 |
 |---|---|---|
 | `same-new-net` | 甲把 C1、乙把 R4 接到各自新建的网络，恰好都叫 SCL | 按名字相连是 EDA 的规则，默认放行，报告里单列「需要确认」；加 `--strict` 时报冲突 |
+| （复验时） | 甲只在原理图上把 MID 改名 SENSE，乙只在 PCB 上把 OUT 改名 SENSE | 同上，「需要确认」里写明两处 SENSE 各是谁从哪个网络改的。要编辑器给出网表才看得出来，见 [verification.md](verification.md#一边改原理图一边改-pcb改成了同一个名字) |
 | `new-pages` | 两边各新建一张图页、放一个电阻，都已同步到 PCB | 两页的排序号相同，把乙的排到后面；自动编号移动，更新 PCB 里存的那份 |
 | `rule-limits` | 同一条导线规则，甲改最小线宽，乙改最大线宽 | 两处都保留 |
 | `flipped-away` | 甲把 R2 翻到底层，乙在顶层原来的位置放一个新电阻 | 不在同一层，不算叠放 |

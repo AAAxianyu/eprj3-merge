@@ -26,11 +26,16 @@ class FormatError(ValueError):
 
 
 def text_of(raw: bytes, where) -> str:
-    """人手写的设置文件（裁决、认领、策略）的文字。Windows PowerShell 5 用 > 写出来的是带 BOM 的 UTF-16，也认。"""
+    """人手写的设置文件（裁决、认领、策略）的文字。Windows PowerShell 5 用 > 写出来的是带 BOM 的 UTF-16，也认。
+    没有 BOM 的 UTF-16 按 UTF-8 解也不报错，只是满篇零字节，后面的 JSON 报错让人摸不着头脑，所以先认出来。"""
+    utf16 = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
     try:
-        return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+        if not utf16 and b"\x00" in raw:
+            raise UnicodeDecodeError("utf-8", raw, 0, 1, "零字节")
+        return raw.decode("utf-16" if utf16 else "utf-8-sig")
     except UnicodeDecodeError:
-        raise FormatError(f"{where} 的文字编码认不出来，请用编辑器打开它，另存为 UTF-8") from None
+        guess = "（看起来是没有 BOM 的 UTF-16）" if not utf16 and b"\x00" in raw[:64] else ""
+        raise FormatError(f"{where} 的文字编码认不出来{guess}，请用编辑器打开它，另存为 UTF-8") from None
 
 
 def dumps(value) -> str:

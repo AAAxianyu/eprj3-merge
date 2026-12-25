@@ -195,6 +195,17 @@ class Tools(McpCase):
         self.assertTrue(Path(sides["out"]).exists())
         self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["resolved"], again["resolved"])
 
+    def test_report_that_cannot_be_written(self):
+        """report 指到目录上：合并已经写出，照实返回退出码 0，加一行「报告没有写成」，和命令行一样。"""
+        client, sides = self.start(), self.demo("separate")
+        folder = self.root / "报告目录"
+        folder.mkdir()
+        result = client.call("merge_projects", **sides, verify=False, report=str(folder))
+        got = result["structuredContent"]
+        self.assertEqual((got["exit_code"], result["isError"]), (0, False))
+        self.assertTrue(Path(sides["out"]).exists())
+        self.assertIn(f"报告没有写成：{folder} 是目录，应该是文件", got["notes"])
+
     def test_options_reach_the_command_line(self):
         self.assertEqual(mcp.command("merge_projects", {"base": "/b", "renumber": True, "strict": False, "verify": False, "ours_as": "甲", "timeout": 300}),
                          ["merge", "--base", "/b", "--renumber", "--no-strict", "--no-verify", "--ours-as", "甲", "--timeout", "300"])

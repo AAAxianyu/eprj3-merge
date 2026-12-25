@@ -23,7 +23,8 @@ TIMEOUT_VARIABLE = "EPRJ3_MERGE_TIMEOUT"
 timeout = 120.0                     # 客户端执行一步最多等多少秒；命令行的 --timeout 会改它
 QUIET = 15.0                        # 等客户端时这么久没有新的进度，就说一声还在等
 # 一个会话崩溃时，同时开着的另一个会话有时会卡住不回应，直到超时
-RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整"}
+RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整",
+         "BRIDGE_NOT_READY": "客户端的脚本环境没有准备好"}       # 最后这种是会话里的页面 20 秒内没有就绪
 
 
 class EdaError(RuntimeError):

@@ -2,7 +2,9 @@
 
 `--json 文件` 写出的报告，和 MCP 工具返回的 `structuredContent` 是同一份。下面写每个字段是什么意思。
 
-报告只写到新文件、空文件，或者盖掉本工具以前写的报告。指到别的文件上时退出码是 2，那个文件不变。
+报告只写到新文件、空文件，或者盖掉本工具以前写的报告。指到别的文件上时退出码是 2，那个文件不变。是不是本工具以前写的报告，只看最外层有没有 `tool_version`、`status`、`exit_code` 这三个键：别的程序写的 JSON 碰巧也有这三个键，会被当成以前的报告盖掉。
+
+合并已经做完、报告却没有写成时（例如中途有人在那个位置建了一个目录），结论和退出码照旧：命令行在标准错误里说一句「报告没有写成」，MCP 工具在返回的 `notes` 里加这一行。
 
 ## 合并报告
 
@@ -19,7 +21,7 @@
 | `renumber_command` | 有位号重复时，自动改号的命令。从 MCP 调用时写的是该加哪个参数 |
 | `next_command` | 有冲突时接下来运行的命令。从 MCP 调用时写的是该怎么再调用一次 |
 | `drawings` | 写了 `--draw` 时画出来的图，每张有 `file`、所在的 PCB 文件 `where`、坐标 `x` 和 `y`；`id` 是冲突标识，复验里新增的 DRC 违例没有标识，是 `null` |
-| `verification` | 复验的结果；`null` 是**没有复验**。`ok` 是不是全部通过，`seconds` 用时，`retries` 是客户端没有响应或崩溃、重做过的步，`checks` 是六项检查，每项有 `name`、`ok`、`summary`、`problems`（不通过的原因）和 `notes`（提示，不影响通过）；DRC 那一项另有 `violations`，封装那一项另有 `footprints` |
+| `verification` | 复验的结果。`null` 有两种情况：**没有复验**（加了 `--no-verify`、有冲突、或者只有一边改过），这时 `repoured` 一定是空的；**复验中断**（客户端不可用或重试后仍然失败，退出码 4），这时 `status` 是「无法完成复验」和原因，`repoured` 不空就说明重铺已经做完、复验没有做完。`ok` 是不是全部通过，`seconds` 用时，`retries` 是客户端没有响应或崩溃、重做过的步，`checks` 是六项检查，每项有 `name`、`ok`、`summary`、`problems`（不通过的原因）和 `notes`（提示，不影响通过）；DRC 那一项另有 `violations`，封装那一项另有 `footprints`，同步那一项另有 `mismatches`（某一边带来的不一致，每组有 `what`、`pins`、`from`） |
 | `resolved` | 按裁决文件处理了哪几处，`take` 是取了什么，`dropped` 是放弃了哪些改动 |
 | `renames` | 自动改过的位号和唯一 ID |
 | `confirm` | 没有拦下、但需要人确认的事 |

@@ -21,7 +21,7 @@ from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites,
 from eprj3_merge.project import Project                         # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
 from eprj3_merge.semantics import channels, check, footprints_in_one_place, parts        # noqa: E402
-from eprj3_merge.verify import _designators, _locate, check_drc, check_footprints, check_untouched, verify     # noqa: E402
+from eprj3_merge.verify import _designators, _locate, check_drc, check_footprints, check_sync, check_untouched, verify     # noqa: E402
 
 
 def merge(name, **options):
@@ -566,6 +566,12 @@ class CrashedSession(CommandCase):
         self.assertEqual(code, 0)
         self.assertIn("客户端没有响应，已重试一次", text)
 
+    def test_bridge_not_ready_is_retried_like_a_crash(self):
+        """会话里的页面 20 秒内没有就绪（BRIDGE_NOT_READY），也从头再来一次。"""
+        code, text = self.run_with(1, "BRIDGE_NOT_READY")
+        self.assertEqual(code, 0)
+        self.assertIn("客户端的脚本环境没有准备好，已重试一次", text)
+
     def test_progress_goes_to_stderr_only(self):
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
@@ -600,6 +606,25 @@ class CrashedSession(CommandCase):
         code, text = self.run_with(1, "INVALID_ARGUMENT")
         self.assertEqual(code, 4)
         self.assertNotIn("重试", text)
+
+
+class WholeBoardErrors(unittest.TestCase):
+    def test_netlist_error_has_no_place_and_says_what_it_is(self):
+        """编辑器的「网表对不上」没有层、没有对象，位置给的是 (0, 0)：不当作坐标，把编辑器的说明写上；飞线同样没有坐标。"""
+        result = merge("separate")
+        (pcb,) = result.project.index.data["profile"]["pcbs"]
+        item = {"ruleName": "Import Changes", "errorType": "Netlist Error", "layerIds": [], "position": {"x": 0, "y": 0}, "obj1": "",
+                "obj1Type": "Schematic Netlist", "obj2Type": "PCB Netlist", "explanation": "PCB and schematic netlist does not match."}
+        key = "netlist"
+        quiet = lambda: Observation(pcbs={pcb: {}}, pcb_drc={pcb: Counter()}, ratlines={pcb: Counter()})
+        merged = Observation(pcbs={pcb: {}}, pcb_drc={pcb: Counter({key: 1})}, pcb_drc_items={pcb: {key: item}}, ratlines={pcb: Counter({"OUT": 1})})
+        check = check_drc([quiet(), quiet(), quiet(), merged], result)
+        self.assertEqual(check.problems, ["Netlist Error（编辑器的说明：PCB and schematic netlist does not match.）", "网络 OUT 多了 1 条飞线（未布通）"])
+        self.assertEqual(check.unplaced, check.problems)
+        self.assertNotIn("x", check.violations[0])
+        spacing = _locate({"ruleName": "copperThickness1oz", "errorType": "Safe Spacing", "explanation": "copperThickness1oz", "layerIds": [1],
+                           "position": {"x": 0, "y": 0}}, pcb, result, {})
+        self.assertEqual((spacing["x"], "explanation" in spacing), (0, False))        # 有层的 (0, 0) 是真的坐标；说明只是规则名的不写
 
 
 class AutomaticNames(unittest.TestCase):
@@ -710,6 +735,130 @@ class Footprints(unittest.TestCase):
         same, apart = ({f"R{n}": ("A", second) for n in range(1, 8)} for second in ("A", "B"))
         check = self.check(same, apart, same, apart)
         self.assertEqual((len(check.notes), check.notes[-1], len(check.footprints)), (6, "其余 2 个见 JSON 报告里这一项的 footprints", 7))
+
+
+# 原理图和 PCB 上的网表：甲在原理图上把 MID 改名 SENSE，乙在 PCB 上把 OUT 改名 SENSE。
+# TP1、TP2、J1 只在 PCB 上，所以起点里 PCB 的 MID、OUT 比原理图多几个引脚。
+SCH_NETS = {"R1": {"2": "MID"}, "R2": {"1": "MID"}, "U1": {"3": "MID"}, "C1": {"1": "MID"}, "D1": {"1": "OUT"}, "R3": {"2": "OUT"}}
+PCB_NETS = {**SCH_NETS, "TP1": {"1": "MID"}, "TP2": {"1": "MID"}, "J1": {"1": "MID", "2": "OUT"}}
+
+
+def renamed(netlist, old, new, only=None):
+    """把网络 old 改名 new；only 给出时只改这些器件。"""
+    return {comp: {pin: new if net == old and (only is None or comp in only) else net for pin, net in pins.items()} for comp, pins in netlist.items()}
+
+
+def sync_copies(sch_uuid, pcb_uuid, *sides):
+    """sides 是四份 (原理图网表, PCB 网表)：起点、ours、theirs、合并结果。位号就是器件名。"""
+    props = lambda netlist: {comp: {"Designator": comp} for comp in netlist}
+    return [Observation(schematics={sch_uuid: s}, pcbs={pcb_uuid: p}, props={sch_uuid: props(s), pcb_uuid: props(p)},
+                        ratlines={pcb_uuid: Counter()}) for s, p in sides]
+
+
+class Sync(unittest.TestCase):
+    """原理图与 PCB 同步：合并凑出来的不一致不通过，某一边带来的写进提示，起点就有的只计数；
+    一边在原理图上、一边在 PCB 上改成同一个名字的，交给「需要确认」。"""
+
+    def check(self, *sides):
+        merged = merge("separate").project
+        (sch,), (pcb,) = merged.index.data["profile"]["schematics"], merged.index.data["profile"]["pcbs"]
+        return check_sync(sync_copies(sch, pcb, *sides), merged)
+
+    def test_renamed_to_one_name_on_different_views(self):
+        base, ours, theirs = (SCH_NETS, PCB_NETS), (renamed(SCH_NETS, "MID", "SENSE"), PCB_NETS), (SCH_NETS, renamed(PCB_NETS, "OUT", "SENSE"))
+        check = self.check(base, ours, theirs, (ours[0], theirs[1]))
+        self.assertTrue(check.ok)
+        self.assertEqual(check.summary, "新增不一致 0 处，某一边带来的 6 处，起点就有的 3 处")
+        self.assertEqual(check.notes, ["原理图 SENSE，PCB MID：C1.1、R1.2、R2.1、U1.3。ours 的副本里就不一致，起点不是这样",
+                                       "原理图 OUT，PCB SENSE：D1.1、R3.2。theirs 的副本里就不一致，起点不是这样"])
+        self.assertEqual([m["from"] for m in check.mismatches], ["ours", "theirs"])
+        item, = check.renamed
+        self.assertEqual(item["places"], [{"side": "ours", "view": "原理图", "old": ["MID"], "pins": ["C1.1", "R1.2", "R2.1", "U1.3"]},
+                                          {"side": "theirs", "view": "PCB", "old": ["OUT"], "pins": ["D1.1", "J1.2", "R3.2"]}])
+        self.assertIn("原理图上的 SENSE 是 ours 改的，原来是 MID（C1.1、R1.2、R2.1、U1.3），PCB 上的 SENSE 是 theirs 改的，原来是 OUT（D1.1、J1.2、R3.2）", item["text"])
+
+    def test_one_side_renaming_both_views_is_its_own_business(self):
+        """同一边在原理图和 PCB 上各改了一个网络、碰巧同名：它自己的副本就是这样，只提示，不用确认。"""
+        mine = (renamed(SCH_NETS, "MID", "SENSE"), renamed(PCB_NETS, "OUT", "SENSE"))
+        check = self.check((SCH_NETS, PCB_NETS), mine, (SCH_NETS, PCB_NETS), mine)
+        self.assertEqual((check.ok, check.renamed, {m["from"] for m in check.mismatches}), (True, [], {"ours"}))
+
+    def test_both_sides_on_the_pcb_are_not_this_check(self):
+        """两边都在 PCB 上改成同一个名字，是逐网络比较里的「两个已有网络连在一起」，这里不另报。"""
+        ours, theirs = (SCH_NETS, renamed(PCB_NETS, "MID", "SENSE")), (SCH_NETS, renamed(PCB_NETS, "OUT", "SENSE"))
+        merged = (SCH_NETS, renamed(renamed(PCB_NETS, "MID", "SENSE"), "OUT", "SENSE"))
+        self.assertEqual(self.check((SCH_NETS, PCB_NETS), ours, theirs, merged).renamed, [])
+        # 乙在两处都把 OUT 改名 SENSE，甲在原理图上把 MID 改名 SENSE：原理图上两个网络连在一起，由逐网络比较报，这里也不另报
+        theirs = (renamed(SCH_NETS, "OUT", "SENSE"), renamed(PCB_NETS, "OUT", "SENSE"))
+        merged = (renamed(theirs[0], "MID", "SENSE"), theirs[1])
+        self.assertEqual(self.check((SCH_NETS, PCB_NETS), (renamed(SCH_NETS, "MID", "SENSE"), PCB_NETS), theirs, merged).renamed, [])
+
+    def test_unconnected_pins_are_said_so(self):
+        """乙在 PCB 上把两个没接的引脚接到 SENSE。"""
+        pcb = {**PCB_NETS, "J2": {"1": "", "2": ""}}
+        theirs = {**pcb, "J2": {"1": "SENSE", "2": "SENSE"}}
+        ours = renamed(SCH_NETS, "MID", "SENSE")
+        item, = self.check((SCH_NETS, pcb), (ours, pcb), (SCH_NETS, theirs), (ours, theirs)).renamed
+        self.assertIn("PCB 上的 SENSE 是 theirs 改的，原来没有接（J2.1、J2.2）", item["text"])
+
+    def test_brought_by_the_merge(self):
+        """起点里 R1.2 两处不同，甲把原理图改成 PCB 的，乙把 PCB 改成原理图的：各自都一致了，合起来又不一致。"""
+        base = (SCH_NETS, {**PCB_NETS, "R1": {"2": "OUT"}})
+        ours, theirs = ({**SCH_NETS, "R1": {"2": "OUT"}}, base[1]), (SCH_NETS, PCB_NETS)
+        check = self.check(base, ours, theirs, (ours[0], theirs[1]))
+        self.assertEqual(check.problems, ["R1.2：原理图 OUT，PCB MID"])
+        self.assertEqual(check.summary, "新增不一致 1 处，起点就有的 3 处")
+
+    def test_many_groups_are_folded(self):
+        sch = {f"R{n}": {"1": f"N{n}"} for n in range(8)}
+        ours = {comp: {"1": f"M{n}"} for n, comp in enumerate(sch)}
+        check = self.check((sch, sch), (ours, sch), (sch, sch), (ours, sch))
+        self.assertEqual(len(check.notes), 6)
+        self.assertEqual(check.notes[-1], "其余 3 组见 JSON 报告里这一项的 mismatches")
+        self.assertEqual(len(check.mismatches), 8)
+
+
+class SyncConfirm(CommandCase):
+    """从命令行走一遍：一边在原理图上、一边在 PCB 上改成同一个名字，默认是「需要确认」，--strict 时是冲突，写了 accept 就放行。
+    编辑器换成假的，按上面的网表给出四份观测。"""
+
+    def run_with(self, *options):
+        def observer(project, pages):
+            profile = project.index.data["profile"]
+            (sch,), (pcb,) = profile["schematics"], profile["pcbs"]
+            files = project.files()
+            which = next((side for side in ("base", "ours", "theirs") if Project.load(self.root / side).files() == files), "merged")
+            ours, theirs = renamed(SCH_NETS, "MID", "SENSE"), renamed(PCB_NETS, "OUT", "SENSE")
+            nets = {"base": (SCH_NETS, PCB_NETS), "ours": (ours, PCB_NETS), "theirs": (SCH_NETS, theirs), "merged": (ours, theirs)}[which]
+            return sync_copies(sch, pcb, nets)[0]
+
+        fake = lambda *copies, **more: verify(*copies, observer=observer, **more)
+        with mock.patch.object(cli, "verify", fake), mock.patch.object(eda, "validate", lambda *a, **k: {"problems": []}):
+            code, text = self.run_case("separate", *options)
+        return code, text, json.loads(self.report.read_text(encoding="utf-8"))
+
+    def test_listed_for_confirmation(self):
+        code, text, report = self.run_with()
+        self.assertEqual(code, 0)
+        item, = report["confirm"]
+        self.assertEqual((item["kind"], item["where"], item["net"]), ("same-new-net", "原理图与 PCB", "SENSE"))
+        self.assertIn("原理图上的 SENSE 是 ours 改的，原来是 MID", item["detail"])
+        self.assertIn("PCB 上的 SENSE 是 theirs 改的，原来是 OUT", item["detail"])
+        self.assertIn("需要确认 1 处", text)
+        sync = next(c for c in report["verification"]["checks"] if c["name"] == "原理图与 PCB 同步")
+        self.assertEqual(sync["summary"], "新增不一致 0 处，某一边带来的 6 处，起点就有的 3 处")
+        self.assertEqual(len(sync["mismatches"]), 2)
+
+    def test_a_conflict_when_strict(self):
+        code, _, report = self.run_with("--strict")
+        self.assertEqual((code, [c["where"] for c in report["conflicts"]], report["confirm"]), (1, ["原理图与 PCB"], []))
+
+    def test_accepted(self):
+        _, _, report = self.run_with("--strict")
+        file = self.root / "裁决.json"
+        file.write_text(json.dumps({report["conflicts"][0]["id"]: "accept"}), encoding="utf-8")
+        code, _, report = self.run_with("--strict", "--resolve", str(file))
+        self.assertEqual((code, report["conflicts"], [r["where"] for r in report["resolved"]]), (0, [], ["原理图与 PCB"]))
 
 
 class Rewrites(unittest.TestCase):

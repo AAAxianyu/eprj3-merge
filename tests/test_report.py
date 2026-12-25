@@ -169,12 +169,16 @@ class Template(ReportCase):
         for encoding in ("utf-8", "utf-8-sig", "utf-16"):
             file.write_bytes('{"field-0123456789": "ours"}'.encode(encoding))
             self.assertEqual(load(file), {"field-0123456789": "ours"})
-        file.write_bytes('{"甲": "乙"}'.encode("gbk"))
-        for option in ("--resolve", "--claims"):
-            code, text = self.run_case("same-field", "--no-verify", option, str(file), "--ours-as", "甲")
-            self.assertEqual(code, 2)
-            self.assertIn("另存为 UTF-8", text)
-            self.assertNotIn("codec", text)
+        for raw, guess in (('{"甲": "乙"}'.encode("gbk"), False), ('{"甲": "乙"}'.encode("utf-16-le"), True), ('{"甲": "乙"}'.encode("utf-16-be"), True)):
+            file.write_bytes(raw)
+            for option in ("--resolve", "--claims"):
+                with self.subTest(raw=raw, option=option):
+                    code, text = self.run_case("same-field", "--no-verify", option, str(file), "--ours-as", "甲")
+                    self.assertEqual(code, 2)
+                    self.assertIn("另存为 UTF-8", text)
+                    self.assertEqual("没有 BOM 的 UTF-16" in text, guess)
+                    self.assertNotIn("codec", text)
+                    self.assertNotIn("Expecting", text)
 
 
 class KeepFiles(ReportCase):

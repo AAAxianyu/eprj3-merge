@@ -154,7 +154,46 @@ class Violations(unittest.TestCase):
         verification.checks[0].violations[0]["objects"] = [{"record": track, "from": None, "what": "原有的 走线"}, {"record": part + pad, "from": "ours", "what": "ours 改过的 焊盘"}]
         shot, = draw.shots(result, verification)
         seen = Picture(draw.picture(result, shot))
-        self.assertEqual(len(seen.shapes("polygon", OURS)), 1)
+        filled = [s for s in seen.root.iter(f"{SVG}polygon") if s.get("fill") == OURS]
+        rings = [s for s in seen.root.iter(f"{SVG}polygon") if s.get("stroke") == OURS and s.get("fill") == "none"]
+        self.assertEqual((len(filled), len(rings)), (1, 1))         # 这个焊盘，和它的孔的轮廓
+        self.assertNotEqual(seen.root.findall(f".//{SVG}polygon")[-1].get("fill"), "#ffffff")      # 孔不再盖在最上面
+
+    def hole_and_pad(self):
+        """甲把 R3 换成直插封装，乙把 R4 挪过来，R4 的 1 脚焊盘正压在 R3 的 1 脚的孔上：违例写的是这个孔和这个焊盘。"""
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        cases._swap_footprint(edits[1])
+        result, _ = settle(*(e.project for e in edits))
+        src = result.project.sources[cases.PCB]
+        doc = next(d for d in src.documents if d.doc_type == "PCB")
+        found = {a["Designator"].fields["value"]: (rid, a["Footprint"].fields["value"]) for rid, a in attributes(doc.live()).items() if "Designator" in a}
+        parts = placed(doc, {d.uuid: d.live() for d in src.documents if d.doc_type == "FOOTPRINT"})
+        number, _, (ring, *_) = parts[found["R3"][0]].pads[0]
+        cx, cy = (min(v) / 2 + max(v) / 2 for v in zip(*ring))
+        edits[2].move("R4", cx + 30, cy)
+        result, _ = settle(*(e.project for e in edits))
+        doc = next(d for d in result.project.sources[cases.PCB].documents if d.doc_type == "PCB")
+        first = lambda name: found[name][0] + next(r.id for d in src.documents if d.uuid == found[name][1] for r in d.live().values() if r.type == "PAD")
+        item = {"errorType": "Safe Spacing", "position": {"x": cx, "y": cy}, "layerIds": [1], "minDistance": 0, "clearance": 0.6,
+                "obj1": first("R3"), "obj1Type": "Hole", "obj2": first("R4"), "obj2Type": "SMD Pad"}
+        violation = _locate(item, doc.uuid, result, _fill_owner(result.project))
+        shot, = [s for s in draw.shots(result, SimpleNamespace(checks=[SimpleNamespace(violations=[violation])])) if s.id is None]
+        return shot, Picture(draw.picture(result, shot))
+
+    def test_a_hole_in_a_violation_is_drawn_on_top_and_see_through(self):
+        """孔参与违例时，孔用那一边的颜色、半透明、画在最上面；它外面的铜照旧是灰的。对方的焊盘伸进孔里的那一段看得见。"""
+        shot, seen = self.hole_and_pad()
+        self.assertEqual(len(shot.holes), 1)
+        polygons = seen.root.findall(f".//{SVG}polygon")
+        color = draw.COLORS[shot.whose[next(iter(shot.holes))]]
+        bore, = [p for p in polygons if p.get("fill") == color]
+        self.assertEqual((bore.get("fill-opacity"), bore.get("stroke")), ("0.3", color))
+        other, = {draw.COLORS[w] for w in shot.whose.values()} - {color}
+        self.assertGreater(polygons.index(bore), max(polygons.index(p) for p in polygons if p.get("fill") == other))
+        self.assertFalse([p for p in polygons[polygons.index(bore):] if p.get("fill") == "#ffffff"])
+        swatch = next(r for r in seen.root.iter(f"{SVG}rect") if r.get("rx") == "2" and r.get("stroke") == color)
+        self.assertEqual(swatch.get("fill-opacity"), "0.3")         # 图例和图上的孔一个样子
+
 
     def test_not_drawn_when_an_object_cannot_be(self):
         """有一个对象画不出来（例如铺铜），整张不画，说一句。"""
@@ -164,6 +203,40 @@ class Violations(unittest.TestCase):
         said = []
         self.assertEqual(draw.save(result, verification, Path("不会建的目录"), "x", str, said.append), [])
         self.assertIn("没有画图：画不出", said[0])
+        self.assertFalse(Path("不会建的目录").exists())
+
+
+class Stacked(unittest.TestCase):
+    def test_parts_exactly_on_top_of_each_other(self):
+        """甲把 R3、乙把 R4 挪到同一个位置，两个电阻一模一样：后列出的那个只画虚线轮廓，图例也这样画。"""
+        edits = [cases.Edit(n) for n in ("base", "ours", "theirs")]
+        edits[1].move("R3", 1000, 600)
+        edits[2].move("R4", 1000, 600)
+        result, _ = settle(*(e.project for e in edits))
+        shot, = [s for s in draw.shots(result, None) if "叠在一起" in s.title]
+        seen = Picture(draw.picture(result, shot))
+        mine, other = (shot.whose[i] for i in shot.whose)
+        late = draw.COLORS[other]
+        self.assertTrue(seen.shapes("polygon", late))
+        for p in seen.root.iter(f"{SVG}polygon"):
+            if late in (p.get("fill"), p.get("stroke")):
+                self.assertEqual((p.get("fill"), p.get("stroke-dasharray")), ("none", "6 4"))
+        self.assertTrue([p for p in seen.root.iter(f"{SVG}polygon") if p.get("fill") == draw.COLORS[mine]])
+        self.assertIn("（虚线）", seen.text)
+        swatch = next(r for r in seen.root.iter(f"{SVG}rect") if r.get("rx") == "2" and r.get("stroke") == late)
+        self.assertEqual(swatch.get("fill"), "none")
+        _, crossing = Places().draw("stacked-parts")[:2]
+        self.assertNotIn("（虚线）", crossing.text)          # 只是部分叠着的，照常画
+
+class Unplaced(unittest.TestCase):
+    def test_problems_without_a_place_are_mentioned(self):
+        """飞线、整块板的网表错误没有坐标，画不了图；标准错误里说一句，不建目录。"""
+        result, _ = settle(*cases.CASES["separate"].build())
+        lines = ["网络 OUT 多了 1 条飞线（未布通）", "Netlist Error（编辑器的说明：PCB and schematic netlist does not match.）"]
+        check = SimpleNamespace(violations=[{"rule": "Netlist Error", "objects": []}], unplaced=lines)
+        said = []
+        self.assertEqual(draw.save(result, SimpleNamespace(checks=[check]), Path("不会建的目录"), "x", str, said.append), [])
+        self.assertEqual(said, ["复验里有 2 处问题没有坐标，没有画图：" + "；".join(lines)])
         self.assertFalse(Path("不会建的目录").exists())
 
 

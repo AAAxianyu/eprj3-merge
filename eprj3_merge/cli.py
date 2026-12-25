@@ -13,6 +13,7 @@ from pathlib import Path
 from . import __version__, claims, doctor, draw, eda, gitrepo, mcp, output, resolve
 from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
+from .output import reason
 from .project import Project
 from .records import FormatError, text_of
 from .semantics import footprints_in_one_place, same_new_net
@@ -107,14 +108,18 @@ def load_policy(project: Project, args) -> dict:
 
 
 def note_joined(result, verification, strict: bool) -> None:
-    """把复验里看到的同名新网络并进「需要确认」；strict 时记为冲突。"""
-    known = [*(c.data for c in result.confirm), *(r for r in result.resolved if r["kind"] == "same-new-net")]
+    """把复验里看到的同名新网络并进「需要确认」；strict 时记为冲突。
+    一边在原理图上、另一边在 PCB 上改成同一个名字的，也是这样处理。"""
+    known = [*((c.where, c.data) for c in result.confirm), *((r["where"], r) for r in result.resolved if r["kind"] == "same-new-net")]
     for title, uuid, net, pins in (j for c in verification.checks for j in c.joined):
-        mine = [d for d in known if (d["net"], d["scope"]) == (net, uuid)]
+        mine = [d for where, d in known if (where, d["net"], d["scope"]) == (title, net, uuid)]
         for data in mine:
             data["pins"] = pins
         if not mine:
             same_new_net(result, title, uuid, net, f"两边各自新建了同名网络 {net}，合并后按名字相连（{title}）", strict, [], pins)
+    for item in (r for c in verification.checks for r in c.renamed):
+        same_new_net(result, "原理图与 PCB", item["pcb"], item["net"], item["text"], strict, item["places"], item["pins"],
+                     target=("net", item["schematic"], item["pcb"], item["net"]))
 
 
 # 这几类可能要等编辑器给出网表才发现
@@ -229,15 +234,6 @@ def check_outputs(args) -> None:
 
 def who(args) -> dict:
     return {"resolve": args.resolve and str(args.resolve), "ours_as": args.ours_as, "theirs_as": args.theirs_as}
-
-
-def reason(exc: Exception) -> str:
-    """给人看的错误说明；系统给的文件错误换成中文。"""
-    for kind, text in ((FileNotFoundError, "找不到 {}"), (PermissionError, "没有权限读写 {}"),
-                       (IsADirectoryError, "{} 是目录，应该是文件"), (NotADirectoryError, "{} 不是目录")):
-        if isinstance(exc, kind) and exc.filename:
-            return text.format(exc.filename)
-    return str(exc)
 
 
 def failed(exc: Exception) -> int:

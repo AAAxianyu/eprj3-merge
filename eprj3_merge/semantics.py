@@ -631,7 +631,7 @@ def joined_nets(result: Result, title: str, uuid: str, net: str, sides: dict[str
         f"基线里 {' 和 '.join(old)} 是不同的网络，两边各把其中的引脚接到同一个新名字 {net} 上，合并后连在了一起（{title}）：{says}" + (f"。相连的引脚：{'、'.join(pins[:12])}" + (f" 等 {len(pins)} 个" if len(pins) > 12 else "") if pins else ""),
         field="net", choices=("accept",), target=("net", uuid, net), evidence=old, data={"net": net, "scope": uuid, "old_nets": old, "pins": pins},
         hint="不是同一个网络，就让一边换个名字；确实要把它们连起来，就在裁决文件里写 accept")
-    result.confirm = [c for c in result.confirm if (c.data["net"], c.data["scope"]) != (net, uuid)]     # 不用再列一遍「需要确认」
+    result.confirm = [c for c in result.confirm if (c.where, c.data["net"], c.data["scope"]) != (title, net, uuid)]     # 不用再列一遍「需要确认」
     if result.take(conflict):
         result.resolved = [r for r in result.resolved if r["id"] != conflict.id]        # 离线时记过一次，复验时换成带引脚的
         result.settle(conflict, "accept")
@@ -640,9 +640,11 @@ def joined_nets(result: Result, title: str, uuid: str, net: str, sides: dict[str
     return conflict
 
 
-def same_new_net(result: Result, title: str, uuid: str, net: str, text: str, strict: bool, places: list[dict], pins: list[str] | None) -> None:
-    """默认列为「需要确认」，strict 时报冲突；裁决文件里写了 accept 就算确认过。pins 要等编辑器给出网表才有。"""
-    conflict = Conflict("same-new-net", title, f"网络 {net}", text, field="net", choices=("accept",), target=("net", uuid, net),
+def same_new_net(result: Result, title: str, uuid: str, net: str, text: str, strict: bool, places: list[dict], pins: list[str] | None,
+                 target: tuple | None = None) -> None:
+    """默认列为「需要确认」，strict 时报冲突；裁决文件里写了 accept 就算确认过。pins 要等编辑器给出网表才有。
+    target 默认是这张原理图或 PCB 上的这个网络；跨原理图和 PCB 的另给，标识才不会和只在一处的撞上。"""
+    conflict = Conflict("same-new-net", title, f"网络 {net}", text, field="net", choices=("accept",), target=target or ("net", uuid, net),
                         hint="确实是同一个网络就在裁决文件里写 accept；不是就让一边换个名字", evidence=places or pins,
                         data={"net": net, "scope": uuid, "places": places, "pins": pins})
     take = result.take(conflict)
