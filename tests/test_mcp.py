@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import ROOT, cases                                 # noqa: E402
-from eprj3_merge import __version__, eda, mcp                   # noqa: E402
+from eprj3_merge import __version__, eda, mcp, output           # noqa: E402
 from test_git import GitCase                                    # noqa: E402
 
 MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
@@ -205,6 +205,7 @@ class Tools(McpCase):
         self.assertEqual((got["exit_code"], result["isError"]), (0, False))
         self.assertTrue(Path(sides["out"]).exists())
         self.assertIn(f"报告没有写成：{folder} 是目录，应该是文件", got["notes"])
+        self.assertEqual(output.reason(PermissionError(13, "Permission denied", str(folder))), f"{folder} 是目录，应该是文件")     # Windows 上报的是这个
 
     def test_options_reach_the_command_line(self):
         self.assertEqual(mcp.command("merge_projects", {"base": "/b", "renumber": True, "strict": False, "verify": False, "ours_as": "甲", "timeout": 300}),

@@ -58,7 +58,9 @@ def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
 
 
 def reason(exc: Exception) -> str:
-    """给人看的错误说明；系统给的文件错误换成中文。"""
+    """给人看的错误说明；系统给的文件错误换成中文。Windows 上往目录里写文件报的是没有权限，按目录说。"""
+    if isinstance(exc, PermissionError) and exc.filename and Path(exc.filename).is_dir():
+        return f"{exc.filename} 是目录，应该是文件"
     for kind, text in ((FileNotFoundError, "找不到 {}"), (PermissionError, "没有权限读写 {}"),
                        (IsADirectoryError, "{} 是目录，应该是文件"), (NotADirectoryError, "{} 不是目录")):
         if isinstance(exc, kind) and exc.filename:
