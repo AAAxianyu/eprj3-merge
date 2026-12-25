@@ -115,6 +115,7 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "renumber_command": (_command([*argv, "--renumber"])
                              if any(c.kind == "designator" for c in result.conflicts) else None),
         "next_command": None,
+        "drawings": [],
         "verification": None if verification is None else {
             "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
             "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes,
@@ -202,7 +203,7 @@ def as_text(report: dict) -> str:
     """给人看的报告：要处理的放最前面，统计放在后面，最后是结论和下一步。"""
     people = {side: report["inputs"].get(f"{side}_as") for side in ("ours", "theirs")}
     say = naming(people)
-    lines = []
+    lines, pictures = [], {d["id"]: d["file"] for d in report["drawings"]}
     if report["conflicts"]:
         kinds = Counter(c["kind"] for c in report["conflicts"])
         lines.append(f"冲突 {len(report['conflicts'])} 处（{'，'.join(f'{k} {v}' for k, v in kinds.items())}）：")
@@ -214,6 +215,8 @@ def as_text(report: dict) -> str:
                 rows = [(say(side), _value(c[side])) for side in ("base", "ours", "theirs") if side in c]
                 wide = max(7, *(_width(name) + 1 for name, _ in rows)) if rows else 0
                 lines += [f"     {name}{' ' * (wide - _width(name))}{value}" for name, value in rows]
+            if c["id"] in pictures:
+                lines.append(f"     图：{pictures[c['id']]}")
             if c.get("hint"):
                 lines.append(f"     建议：{say(c['hint'])}")
             lines.append(f"     标识：{c['id']}，" + (f"可裁决为 {' / '.join(c['choices'])}" if c["choices"] else "不能靠裁决解决，要改其中一份输入"))
@@ -228,6 +231,8 @@ def as_text(report: dict) -> str:
             if len(c["problems"]) > 20:
                 lines.append(f"      - 其余 {len(c['problems']) - 20} 条见 JSON 报告")
             lines += [f"      提示：{say(p)}" for p in c["notes"]]
+        if others := [d["file"] for d in report["drawings"] if d["id"] is None]:
+            lines.append(f"  新增违例的图：{'、'.join(others)}")
         lines += [f"  注意：{r}" for r in check["retries"]]
     if report["resolved"]:
         lines.append(f"\n按裁决文件处理 {len(report['resolved'])} 处：")

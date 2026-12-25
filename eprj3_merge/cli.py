@@ -10,7 +10,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
-from . import __version__, claims, doctor, eda, gitrepo, mcp, output, resolve
+from . import __version__, claims, doctor, draw, eda, gitrepo, mcp, output, resolve
 from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
 from .project import Project
@@ -183,6 +183,15 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
         return NO_CLIENT, f"无法完成复验：{exc}", result, verification
 
 
+def describe(result: Result, verification: Verification | None, status: str, code: int, inputs: dict, args) -> dict:
+    """JSON 报告；写了 --draw 就先把有坐标的冲突画成图。画不成只说一句，不影响结论。"""
+    report = output.as_dict(result, verification, status, code, {**inputs, **who(args)}, args.argv)
+    if args.draw:
+        say = output.naming({OURS: args.ours_as, THEIRS: args.theirs_as})
+        report["drawings"] = draw.save(result, verification, Path(args.draw), args.typed_draw, say, lambda text: print(text, file=sys.stderr))
+    return report
+
+
 def show(report: dict, args) -> None:
     """写出待填的裁决文件，打印报告，再写 JSON 报告。"""
     typed = args.typed_template         # 命令里原样写的路径；经 git 调用时，实际写的位置不一样
@@ -209,11 +218,13 @@ def write_report(report: dict, args) -> None:
 
 
 def check_outputs(args) -> None:
-    """--json 和 --resolve-template 指到别的文件上时，动手之前就拒绝。"""
+    """--json、--resolve-template 指到别的文件上，或者 --draw 指到工程里面时，动手之前就拒绝。"""
     if getattr(args, "json", None):
         output.check_report(args.json)
     if getattr(args, "resolve_template", None):
         output.check_template(args.resolve_template, args.resolve)
+    if getattr(args, "draw", None):
+        draw.check_folder(args.draw, *(getattr(args, k) for k in ("base", "ours", "theirs", "out") if hasattr(args, "out")))
 
 
 def who(args) -> dict:
@@ -248,9 +259,7 @@ def cmd_merge(args) -> int:
     if code == OK:
         output.write(result.project, out, current)
     status = f"已合并到 {out}，{status}。" if code == OK else f"{status}。没有写出任何文件。"
-    show(output.as_dict(result, verification, status, code,
-                        {"base": str(args.base), "ours": str(args.ours), "theirs": str(args.theirs), "out": str(out), **who(args)},
-                        args.argv), args)
+    show(describe(result, verification, status, code, {"base": str(args.base), "ours": str(args.ours), "theirs": str(args.theirs), "out": str(out)}, args), args)
     return code
 
 
@@ -272,8 +281,8 @@ def merge_commits(repo: gitrepo.Repo, commits: tuple[str, str, str], names: tupl
         code, status = (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "工程没有要合并的改动")
     result.notes[:0] = todo.notes
     tree = gitrepo.merged_tree(repo, todo, project) if code == OK else None
-    inputs = {**dict(zip(("base", "ours", "theirs"), commits)), "project": todo.root, **who(args)}
-    return code, status, output.as_dict(result, verification, status, code, inputs, args.argv), tree
+    inputs = {**dict(zip(("base", "ours", "theirs"), commits)), "project": todo.root}
+    return code, status, describe(result, verification, status, code, inputs, args), tree
 
 
 def guess_names(repo: gitrepo.Repo, base: str, args, ours: str | None, theirs: str | None) -> None:
@@ -377,8 +386,8 @@ def strategy(argv: list[str] | None = None) -> int:
     parser.add_argument("bases", nargs="*")
     cut = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:cut])
-    args.argv, args.typed_template = argv, args.resolve_template
-    for name in ("resolve", "resolve_template", "json", "claims"):        # git 在仓库顶层运行策略，相对路径要从用户所在的目录算
+    args.argv, args.typed_template, args.typed_draw = argv, args.resolve_template, args.draw
+    for name in ("resolve", "resolve_template", "draw", "json", "claims"):        # git 在仓库顶层运行策略，相对路径要从用户所在的目录算
         if getattr(args, name):
             setattr(args, name, os.path.join(os.environ.get("GIT_PREFIX", ""), getattr(args, name)))
     heads = argv[cut + 1:]
@@ -425,6 +434,7 @@ def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
     cmd.add_argument("--resolve", metavar="文件", help="冲突裁决文件：{冲突标识: ours / theirs / base / accept / stay / follow}，空着的等于没有决定")
     cmd.add_argument("--resolve-template", metavar="文件", help="有冲突时写出待填的裁决文件，每处一行；已经用 --resolve 决定过的会带上")
+    cmd.add_argument("--draw", metavar="目录", help="把 PCB 上有坐标的冲突各画一张 SVG，写进这个目录：走线相碰、器件叠放、复验里新增的 DRC 违例")
     cmd.add_argument("--ours-as", metavar="名字", help="ours 是认领范围里的谁；写明了才检查这一边有没有越界")
     cmd.add_argument("--theirs-as", metavar="名字", help="theirs 是认领范围里的谁")
     cmd.add_argument("--claims", metavar="文件", help=f"认领范围文件，默认用基线工程里的 {claims.CLAIMS}")
@@ -489,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
     add_merge_options(cmd)
     args = parser.parse_args(argv)
     args.argv = sys.argv[1:] if argv is None else list(argv)
-    args.typed_template = getattr(args, "resolve_template", None)
+    args.typed_template, args.typed_draw = getattr(args, "resolve_template", None), getattr(args, "draw", None)
     args.next_command = lambda typed: output.next_command(args.argv, typed)
     try:
         check_outputs(args)

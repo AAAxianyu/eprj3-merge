@@ -47,6 +47,21 @@ python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/the
 - 文件存成 UTF-8；Windows 上记事本或 PowerShell 存成的带 BOM 的 UTF-8、UTF-16 也认。
 - 也可以自己从头写，格式就是上面这样。JSON 报告里的 `resolve_template` 是同样的内容。
 
+## 看冲突在板上哪里
+
+有冲突时不写出文件，没法在编辑器里打开看。加上 `--draw 目录`，PCB 上有坐标的冲突会各画一张 SVG，用浏览器就能打开：
+
+```bash
+python3 examples/cases.py crossing demo3
+python3 -m eprj3_merge merge --base demo3/base --ours demo3/ours --theirs demo3/theirs --out demo3/out --draw 图
+```
+
+- 画三种：走线或过孔碰到一起（`overlap`）、器件叠在一起（`placement`），以及复验报出的新增 DRC 违例，最多画前 20 条。别的冲突没有坐标，不画。
+- 两边的对象各用一种颜色，红圈是报告里写的坐标，右上角的小图标出这是板上哪一块。
+- **是按文件里的坐标画的示意，不是编辑器截图**，也不参与任何判定。只画走线、过孔、焊盘、元件外形和板框；铺铜、填充、丝印没有画。参与冲突的对象有一个画不出来（例如铺铜），那一张就不画，在标准错误里说一句。
+- 目录不能在工程目录里面。已经有的文件，只有本工具以前画的才会重画，别的不动；以前画的图不会自动删掉，以报告里列出的为准。
+- 报告里每处冲突下面写着对应的图，JSON 里在 `drawings`。
+
 ## 可以写什么
 
 | 写法 | 意思 | 用于 |

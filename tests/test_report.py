@@ -280,6 +280,8 @@ class Walkthrough(CommandCase):
         self.assertEqual(file.read_text(encoding="utf-8"), template.split("```json\n")[1].split("```")[0])
         file.write_text(file.read_text(encoding="utf-8").replace('""', '"theirs"'), encoding="utf-8")
         self.assertEqual(self.shell(again.split("```")[0].rstrip() + " --no-verify")[0], 0, self.said)
+        self.assertEqual(self.shell(text.split("```bash\n")[4].split("```")[0])[0], 1, self.said)
+        self.assertEqual(len(list((self.root / "图").glob("*.svg"))), 1)
 
     def test_links_between_documents(self):
         """仓库里的文档互相链接的文件和小标题都在。"""

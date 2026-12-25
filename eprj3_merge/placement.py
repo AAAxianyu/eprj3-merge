@@ -30,10 +30,16 @@ class Placed:
     box: tuple = field(default=())
 
 
-def _place(rec: Record, name: str, uuid: str, footprint: dict[str, Record]) -> Placed | None:
+def onto_board(rec: Record):
+    """返回一个函数：把封装坐标里的几个图形摆到器件所在的位置。底层的先沿 y 方向镜像再旋转。"""
     f = rec.fields
     flip = f.get("layerId") == BOTTOM
-    put = lambda pieces: [turn([(x, -y) for x, y in p] if flip else p, f.get("angle") or 0, f["x"], f["y"]) for p in pieces]
+    return lambda pieces: [turn([(x, -y) for x, y in p] if flip else p, f.get("angle") or 0, f["x"], f["y"]) for p in pieces]
+
+
+def _place(rec: Record, name: str, uuid: str, footprint: dict[str, Record]) -> Placed | None:
+    f = rec.fields
+    flip, put = f.get("layerId") == BOTTOM, onto_board(rec)
     pads = [(str(pad.fields.get("num")), FLIPPED.get(layer, layer) if flip else layer, put(pieces))
             for pad in footprint.values() if pad.type == "PAD" for layer, pieces in pad_outlines(pad)]
     body = put(body_outline(footprint))

@@ -18,6 +18,7 @@
 | `resolve_template` | 待填的裁决：`{"冲突标识": ""}`，已经用裁决文件决定过的带着原来的值。没有能裁决的冲突时是 `null` |
 | `renumber_command` | 有位号重复时，自动改号的命令。从 MCP 调用时写的是该加哪个参数 |
 | `next_command` | 有冲突时接下来运行的命令。从 MCP 调用时写的是该怎么再调用一次 |
+| `drawings` | 写了 `--draw` 时画出来的图，每张有 `file`、所在的 PCB 文件 `where`、坐标 `x` 和 `y`；`id` 是冲突标识，复验里新增的 DRC 违例没有标识，是 `null` |
 | `verification` | 复验的结果；`null` 是**没有复验**。`ok` 是不是全部通过，`seconds` 用时，`retries` 是客户端没有响应或崩溃、重做过的步，`checks` 是六项检查，每项有 `name`、`ok`、`summary`、`problems`（不通过的原因）和 `notes`（提示，不影响通过）；DRC 那一项另有 `violations`，封装那一项另有 `footprints` |
 | `resolved` | 按裁决文件处理了哪几处，`take` 是取了什么，`dropped` 是放弃了哪些改动 |
 | `renames` | 自动改过的位号和唯一 ID |

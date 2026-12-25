@@ -101,6 +101,7 @@ python3 -m eprj3_merge merge --base 起点 --ours 甲的副本 --theirs 乙的�
 - `--strict`：两边各自新建了同名网络时报冲突。默认放行，在报告里单列「需要确认」。两边把不同的已有网络改成同一个名字的，不论加不加都报冲突。
 - `--resolve-template 文件`：有冲突时写出一份待填的裁决文件，每处一行，值空着。
 - `--resolve 文件`：填好的裁决文件，逐条写明取哪一边，或者确认放行；空着的等于没有决定，照旧报冲突。可以写什么见 [docs/resolving.md](docs/resolving.md)。
+- `--draw 目录`：把 PCB 上有坐标的冲突各画一张 SVG，看得到冲突在板上哪里、是哪两个对象。见 [docs/resolving.md](docs/resolving.md#看冲突在板上哪里)。
 - `--ours-as 名字`、`--theirs-as 名字`：两边各是认领范围里的谁，写明了才检查越界，见下面「多人分工」。报告里也会写成「甲（ours）」「乙（theirs）」。
 - `--json 文件`：另外写一份机器可读的报告，字段见 [docs/report.md](docs/report.md)。只写到新文件，或者盖掉以前的报告；指到别的文件上会拒绝。
 - `--no-verify`：没有客户端时只合并、不复验，报告里会写明没有复验。不带复验只能发现合并阶段的冲突，有的语义冲突要靠复验才拦得住，[对照表](docs/semantic-conflicts.md)里逐个标明了。
