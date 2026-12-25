@@ -62,7 +62,7 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 | G4.1 | 没有客户端、客户端中断时退出码 4，不写出；比较器自己的测试通过 | 离线档 | `test_cases.CommandLine`、`test_cases.CrashedSession`、`test_netcompare` |
 | G4.2 | 编辑器测试：案例工程本身没有格式、改写和 DRC 问题；跳过合并阶段的检查，复验单独也拦得住；合起来才有的封装不一致拦得住 | 完整档 | `tests/editor` 里的 6 项 |
 
-「不通过不写出」的直接证据是 G3.2：复验不通过的用例，输出目录都没有出现。六项检查的判据见 [verification.md](verification.md)。
+「不通过不写出」的直接证据是 G3.2：复验不通过的用例，输出目录都没有出现。有两种情况不经过复验就写出：加了 `--no-verify`，报告和 `git-merge` 的提交说明里会写明没有复验；在 Git 里只有一边改过工程，结果和那一边逐字节相同，直接取那一边。六项检查的判据见 [verification.md](verification.md)。
 
 ### G5 PCB 空间冲突定位到坐标和来源（10%）
 
@@ -99,7 +99,7 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 | G8.2 | 两个宿主用同一工具版本各跑同一组 7 个用例，日志和判定在仓库里，没过的照实列出 | 离线档 | 核对 [trials/results](../trials/results/README.md) 里的记录 |
 | G8.3 | Skill 里的脚本照抄出来能在编辑器里改动、保存、合并；取消调用会关掉会话 | 完整档 | `tests/editor` 里的 2 项 |
 
-G8.2 核对的是已有的记录，不重跑宿主：重跑要用掉两个账号的额度。两个宿主各过了 6 个用例，没过的都是用例 6「自查越界」，原因和后来的修改见 [trials/results](../trials/results/README.md)。实测用的是 0.6.0，之后的版本没有重跑这一组。
+G8.2 核对的是已有的记录，不重跑宿主：重跑要用掉两个账号的额度。它的判据是「实测过，没过的照实列出」，不是「都过了」，所以结果一格写的是几比几。两个宿主各过了 6 个用例，没过的都是用例 6「自查越界」，原因和后来的修改见 [trials/results](../trials/results/README.md)。实测用的是 0.6.0，之后的版本没有重跑这一组。
 
 ### G9 并行工作流命令（5%）
 

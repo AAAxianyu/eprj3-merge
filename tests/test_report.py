@@ -152,9 +152,16 @@ class Template(ReportCase):
 
     def test_commands_keep_the_other_options(self):
         argv = ["merge", "--base", "b", "--resolve", "旧.json", "--resolve-template=x.json", "--renumber"]
-        self.assertTrue(output.next_command(argv, None).endswith("merge --base b --renumber --resolve '旧.json' --resolve-template '旧.json'")
-                        or os.name == "nt", output.next_command(argv, None))
+        self.assertTrue(output.next_command(argv, None).endswith("merge --base b --renumber --resolve 旧.json --resolve-template 旧.json"), output.next_command(argv, None))
         self.assertEqual(output.next_command(argv, "新.json", bare=True), ["merge", "--base", "b", "--renumber", "--resolve=新.json"])
+
+    def test_quotes_only_where_the_shell_needs_them(self):
+        words = ["乙", "我的 副本", "a$b", "x;y", "it's", "", "*", "~/a", "甲（一）", "--ours-as=甲", "新的"]
+        text = output._join(words)
+        self.assertEqual(shlex.split(text), words)
+        self.assertEqual([w for w in text.split() if w in words], ["乙", "--ours-as=甲", "新的"])
+        self.assertEqual(output.strategy_command(["--renumber"], "修 (1)"), "git merge -s eprj3 -X renumber '修 (1)'")
+        self.assertTrue(output.strategy_command([], "<分支>").endswith(" <分支>"))
 
     def test_encodings_written_by_windows(self):
         """PowerShell 5 的 > 写出来的是带 BOM 的 UTF-16。认不出来的编码给一句能照做的话，不给解码器的原话。"""

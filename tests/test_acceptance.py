@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "examples")]
@@ -143,6 +144,35 @@ class Judging(unittest.TestCase):
         detail, _ = acceptance.save(done, [{"id": "G2.4", "what": "x", "state": state, "seen": said, "seconds": 1.0}], self.root / "saved")
         kept = json.loads(detail.read_text(encoding="utf-8"))["cases"]
         self.assertEqual([n for n, c in kept.items() if c["retries"]], ["both-add（复验）"])
+
+    def test_trials_are_counted_not_called_a_pass(self):
+        """两个宿主的实测写几比几；单独重跑的另列，不替换原来的结果；日志少了或版本混了算没过。"""
+        done = acceptance.Run(False, ["G8.2"])
+        self.addCleanup(done.tmp.cleanup)
+
+        def put(name, case, passed, version="0.6.0"):
+            folder = self.root / "results" / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "host.jsonl").write_text("", encoding="utf-8")
+            record = {"case": case, "passed": passed, "host_exit_code": 0, "calls": [{"reply": f'{{"tool_version": "{version}"}}'}]}
+            (folder / "record.json").write_text(json.dumps(record), encoding="utf-8")
+        for host in ("claude", "codex"):
+            for n in range(1, 8):
+                put(f"{host}-case{n}", n, n != 6)
+        put("claude-case6s", "6s", True, "0.8.0")
+        with mock.patch.object(acceptance, "TRIALS", self.root / "results"):
+            rows = acceptance.judge(done)
+            self.assertEqual(rows[0]["state"], PASS)
+            table = acceptance.as_table(rows)
+            self.assertIn("| **已实测，各 6/7** | |", table)
+            self.assertRegex(table, r"\| G8\.2 \| [^|]+ \| 已实测，各 6/7 \| Claude Code 7 个用例过 6，没过的是用例 6；")
+            self.assertIn("单独重跑的：Claude Code 用例 6s（0.8.0）过", table)
+            put("codex-case5", 5, False)
+            self.assertIn("已实测，Claude Code 6/7、Codex 5/7", acceptance.as_table(acceptance.judge(done)))
+            put("codex-case5", 5, True, "0.8.0")
+            self.assertEqual(acceptance.judge(done)[0]["state"], FAIL)
+            (self.root / "results" / "codex-case5" / "host.jsonl").unlink()
+            self.assertIn("没有记录：Codex 用例 5", acceptance.judge(done)[0]["seen"])
 
     def test_a_missing_client_is_not_a_pass(self):
         done = acceptance.Run(True, ["T1", "G4.2"])

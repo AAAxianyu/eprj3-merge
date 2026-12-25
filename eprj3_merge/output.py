@@ -29,10 +29,15 @@ def fix_console() -> None:
                 stream.reconfigure(encoding="utf-8")
 
 
+def _join(words: list[str]) -> str:
+    """拼成一条 shell 命令。shlex 给所有非 ASCII 的字都加引号；中文的名字和路径不用加，只有真的带特殊字符时才加。"""
+    return " ".join(word if word and re.fullmatch(r"[\w@%+=:,./-]+", word) else shlex.quote(word) for word in words)
+
+
 def _command(argv: list[str]) -> str:
     """可以原样粘贴运行的命令：程序名照这次运行的方式写，引号按系统的习惯加。"""
     program = ["eprj3-merge"] if Path(sys.argv[0]).stem == "eprj3-merge" else [Path(sys.executable).stem, "-m", "eprj3_merge"]
-    return (subprocess.list2cmdline if os.name == "nt" else shlex.join)([*program, *argv])
+    return (subprocess.list2cmdline if os.name == "nt" else _join)([*program, *argv])
 
 
 def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
@@ -141,8 +146,9 @@ RESOLVING = ("--resolve", "--resolve-template")
 
 
 def strategy_command(options: list[str], branch: str) -> str:
-    """经 git 调用时，选项要写成 -X，去掉开头的两横。"""
-    return shlex.join(["git", "merge", "-s", "eprj3", *(word for option in options for word in ("-X", option.removeprefix("--")))]) + f" {branch}"
+    """经 git 调用时，选项要写成 -X，去掉开头的两横。不知道分支名时，留着「<分支>」给人填。"""
+    words = ["git", "merge", "-s", "eprj3", *(word for option in options for word in ("-X", option.removeprefix("--")))]
+    return _join(words) + (f" {branch}" if branch == "<分支>" else f" {_join([branch])}")
 
 
 def next_command(argv: list[str], written: str | None, bare: bool = False) -> str | list[str]:

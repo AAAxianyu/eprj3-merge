@@ -37,6 +37,7 @@ from eprj3_merge.output import fix_console              # noqa: E402
 
 PASS, FAIL, NOT_RUN, CLIENT_ONLY = "通过", "没过", "没跑成", "要客户端"
 SAVED = ROOT / "docs" / "acceptance"
+TRIALS = ROOT / "trials" / "results"
 GOALS = {
     "G1": "解析并逐字节写回，不少于 3 个公开工程（10%）", "G2": "记录级三方合并，原理图和 PCB（20%）",
     "G3": "冲突识别不少于 8 类，语义冲突不少于 5 类，JSON 报告和裁决文件（15%）", "G4": "经官方 CLI 复验，不通过不写出（20%）",
@@ -304,6 +305,7 @@ def replayed(verify: bool) -> Callable[[Run], tuple[str, str]]:
             said += "；" + footprints_said(done) + redone("步", [r.get("retries") for r in done])
         unknown = [f"{r['after']} {r['mode']}" for r in done
                    if r["status"] == "冲突" or "待查" in json.dumps([r.get("different_because"), r.get("reasons")], ensure_ascii=False)]
+        said += f"；归因后待查 {len(unknown)} 步"
         cut = [f"{r['after']} {r['mode']}" for r in done if verify and r.get("verified") is None]
         if unknown:
             return FAIL, said + "。有冲突或没有归类的：" + "、".join(unknown)
@@ -330,22 +332,29 @@ def drc(run: Run) -> tuple[str, str]:
 
 
 def trials(run: Run) -> tuple[str, str]:
-    """核对两个宿主的实测记录：同一组 7 个用例都有日志和判定，调用的是同一个工具版本。没过的照实列出，不影响这一条。"""
-    versions, said, lost = set(), [], []
+    """核对两个宿主的实测记录：同一组 7 个用例都有日志和判定，调用的是同一个工具版本。没过的照实列出，不影响这一条。
+    后来单独重跑的用例（编号后面带字母）另外列出，不拿来替换原来的结果。"""
+    versions, said, lost, scores, again = set(), [], [], [], []
     for host, title in (("claude", "Claude Code"), ("codex", "Codex")):
         best = {}
-        for file in sorted((ROOT / "trials" / "results").glob(f"{host}-case*/record.json")):
+        for file in sorted(TRIALS.glob(f"{host}-case*/record.json")):
             record = json.loads(file.read_text(encoding="utf-8"))
             if record["calls"] and (file.parent / "host.jsonl").exists():       # 刚启动就中断、没有调用过工具的不算
-                best[record["case"]] = record
-                versions |= set(re.findall(r'"tool_version\W+([\d.]+)', json.dumps(record["calls"], ensure_ascii=False).replace("\\", "")))
+                used = set(re.findall(r'"tool_version\W+([\d.]+)', json.dumps(record["calls"], ensure_ascii=False).replace("\\", "")))
+                if record["case"] in range(1, 8):
+                    best[record["case"]] = record
+                    versions |= used
+                else:
+                    again.append(f"{title} 用例 {record['case']}（{'、'.join(sorted(used))}）{'过' if record['passed'] else '没过'}")
         lost += [f"{title} 用例 {n}" for n in range(1, 8) if n not in best]
         failed = [f"{n}{'' if best[n]['host_exit_code'] == 0 else '（中途停掉）'}" for n in range(1, 8) if n in best and not best[n]["passed"]]
+        scores.append(f"{7 - len(failed)}/7")
         said.append(f"{title} 7 个用例过 {7 - len(failed)}" + (f"，没过的是用例 {'、'.join(failed)}" if failed else ""))
-    text = "；".join(said) + f"；工具版本 {'、'.join(sorted(versions))}（现在是 {__version__}）"
+    text = "；".join(said) + f"；工具版本 {'、'.join(sorted(versions))}（现在是 {__version__}）" + (f"。单独重跑的：{'、'.join(again)}" if again else "")
     if lost:
         return FAIL, "没有记录：" + "、".join(lost)
-    return (PASS if len(versions) == 1 else FAIL), text
+    done = f"已实测，各 {scores[0]}" if len(set(scores)) == 1 else f"已实测，Claude Code {scores[0]}、Codex {scores[1]}"
+    return (PASS if len(versions) == 1 else FAIL), f"{done}。{text}"
 
 
 @dataclass(frozen=True)
@@ -426,13 +435,19 @@ def exit_code(rows: list[dict]) -> int:
 
 
 def as_table(rows: list[dict]) -> str:
+    """G8.2 的判据是「实测过、照实列出」，不是「都过了」，所以结果一格写几比几，免得和没过的用例放在一起看着矛盾。"""
     lines = ["| 编号 | 怎样算达到 | 结果 | 看到的 |", "|---|---|---|---|"]
+    tried = next((r["seen"].partition("。") for r in rows if r["id"] == "G8.2" and r["state"] == PASS), None)
     for name, title in GOALS.items():
         mine = [r for r in rows if goal(r["id"]) == name]
         states = [r["state"] for r in mine]
         whole = next((s for s in (FAIL, NOT_RUN) if s in states), "离线部分通过" if CLIENT_ONLY in states else "全部通过")
+        if name == "G8" and tried and whole != FAIL and whole != NOT_RUN:
+            whole = tried[0] + ("；其余通过" if len(mine) > 1 else "") + ("（离线部分）" if CLIENT_ONLY in states else "")
         lines += [f"| **{name if name[0] == 'G' else ''}** | **{title}** | **{whole}** | |".replace("****", "")] if mine else []
-        lines += [f"| {r['id']} | {r['what']} | {r['state']} | {r['seen'].replace('|', '/').replace(chr(10), ' ')} |" for r in mine]
+        for r in mine:
+            state, seen = (tried[0], tried[2]) if tried and r["id"] == "G8.2" else (r["state"], r["seen"])
+            lines.append(f"| {r['id']} | {r['what']} | {state} | {seen.replace('|', '/').replace(chr(10), ' ')} |")
     return "\n".join(lines)
 
 
