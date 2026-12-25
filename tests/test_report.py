@@ -29,6 +29,36 @@ from test_mcp import McpCase                                     # noqa: E402
 CLAIMED = json.dumps({"甲": {"parts": ["R1-R3"]}, "乙": {"parts": ["R3-R4", "D1", "J2"]}}, ensure_ascii=False)
 
 
+def windows_split(line: str) -> list[str]:
+    """照 Windows 程序读命令行参数的规则拆开：反斜杠只在双引号前面才是转义。"""
+    words, word, quoted, started, i = [], [], False, False, 0
+    while i < len(line):
+        char = line[i]
+        if char == "\\":
+            n = len(line[i:]) - len(line[i:].lstrip("\\"))
+            i += n
+            if line[i:i + 1] == '"':
+                word.append("\\" * (n // 2))
+                if n % 2:
+                    word.append('"')
+                    i += 1
+            else:
+                word.append("\\" * n)
+            started = True
+        elif char == '"':
+            quoted, started, i = not quoted, True, i + 1
+        elif char in " \t" and not quoted:
+            if started:
+                words.append("".join(word))
+            word, started, i = [], False, i + 1
+        else:
+            word.append(char)
+            started, i = True, i + 1
+    if started:
+        words.append("".join(word))
+    return words
+
+
 class ReportCase(CommandCase):
     def json(self):
         return json.loads(self.report.read_text(encoding="utf-8"))
@@ -158,11 +188,33 @@ class Template(ReportCase):
 
     def test_quotes_only_where_the_shell_needs_them(self):
         words = ["乙", "我的 副本", "a$b", "x;y", "it's", "", "*", "~/a", "甲（一）", "--ours-as=甲", "新的"]
-        text = output._join(words)
-        self.assertEqual(shlex.split(text), words)
-        self.assertEqual([w for w in text.split() if w in words], ["乙", "--ours-as=甲", "新的"])
-        self.assertEqual(output.strategy_command(["--renumber"], "修 (1)"), "git merge -s eprj3 -X renumber '修 (1)'")
-        self.assertTrue(output.strategy_command([], "<分支>").endswith(" <分支>"))
+        with mock.patch.object(output, "WINDOWS", False):
+            text = output._join(words)
+            self.assertEqual(shlex.split(text), words)
+            self.assertEqual([w for w in text.split() if w in words], ["乙", "--ours-as=甲", "新的"])
+            self.assertEqual(output.strategy_command(["--renumber"], "修 (1)"), "git merge -s eprj3 -X renumber '修 (1)'")
+            self.assertTrue(output.strategy_command([], "<分支>").endswith(" <分支>"))
+
+    def test_quotes_on_windows(self):
+        """Windows 上用双引号：cmd.exe 不认单引号，会把它原样传给程序。Windows 路径里的反斜杠和冒号不用加引号。"""
+        words = ["乙", "我的 副本", "it's", 'say "hi"', "C:\\有 空格\\", "a\\\\\"b", "", "feat(x)", "x&y", "..\\裁决.json", "C:\\a\\b.json", "--ours-as=甲"]
+        with mock.patch.object(output, "WINDOWS", True):
+            text = output._join(words)
+            self.assertEqual(windows_split(text), words)
+            self.assertNotIn("'it", text)
+            self.assertEqual([w for w in text.split() if w in words], ["乙", "..\\裁决.json", "C:\\a\\b.json", "--ours-as=甲"])
+            self.assertEqual(output.strategy_command(["--renumber"], "修 (1)"), 'git merge -s eprj3 -X renumber "修 (1)"')
+            self.assertEqual(output.strategy_command(["--resolve=我的 裁决.json"], "乙"), 'git merge -s eprj3 -X "resolve=我的 裁决.json" 乙')
+            self.assertEqual(output.next_command(["merge", "--out", "合并 结果"], None).split(" ", 1)[1].split(" ", 1)[1],
+                             'eprj3_merge merge --out "合并 结果" --resolve-template resolve.json')
+
+    def test_printed_words_reach_the_program(self):
+        """打印出来的命令交给这台机器的 shell（Windows 上是 cmd.exe）运行，程序收到的参数和原来一样。"""
+        echo = self.root / "回显.py"
+        echo.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+        words = ["乙", "我的 副本", "it's", 'say "hi"', "feat(x)", "x&y", "a;b", "C:\\有 空格\\", "..\\裁决.json", "--ours-as=甲"]
+        done = subprocess.run(output._join([sys.executable, str(echo), *words]), shell=True, capture_output=True, encoding="utf-8")
+        self.assertEqual(json.loads(done.stdout), words, done.stderr)
 
     def test_encodings_written_by_windows(self):
         """PowerShell 5 的 > 写出来的是带 BOM 的 UTF-16。认不出来的编码给一句能照做的话，不给解码器的原话。"""
@@ -394,6 +446,20 @@ class InGit(GitCase):
         self.assertEqual(second, "git merge -s eprj3 -X no-verify -X resolve=resolve.json other")
         done = run([*shlex.split(second), "--no-edit"])
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_printed_strategy_command_with_a_space_runs_in_the_shell(self):
+        """路径带空格时，末尾打印的 git 命令带着引号，交给这台机器的 shell（Windows 上是 cmd.exe）原样运行就能用。"""
+        self.fork("same-field")
+        inner = self.repo / self.where
+        said = subprocess.run(["git", "merge", "-s", "eprj3", "-X", "no-verify", "-X", "resolve-template=我的 裁决.json", "other"],
+                              cwd=inner, env=self.env, capture_output=True, encoding="utf-8").stdout
+        file = inner / "我的 裁决.json"
+        self.assertTrue(file.is_file(), said)
+        file.write_text(file.read_text(encoding="utf-8").replace('""', '"ours"'), encoding="utf-8")
+        line = re.search(r"^  (git merge .*)$", said, re.M)[1]
+        self.assertIn("resolve=我的 裁决.json", line)
+        done = subprocess.run(line + " --no-edit", shell=True, cwd=inner, env=self.env, capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, line + "\n" + done.stdout + done.stderr)
 
     def test_git_merge_takes_a_template(self):
         self.fork("same-field")

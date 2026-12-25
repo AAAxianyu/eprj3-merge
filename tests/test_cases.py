@@ -513,6 +513,71 @@ class CommandLine(CommandCase):
         self.assertEqual(snapshot(self.root / "out"), {"笔记.txt": "别的内容".encode()})
 
 
+class OutputInUse(CommandCase):
+    """输出目录里有文件换不掉时（Windows 上别的程序开着它），目录原样不动，不留临时文件，提示说的是那个文件。"""
+
+    def in_place(self, name="new-pages"):
+        """输出目录就是 ours 的一份副本：new-pages 合并后要换掉两个文件、新添一个。"""
+        cases.CASES[name].build()[1].save(self.root / "work")
+        return snapshot(self.root / "work")
+
+    def failing(self, which, at):
+        """第 at 次做 which 那一步（挪开旧文件 old、放进新文件 new）时，像 Windows 上文件被占用那样失败。"""
+        real, seen = os.replace, Counter()
+
+        def replace(src, dst):
+            step = "old" if str(dst).endswith(".eprj3-merge.old") else "new" if str(src).endswith(".eprj3-merge.tmp") else "back"
+            seen[step] += 1
+            if step == which and seen[step] == at:
+                exc = PermissionError(13, "另一个程序正在使用此文件，进程无法访问。", str(src), 32, str(dst))
+                exc.winerror = 32
+                raise exc
+            return real(src, dst)
+        return mock.patch.object(cli.output.os, "replace", replace), seen
+
+    def test_file_in_use_leaves_the_directory_as_it_was(self):
+        before = self.in_place()
+        patch, seen = self.failing("old", 2)
+        with patch:
+            code, text = self.run_case("new-pages", "--no-verify", out=self.root / "work")
+        self.assertEqual(code, 2, text)
+        self.assertEqual((seen["old"], seen["back"]), (2, 1))          # 挪开了一个，又放回去了
+        self.assertEqual(snapshot(self.root / "work"), before)
+        self.assertRegex(text, r"错误：没有写出：\S+ 换不掉（另一个程序正在使用此文件，进程无法访问。）。输出目录里的文件都没有动过。多半是别的程序开着它")
+        self.assertNotIn(".eprj3-merge.", text)
+
+    def test_failure_while_placing_new_files_is_undone(self):
+        before = self.in_place()
+        patch, seen = self.failing("new", 3)
+        with patch:
+            code, text = self.run_case("new-pages", "--no-verify", out=self.root / "work")
+        self.assertEqual(code, 2, text)
+        self.assertEqual((seen["new"], seen["back"]), (3, 2))
+        self.assertEqual(snapshot(self.root / "work"), before)          # 新添的那一份也删掉了
+        self.assertIn("放不进去", text)
+        self.assertNotIn(".eprj3-merge.", text)
+
+    def test_without_trouble_nothing_is_left_behind(self):
+        self.in_place()
+        code, text = self.run_case("new-pages", "--no-verify", out=self.root / "work")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(snapshot(self.root / "work"), cli.output.Project.load(self.root / "work").files())
+        self.assertFalse([p for p in (self.root / "work").rglob("*.eprj3-merge.*")])
+
+    @unittest.skipUnless(os.name == "nt", "只有 Windows 上别的程序开着的文件挪不动")
+    def test_file_held_open_on_windows(self):
+        before = self.in_place()
+        with contextlib.ExitStack() as held:
+            for file in (self.root / "work").rglob("*"):
+                if file.is_file():
+                    held.enter_context(open(file, "rb"))
+            code, text = self.run_case("new-pages", "--no-verify", out=self.root / "work")
+        self.assertEqual(code, 2, text)
+        self.assertIn("换不掉", text)
+        self.assertIn("多半是别的程序开着它", text)
+        self.assertEqual(snapshot(self.root / "work"), before)
+
+
 class CrashedSession(CommandCase):
     """客户端会话崩溃时换新会话重做一次。这里用假的观测代替客户端。"""
 

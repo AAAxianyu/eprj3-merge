@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import sys
 import unicodedata
 from collections import Counter
@@ -29,15 +28,34 @@ def fix_console() -> None:
                 stream.reconfigure(encoding="utf-8")
 
 
+WINDOWS = os.name == "nt"
+
+
+def _quote_windows(word: str) -> str:
+    """cmd.exe 和 PowerShell 都认的写法：加双引号，里面的双引号和紧挨着它的反斜杠按 Windows 程序读参数的规则转义。
+    单引号在 cmd.exe 里不算引号，会原样传给程序。"""
+    out, slashes = ['"'], 0
+    for char in word:
+        if char == "\\":
+            slashes += 1
+            continue
+        out.append("\\" * (slashes * 2 + 1) + '"' if char == '"' else "\\" * slashes + char)
+        slashes = 0
+    return "".join(out) + "\\" * (slashes * 2) + '"'
+
+
 def _join(words: list[str]) -> str:
-    """拼成一条 shell 命令。shlex 给所有非 ASCII 的字都加引号；中文的名字和路径不用加，只有真的带特殊字符时才加。"""
+    """拼成一条能粘贴运行的命令，引号按系统的习惯加。中文的名字和路径不加，只有真的带特殊字符时才加：
+    shlex 会给所有非 ASCII 的字都加引号；Windows 上用双引号，Windows 的路径里本来就有的反斜杠和冒号不加。"""
+    if WINDOWS:
+        return " ".join(word if word and re.fullmatch(r"[\w@+=:,./\\-]+", word) else _quote_windows(word) for word in words)
     return " ".join(word if word and re.fullmatch(r"[\w@%+=:,./-]+", word) else shlex.quote(word) for word in words)
 
 
 def _command(argv: list[str]) -> str:
-    """可以原样粘贴运行的命令：程序名照这次运行的方式写，引号按系统的习惯加。"""
+    """可以原样粘贴运行的命令：程序名照这次运行的方式写。"""
     program = ["eprj3-merge"] if Path(sys.argv[0]).stem == "eprj3-merge" else [Path(sys.executable).stem, "-m", "eprj3_merge"]
-    return (subprocess.list2cmdline if os.name == "nt" else _join)([*program, *argv])
+    return _join([*program, *argv])
 
 
 def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
@@ -94,27 +112,64 @@ def check_template(file: str | Path, resolve: str | Path | None) -> None:
         raise FormatError(f"{file} 里已经有内容，没有覆盖；请换一个文件名")
 
 
+class NotWritten(OSError):
+    """输出目录没有写成；里面的文件已经放回原样，临时文件也删掉了。"""
+
+
+IN_USE = {5, 32, 33}        # Windows：拒绝访问、文件正被另一个程序使用、文件被锁住了一部分
+
+
 def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
-    """先把所有要改的文件写成临时文件，全部成功后再逐个替换。"""
+    """先把要改的文件都写成临时文件，再把要换掉、要删掉的旧文件挪到一边，都挪开了才放进新文件，最后删掉旧文件。
+
+    Windows 上别的程序开着的文件挪不动（比如编辑器还开着这个工程）。哪一步不成，就把挪开的放回去、删掉临时文件，
+    输出目录和原来一样，不会一半是新的一半是旧的。"""
     files = project.files()
-    staged = []
+    staged, moved, placed = [], [], []
     try:
         for rel, data in files.items():
             if current.get(rel) == data:
                 continue
             target = out / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(target.name + ".eprj3-merge.tmp")
-            staged.append((tmp, target))
-            tmp.write_bytes(data)
-    except OSError:
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                staged.append((tmp, target))
+                tmp.write_bytes(data)
+            except OSError as exc:
+                raise NotWritten(f"没有写出：在 {target.parent} 里写不了文件（{exc.strerror or exc}）。输出目录里的文件都没有动过。") from exc
+        for target in [t for _, t in staged if t.exists()] + [out / rel for rel in current.keys() - files.keys()]:
+            old = target.with_name(target.name + ".eprj3-merge.old")
+            try:
+                os.replace(target, old)
+            except OSError as exc:
+                hint = "多半是别的程序开着它，比如编辑器还开着这个工程；关掉以后再运行一次。" if getattr(exc, "winerror", None) in IN_USE else ""
+                raise NotWritten(f"没有写出：{target} 换不掉（{exc.strerror or exc}）。输出目录里的文件都没有动过。{hint}") from exc
+            moved.append((old, target))
+        for tmp, target in staged:
+            try:
+                os.replace(tmp, target)
+            except OSError as exc:
+                raise NotWritten(f"没有写出：{target} 放不进去（{exc.strerror or exc}）。输出目录里的文件都没有动过。") from exc
+            placed.append(target)
+    except BaseException:
+        for target in placed:
+            _quietly(target.unlink)
+        for old, target in reversed(moved):
+            _quietly(os.replace, old, target)
         for tmp, _ in staged:
-            tmp.unlink(missing_ok=True)
+            _quietly(tmp.unlink, missing_ok=True)
         raise
-    for tmp, target in staged:
-        os.replace(tmp, target)
-    for rel in current.keys() - files.keys():
-        (out / rel).unlink()
+    for old, _ in moved:
+        _quietly(old.unlink, missing_ok=True)
+
+
+def _quietly(action, *args, **kwargs) -> None:
+    """收拾的时候一步不成不要紧，接着收拾别的；真正的错误在外面报。"""
+    try:
+        action(*args, **kwargs)
+    except OSError:
+        pass
 
 
 def as_dict(result: Result, verification: Verification | None, status: str, exit_code: int, inputs: dict,
