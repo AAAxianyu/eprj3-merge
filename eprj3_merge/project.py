@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -10,7 +11,23 @@ from .records import FormatError, SourceFile
 # 按记录流解析的后缀；其余文件按字节保留
 SOURCE_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".ecfg"}
 IGNORED_DIRS = {".git"}
+# Windows：文件打开了，读的时候碰上别的程序锁住的那一段，就是锁冲突（WinError 33）
+LOCK_VIOLATION = 33 if os.name == "nt" else None
 SECTIONS = ("boards", "schematics", "sheets", "pcbs", "panels")      # 工程索引里列出各类文档的部分
+
+
+def _read(file: Path) -> bytes:
+    """打开了却读不出时，Python 给的错误不带文件名，提示里就只剩「Permission denied」。补上文件名；
+    Windows 上权限在打开时就查过了，这时只会是别的程序锁住了文件的一段，记成锁冲突，提示按占用说。"""
+    try:
+        return file.read_bytes()
+    except PermissionError as exc:
+        if exc.filename is not None:
+            raise
+        error = PermissionError(exc.errno, exc.strerror, str(file))
+        if LOCK_VIOLATION:
+            error.winerror = LOCK_VIOLATION
+        raise error from exc
 
 
 @dataclass
@@ -73,7 +90,7 @@ class Project:
             if file.is_symlink():
                 raise FormatError(f"工程目录里有符号链接，不处理：{rel}")
             if file.is_file():
-                files[rel.as_posix()] = file.read_bytes()
+                files[rel.as_posix()] = _read(file)
         return cls.from_files(files, None if path.is_dir() else path.name, str(path))
 
     @classmethod

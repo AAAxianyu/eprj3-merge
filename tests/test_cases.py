@@ -606,6 +606,47 @@ class OutputInUse(CommandCase):
         self.assertIn(f"{file} 正被别的程序占用", text)
         self.assertNotIn("没有权限", text)
 
+    def test_file_that_opens_but_cannot_be_read_is_named(self):
+        """打开了却读不出（Windows 上是别的程序锁住了一段）时，Python 的错误不带文件名；补上，提示指到那个文件。"""
+        from eprj3_merge import project as module
+        self.run_case("separate", "--no-verify")
+        file = self.root / "ours" / "pcb" / "PCB1.epcb2"
+        real = Path.read_bytes
+
+        def locked(path):
+            if path == file:
+                raise PermissionError(13, "Permission denied")
+            return real(path)
+
+        for windows, expected in ((33, f"{file} 正被别的程序占用"), (None, f"没有权限读写 {file}")):
+            with self.subTest(windows=windows), mock.patch.object(module, "LOCK_VIOLATION", windows), \
+                    mock.patch.object(Path, "read_bytes", locked):
+                code, text = self.run_case("separate", "--no-verify", out=self.root / "另一个")
+            self.assertEqual(code, 2, text)
+            self.assertIn(expected, text)
+
+    @unittest.skipUnless(os.name == "nt", "只有 Windows 上能独占打开文件，不让别的程序读")
+    def test_file_opened_exclusively_on_windows(self):
+        """别的程序独占打开时，打开那一步就失败（WinError 32）。"""
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.run_case("separate", "--no-verify")
+        file = self.root / "ours" / "pcb" / "PCB1.epcb2"
+        handle = kernel32.CreateFileW(str(file), 0x80000000, 0, None, 3, 0, None)     # 只读、不共享、打开已有的
+        self.assertNotIn(handle, (None, wintypes.HANDLE(-1).value), ctypes.get_last_error())
+        try:
+            code, text = self.run_case("separate", "--no-verify", out=self.root / "另一个")
+        finally:
+            kernel32.CloseHandle(handle)
+        self.assertEqual(code, 2, text)
+        self.assertIn(f"{file} 正被别的程序占用", text)
+        self.assertNotIn("没有权限", text)
+
     @unittest.skipUnless(os.name == "nt", "只有 Windows 上别的程序开着的文件挪不动")
     def test_file_held_open_on_windows(self):
         before = self.in_place()

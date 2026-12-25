@@ -66,7 +66,7 @@ $f.Close()
 
 - 报告、裁决文件、示意图一律按 LF 换行写出，同一输入在 Windows 和 macOS 上写出同一串字节。
 - Git Bash 的窗口按 UTF-8 显示，Python 却按系统编码（GBK）往里写；看到 Git Bash 设的环境变量 `MSYSTEM` 或者 `TERM_PROGRAM=mintty` 时改用 UTF-8。
-- 独占打开（别的程序连读都不让）时，读那一步也提示「正被别的程序占用」，指向那个文件，不再说「没有权限读写」。
+- 工程文件被别的程序独占打开（连读都不让）或者锁住一段时，读那一步也提示「正被别的程序占用」，指向那个文件；以前分别说「没有权限读写」和只有一句「Permission denied」。
 - 一键验收起的子进程按父进程标准错误的编码写，同一个窗口或日志文件里只有一种编码。
 - `fetch_projects.py` 不受 Git 配置里 `url.*.insteadOf` 改写的影响；还是取不到时，提示可以设 `GIT_CONFIG_GLOBAL=NUL`（macOS 和 Linux 上是 `/dev/null`），不用自己的全局 Git 配置再试。
 - 测试用的假客户端改成 Python 写的，Windows 上用一个 `.cmd` 启动它。护栏的 5 项测试和 MCP 取消的 2 项测试在 Windows 上也跑了；「宿主忽略中断信号时取消仍然生效」那一项 Windows 上仍然跳过，因为 Windows 上取消是直接结束做合并的进程，不经过中断信号。
