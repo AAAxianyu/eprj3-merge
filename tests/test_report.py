@@ -243,6 +243,55 @@ class Documented(ReportCase):
         self.assertEqual(sorted(listed), sorted(self.json()))
 
 
+class Walkthrough(CommandCase):
+    """README 和 docs/resolving.md 里上手的命令照着能跑通，抄的输出和程序打印的一样。"""
+
+    def shell(self, block):
+        """逐行运行一段命令，python3 换成现在这个解释器；返回最后一条的退出码和标准输出。"""
+        for line in block.strip().splitlines():
+            line = line.split("   #")[0].replace("python3 examples/cases.py", f'"{sys.executable}" "{ROOT / "examples" / "cases.py"}"').replace("python3 ", f'"{sys.executable}" ')
+            done = subprocess.run(line, shell=True, cwd=self.root, capture_output=True, encoding="utf-8",
+                                  env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8", "LCEDA_CLI": str(self.root / "没有客户端")})
+        self.said = done.stdout + done.stderr
+        return done.returncode, re.sub(r"^  python[\w.]* ", "  python3 ", done.stdout, flags=re.M)
+
+    def test_readme(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        start = text.split("**三条命令上手**")[1]
+        commands = start.split("```bash\n")[1].split("```")[0].splitlines()[1:]          # 第一行是克隆
+        code, out = self.shell("\n".join(commands))
+        self.assertEqual((code, out), (1, start.split("```text\n")[1].split("```")[0]), self.said)
+        code, out = self.shell(out.rstrip().splitlines()[-1].strip())
+        file = self.root / "resolve.json"
+        file.write_text(file.read_text(encoding="utf-8").replace('""', '"base"'), encoding="utf-8")
+        self.assertEqual(self.shell(out.rstrip().splitlines()[-1].strip() + " --no-verify")[0], 0, self.said)
+        second = "\n".join(commands).replace("same-field demo", "both-add demo2").replace("demo/", "demo2/")
+        self.assertEqual(self.shell(second)[0], 4, self.said)               # 没有冲突，要复验，没有客户端
+        self.assertIn("doctor", self.said)
+        self.assertEqual(self.shell(second + " --no-verify")[0], 0, self.said)
+
+    def test_resolving(self):
+        text = (ROOT / "docs" / "resolving.md").read_text(encoding="utf-8")
+        first, template, again = text.split("```bash\n")[1:4]
+        self.assertEqual(self.shell(first.split("```")[0])[0], 1, self.said)
+        self.assertEqual(self.shell(template.split("```")[0])[0], 1, self.said)
+        file = self.root / "resolve.json"
+        self.assertEqual(file.read_text(encoding="utf-8"), template.split("```json\n")[1].split("```")[0])
+        file.write_text(file.read_text(encoding="utf-8").replace('""', '"theirs"'), encoding="utf-8")
+        self.assertEqual(self.shell(again.split("```")[0].rstrip() + " --no-verify")[0], 0, self.said)
+
+    def test_links_between_documents(self):
+        """仓库里的文档互相链接的文件和小标题都在。"""
+        slug = lambda title: re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+        for file in [ROOT / "README.md", *(ROOT / "docs").glob("**/*.md"), *(ROOT / "trials").glob("*.md")]:
+            for target, anchor in re.findall(r"\]\((?!https?:)([^)#\s]*)(?:#([^)\s]*))?\)", file.read_text(encoding="utf-8")):
+                path = (file.parent / target) if target else file
+                with self.subTest(file=file.name, target=target, anchor=anchor):
+                    self.assertTrue(path.exists())
+                    if anchor:
+                        self.assertIn(anchor, [slug(h) for h in re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.M)])
+
+
 class Waiting(unittest.TestCase):
     """等客户端时超过一会儿没有新的进度，就说一声。"""
 

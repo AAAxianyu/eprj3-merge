@@ -2,9 +2,11 @@
 
 合并遇到冲突时不写出文件，但会给每一处冲突一个标识。把决定写进一个 JSON 文件，用 `--resolve` 带上它重新合并就行，不用回去改输入。人和 Agent 用的是同一个入口。
 
+用 [README](../README.md) 里的那个用例走一遍：
+
 ```bash
-python3 examples/cases.py same-field /tmp/demo2
-python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --theirs /tmp/demo2/theirs --out /tmp/demo2/out --json /tmp/demo2/report.json
+python3 examples/cases.py same-field demo
+python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/theirs --out demo/out
 ```
 
 退出码是 1，报告里写着：
@@ -19,15 +21,31 @@ python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --the
      标识：field-74c3527922，可裁决为 ours / theirs / base
 ```
 
-写一个裁决文件 `/tmp/demo2/resolve.json`，再合并一次：
-
-```json
-{"field-74c3527922": "theirs"}
-```
+标识不用自己抄。报告末尾给出了下一步的命令，就是同一条命令加上 `--resolve-template`：
 
 ```bash
-python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --theirs /tmp/demo2/theirs --out /tmp/demo2/out --resolve /tmp/demo2/resolve.json
+python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/theirs --out demo/out --resolve-template resolve.json
 ```
+
+它照样报冲突，另外写出 `resolve.json`，能裁决的冲突每处一行，值空着：
+
+```json
+{
+  "field-74c3527922": ""
+}
+```
+
+把空着的值填成那一处「可裁决为」里的一种，例如 `"theirs"`，再照新报告末尾的命令运行：
+
+```bash
+python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/theirs --out demo/out --resolve resolve.json
+```
+
+- **空着的等于没有决定**，照旧报冲突，并写明可以填什么。所以可以先填有把握的几处。
+- 改过输入、或者复验又报出新的冲突时，把两个选项写成同一个文件：`--resolve resolve.json --resolve-template resolve.json`。填过的保留，新出现的补上空行。
+- 待填的文件只写到新文件、空文件、还没有填过的旧模板，或者 `--resolve` 指的那个文件上。指到别的文件上时退出码是 2，那个文件不变。
+- 文件存成 UTF-8；Windows 上记事本或 PowerShell 存成的带 BOM 的 UTF-8、UTF-16 也认。
+- 也可以自己从头写，格式就是上面这样。JSON 报告里的 `resolve_template` 是同样的内容。
 
 ## 可以写什么
 
@@ -57,12 +75,14 @@ python3 -m eprj3_merge merge --base /tmp/demo2/base --ours /tmp/demo2/ours --the
 - **裁决不放松检查。** 取 ours、theirs、base 的做法，是把落选的一边在这一处改成与选中的一致，再从头合并，后面的检查和复验照常。例如两段走线相交时只取一边，另一边被放弃的那一段可能让网络断开，复验会报多了飞线，仍然不写出。
 - **对象整个取舍。** 一边删掉器件、另一边改了它，取改了的那一边时，器件的属性和焊盘网络一起恢复；取删掉的那一边时一起删除。同一个器件有几处冲突，裁决一处就够。
 - **互相矛盾就拒绝。** 例如一段走线和对方两段走线都相交，一条裁决要留下它，另一条要放弃它，退出码是 2。
-- **可以分几次写。** 没有裁决的冲突照旧报出来。`net-split`、`net-join` 有时要等复验才发现，会在复验那一步给出标识。
+- **可以分几次写。** 没有写、或者空着的冲突照旧报出来。`net-split`、`net-join` 有时要等复验才发现，会在复验那一步给出标识。
 - 报告里单列「按裁决文件处理」一节，写明每一处取了什么、放弃了哪些改动。
 
 ## 冲突的种类
 
-JSON 报告里 `conflicts` 和 `confirm` 的每一条都有 `id`、`kind`、`where`、`what`、`detail`、`choices`。
+JSON 报告里 `conflicts` 和 `confirm` 的每一条都有 `id`、`kind`、`where`、`what`、`detail`、`choices`。报告的其他字段见 [report.md](report.md)。
+
+`detail` 里写的是 ours 和 theirs；终端里的报告在给了 `--ours-as`、`--theirs-as` 时写成「甲（ours）」「乙（theirs）」。
 
 | `kind` | 含义 | 另外给出 |
 |---|---|---|
