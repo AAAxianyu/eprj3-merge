@@ -68,9 +68,12 @@ def environment() -> dict[str, str]:
 
 
 def call(*args: str, stdin: str | None = None):
-    """执行一条 CLI 命令，返回 value；ok 不为真时抛 EdaError。"""
+    """执行一条 CLI 命令，返回 value；ok 不为真时抛 EdaError。
+    没有要给的输入时，CLI 的标准输入接空设备，不接这边的：MCP 服务的标准输入是协议管道，主线程一直在上面读，
+    Windows 上子进程接了同一根管道，启动时就会卡住，直到管道里来了下一行。"""
+    given = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:                # 多等一会儿：客户端自己先报超时，能说清是哪一步
-        proc = subprocess.run([locate(), *args], input=stdin, capture_output=True, encoding="utf-8", timeout=timeout + 60, env=environment())
+        proc = subprocess.run([locate(), *args], **given, capture_output=True, encoding="utf-8", timeout=timeout + 60, env=environment())
     except FileNotFoundError:
         raise EdaError(f"找不到客户端 {locate()}，请检查环境变量 LCEDA_CLI", NOT_FOUND) from None
     except subprocess.TimeoutExpired:

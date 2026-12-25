@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -170,6 +171,22 @@ class Sessions(FakeEditor, unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as said:
             mcp.tidy_up(copies)
         self.assertIn("session close --session stuck --destroy true", said.getvalue())
+
+    def test_the_client_does_not_get_our_standard_input(self):
+        """MCP 服务的标准输入是协议管道，一直开着、没有数据。CLI 接了它的话，读一下就会一直等；
+        Windows 上更糟，主线程在管道上读的时候，接了同一根管道的子进程启动时就卡住。"""
+        client = fake_client(self.root, "reads_input", 'import json\nprint(json.dumps({"ok": True, "value": len(sys.stdin.read())}))\n')
+        run = "import sys; from eprj3_merge import eda; print(eda.call('anything'))"
+        env = {**os.environ, "LCEDA_CLI": str(client), "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+        service = subprocess.Popen([sys.executable, "-c", run], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        for stream in (service.stdin, service.stdout):
+            self.addCleanup(stream.close)
+        self.addCleanup(lambda: service.poll() is None and service.kill())
+        try:
+            code = service.wait(60)         # 标准输入一直开着，不写也不关
+        except subprocess.TimeoutExpired:
+            self.fail("CLI 在等这边的标准输入")
+        self.assertEqual((code, service.stdout.read().strip()), (0, "0"))
 
     def test_without_opening_anything_the_client_is_not_asked(self):
         with mock.patch.object(eda, "call", side_effect=AssertionError("不该调用客户端")):

@@ -74,7 +74,8 @@ def check_client() -> Item:
 def check_version() -> Item:
     """帮助的第一行是产品名和版本，例如 JLCEDA Pro 4.1.128.eafc08c8。这条命令不需要客户端开着。"""
     try:
-        said = subprocess.run([eda.locate(), "--help"], capture_output=True, encoding="utf-8", errors="replace", timeout=60, env=eda.environment())
+        said = subprocess.run([eda.locate(), "--help"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+                              env=eda.environment())
         lines = (said.stdout or said.stderr).strip().splitlines()
     except (OSError, subprocess.TimeoutExpired) as exc:
         lines = [str(exc)]
