@@ -1,6 +1,7 @@
 """把记录整理成可以公开的样子：去掉本机路径、账号信息和会话标识，模型的思考过程只留有没有。
 
     python3 trials/publish.py 工作区/records trials/results
+    python3 trials/publish.py --again trials/results        # 已经公开的记录，按现在的规则补删账号一类的字段
 """
 from __future__ import annotations
 
@@ -16,6 +17,20 @@ DROP = {"signature", "session_id", "uuid", "thread_id", "apiKeySource", "memory_
         "slash_commands", "agents", "output_style", "total_cost_usd", "rate_limit_info", "email", "organization", "account"}
 SERVERS = ("eprj3-merge", "lceda-editor", "node_repl", "computer-use")     # 实测接的两个和 Codex 自带的两个；本机另外装的不写名字
 KEEP_INIT = {"type", "subtype", "model", "claude_code_version", "tools", "mcp_servers", "permissionMode"}
+PRIVATE = re.compile(r"credential|account|email|auth|tokens?", re.IGNORECASE)     # 名字里带这些词的字段，不论在哪一层都去掉
+
+
+def private(key: str, value) -> bool:
+    """账号一类的字段。只有用量的计数留着：名字里只带复数的 tokens，值又全是数。"""
+    counts = lambda v: all(map(counts, v.values())) if isinstance(v, dict) else type(v) in (int, float)
+    found = {w.lower() for w in PRIVATE.findall(key)}
+    return bool(found) and not (found == {"tokens"} and counts(value))
+
+
+def without_private(value):
+    if isinstance(value, dict):
+        return {k: without_private(v) for k, v in value.items() if not private(k, v)}
+    return [without_private(v) for v in value] if isinstance(value, list) else value
 
 
 def cleaner(work: Path):
@@ -43,7 +58,7 @@ def cleaner(work: Path):
                 value = {k: v for k, v in value.items() if k in KEEP_INIT}
             if value.get("type") in ("thinking", "redacted_thinking", "reasoning"):
                 return {"type": value["type"], "note": "思考过程，未收录"}
-            return {k: clean(v) for k, v in value.items()}
+            return {k: clean(v) for k, v in value.items() if not private(k, v)}
         if isinstance(value, list):
             return [clean(v) for v in value]
         return text(value) if isinstance(value, str) else value
@@ -82,5 +97,23 @@ def main(source: Path, target: Path) -> None:
         out.write_text(raw, encoding="utf-8")
 
 
+def again(folder: Path) -> list[Path]:
+    """已经公开的记录只删账号一类的字段，没有这类字段的行一个字节也不动。返回改过的文件。"""
+    changed = []
+    for file in sorted(p for p in folder.rglob("*") if p.suffix in (".json", ".jsonl")):
+        raw = file.read_bytes().decode("utf-8")
+        parts, indent = (raw.splitlines(keepends=True), None) if file.suffix == ".jsonl" else ([raw], 1)
+        for n, part in enumerate(parts):
+            if part.strip() and (kept := without_private(data := json.loads(part))) != data:
+                parts[n] = json.dumps(kept, ensure_ascii=False, indent=indent) + "\n"
+        if (new := "".join(parts)) != raw:
+            file.write_bytes(new.encode("utf-8"))
+            changed.append(file)
+    return changed
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    if sys.argv[1] == "--again":
+        print(*again(Path(sys.argv[2])), sep="\n")
+    else:
+        main(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -432,6 +432,32 @@ class Publishing(unittest.TestCase):
         self.assertIn('"model": "m"', files["host.jsonl"])
         self.assertIn("mcp_servers.eprj3-merge.required=true", files["record.json"])
 
+    # 宿主哪天多写一个账号字段，不用先知道它叫什么；token 的计数是用量，要留着
+    MIXED = {"type": "result", "credential_expires_at": "2027-01-01T00:00:00Z", "usage": {"input_tokens": 3, "output_tokens_details": {"thinking_tokens": 1}},
+             "info": {"accountId": 42, "userEmail": "x", "oauth": {"n": 1}, "accessToken": "t", "token_expires_at": 1798174357, "authTokens": 2, "kept": [{"AUTH_mode": None, "a": 1}]}}
+    PLAIN = {"type": "result", "usage": MIXED["usage"], "info": {"kept": [{"a": 1}]}}
+
+    def test_account_fields_go_whatever_they_are_called_and_token_counts_stay(self):
+        self.assertEqual(publish.without_private(self.MIXED), self.PLAIN)
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "records" / "claude-case1"
+            note.mkdir(parents=True)
+            (note / "host.timed.jsonl").write_text(json.dumps({"time": 1, "line": json.dumps(self.MIXED)}) + "\n", encoding="utf-8")
+            publish.main(note.parent, Path(tmp) / "out")
+            self.assertEqual(json.loads((Path(tmp) / "out/claude-case1/host.jsonl").read_text(encoding="utf-8"))["event"], self.PLAIN)
+
+    def test_published_records_only_lose_those_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, same = Path(tmp) / "a" / "host.jsonl", Path(tmp) / "record.json"
+            old.parent.mkdir()
+            untouched = '{"time":1,   "event": {"text": "写法和我们的不一样"}}\n'
+            old.write_bytes((untouched + json.dumps({"time": 2, "event": self.MIXED}, ensure_ascii=False) + "\n" + untouched).encode())
+            same.write_bytes(b'{"usage": {"input_tokens": 3}}')
+            self.assertEqual(publish.again(Path(tmp)), [old])
+            self.assertEqual(old.read_bytes().decode(), untouched + json.dumps({"time": 2, "event": self.PLAIN}, ensure_ascii=False) + "\n" + untouched)
+            self.assertEqual(same.read_bytes(), b'{"usage": {"input_tokens": 3}}')
+            self.assertEqual(publish.again(Path(tmp)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
