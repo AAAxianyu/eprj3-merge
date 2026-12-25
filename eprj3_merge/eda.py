@@ -142,6 +142,8 @@ def waiting(say, more: str = ""):
         first = True
         while not done.wait(min(1.0, QUIET / 5)):
             with lock:
+                if done.is_set():           # 醒来以后才轮到它跑，这期间已经等完了
+                    return
                 quiet = int((time.monotonic() - last[0]) / QUIET)
                 if quiet > told[0]:
                     told[0] = quiet
@@ -152,7 +154,8 @@ def waiting(say, more: str = ""):
     try:
         yield tell
     finally:
-        done.set()
+        with lock:                          # 正在说的那句说完再结束；结束以后线程不会再说
+            done.set()
 
 
 def retry_crashed(work, what: str, log: list[str], say=lambda text: None):

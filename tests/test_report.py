@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -328,6 +329,28 @@ class Waiting(unittest.TestCase):
         count = len(said)
         time.sleep(0.4)
         self.assertEqual(len(said), count)                  # 等完了就不再说
+
+    def test_nothing_is_said_after_the_wait_is_over(self):
+        """线程醒来以后迟迟轮不到它跑，这期间等完了，它不能再说「还在等」。机器很忙时才会碰上，这里用一道闸门把那段空当固定下来。"""
+        exited, Event = threading.Event(), threading.Event
+
+        class Late(Event):
+            def wait(self, timeout=None):
+                woke = super().wait(timeout)
+                if not woke:
+                    exited.wait(5)                      # 醒来了，但要等主线程退出 with 才接着跑
+                return woke
+
+        said = []
+        with mock.patch.object(eda.threading, "Event", Late):
+            with eda.waiting(said.append) as say:
+                say("开始")
+                time.sleep(eda.QUIET * 1.5)             # 线程已经停在闸门上；这期间静了一个 QUIET 还多
+            watcher = next(t for t in threading.enumerate() if t.name.endswith("(watch)"))
+            exited.set()
+            watcher.join(5)
+        self.assertFalse(watcher.is_alive())
+        self.assertEqual(said, ["开始"])
 
     def test_stops_when_the_work_fails(self):
         said = []
