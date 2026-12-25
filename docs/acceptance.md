@@ -18,7 +18,7 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 
 跳过的测试算「没跑成」，不算通过。离线档里，要客户端的行写「要客户端」，不影响退出码。
 
-**跑过的记录：**离线档见 [offline.md](acceptance/offline.md)，逐项明细在 [offline.json](acceptance/offline.json)。记录里写明日期、提交、版本和环境，去掉了本机路径和用户名。
+**跑过的记录：**离线档见 [offline.md](acceptance/offline.md)，逐项明细在 [offline.json](acceptance/offline.json)；完整档见 [full.md](acceptance/full.md)，明细在 [full.json](acceptance/full.json)，客户端没有响应或崩溃、重做过的步写在用例的 `retries` 里。记录里写明日期、提交、版本和环境，去掉了本机路径和用户名。
 
 工程要分清：`examples/` 里的用例都是**构造的**；G1、G7 用的是公开的真实工程，其中 G7 的两边是从一次真实提交拆出来的，不是真实的分叉。
 
@@ -53,7 +53,7 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 
 九类冲突各有哪些用例，见 [semantic-conflicts.md](semantic-conflicts.md)。离线档能拦下其中 8 类；「网络拆分与新增连接相撞」要由编辑器给出网表才看得出来，所以五类语义冲突全部拦下要看完整档。裁决文件的写法见 [resolving.md](resolving.md)。
 
-完整档第一次跑时（`aff171f`）G3.2 记成了没过：`split-net` 的退出码和写出情况都对，但复验拦下它时会同时给出一条可以裁决的 `net-split`，而脚本当时要求这类用例的冲突列表是空的。这个要求写错了，工具没有改；现在改成核对「不复验能合并，复验才拦下」，然后重跑。
+完整档第一次跑时（`aff171f`）G3.2 记成了没过：`split-net` 的退出码和写出情况都对，但复验拦下它时会同时给出一条可以裁决的 `net-split`，而脚本当时要求这类用例的冲突列表是空的。这个要求写错了，工具没有改；现在改成核对「不复验能合并，复验才拦下」，然后整套重跑，就是现在入库的这份记录。没过的那次记录在提交 `5b74da5` 里，没有删。重跑时 G7 用的是第一次在同一台机器上测出来的编辑器观测（按工程内容缓存），重铺铜和其余各行都重新开了客户端。
 
 ### G4 经官方 CLI 复验，不通过不落盘（20%）
 
