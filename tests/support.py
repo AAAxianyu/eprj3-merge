@@ -13,6 +13,14 @@ import cases                                                    # noqa: E402
 from eprj3_merge import cli                                     # noqa: E402
 from eprj3_merge.merge import attributes                        # noqa: E402
 
+# 只在别的系统上有意义的测试，跳过的理由以它开头。一键验收认这个开头，记成「不适用」，不算没跑成；要和 scripts/acceptance.py 里的一样
+ELSEWHERE = "这个系统上不适用："
+
+
+def only_on(here: bool, why: str):
+    """只在某些系统上有意义的测试：here 为假时跳过。缺 git、没拉取公开工程这类跳过不用它，那些仍算没跑成。"""
+    return unittest.skipUnless(here, ELSEWHERE + why)
+
 
 def fake_client(folder: Path, name: str, body: str) -> Path:
     """一段 Python 写的假客户端，返回放进 LCEDA_CLI 的路径。

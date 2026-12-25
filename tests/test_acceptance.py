@@ -14,15 +14,17 @@ sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "examples")]
 sys.path.insert(0, str(ROOT / "tests"))
 import acceptance                                               # noqa: E402
 import cases                                                    # noqa: E402
-from acceptance import CLIENT_ONLY, FAIL, NOT_RUN, PASS         # noqa: E402
+import support                                                  # noqa: E402
+from acceptance import CLIENT_ONLY, FAIL, NOT_HERE, NOT_RUN, PASS  # noqa: E402
 from test_sessions import FakeEditor                            # noqa: E402
 
-SUITE = '''
+SUITE = f'''
 import unittest
 class A(unittest.TestCase):
     def test_good(self): pass
     def test_bad(self): self.fail("不对")
     def test_skipped(self): self.skipTest("没有工程")
+    def test_elsewhere(self): self.skipTest({support.ELSEWHERE + "只有别的系统上才有"!r})
     def test_one_part_bad(self):
         for n in range(3):
             with self.subTest(n): self.assertNotEqual(n, 1)
@@ -91,12 +93,27 @@ class Judging(unittest.TestCase):
         done.tests["tests"] = got = self.suite()
         states = {n.removeprefix("test_made_up."): t["state"] for n, t in got.items()}
         self.assertEqual({n: s for n, s in states.items() if n.startswith("A")},
-                         {"A.test_good": PASS, "A.test_bad": FAIL, "A.test_skipped": NOT_RUN, "A.test_one_part_bad": FAIL, "A.test_one_part_skipped": NOT_RUN})
+                         {"A.test_good": PASS, "A.test_bad": FAIL, "A.test_skipped": NOT_RUN, "A.test_elsewhere": NOT_HERE,
+                          "A.test_one_part_bad": FAIL, "A.test_one_part_skipped": NOT_RUN})
         self.assertIn(FAIL, [s for n, s in states.items() if "setUpClass" in n])       # 整个类起不来，也算没过
         for names, state in ((["A.test_good"], PASS), (["A.test_good", "A.test_skipped"], NOT_RUN), (["A.test_bad", "A.test_skipped"], FAIL),
-                             (["A.test_good", "A.test_renamed"], NOT_RUN), ([], FAIL)):
+                             (["A.test_good", "A.test_renamed"], NOT_RUN), ([], FAIL),
+                             (["A.test_good", "A.test_elsewhere"], PASS), (["A.test_elsewhere"], NOT_RUN),
+                             (["A.test_elsewhere", "A.test_skipped"], NOT_RUN)):
             with self.subTest(names):
                 self.assertEqual(acceptance.tests(*(f"test_made_up.{n}" for n in names))(done)[0], state)
+
+    def test_tests_skipped_elsewhere_are_counted(self):
+        """只在别的系统上有意义的测试，跳过时写明个数，不混进没跑成；测试那边和验收脚本认同一个开头。"""
+        self.assertEqual(acceptance.ELSEWHERE, support.ELSEWHERE)
+        done = acceptance.Run(False, [])
+        self.addCleanup(done.tmp.cleanup)
+        done.tests["tests"] = self.suite()
+        state, said = acceptance.tests("test_made_up.A.test_good", "test_made_up.A.test_elsewhere")(done)
+        self.assertEqual((state, said), (PASS, "2 项测试，通过 1，这个系统上不适用 1"))
+        state, said = acceptance.tests("test_made_up.A.test_elsewhere")(done)
+        self.assertEqual(state, NOT_RUN)
+        self.assertIn("这个系统上一项都不适用", said)
 
     def test_only_the_named_tests_run(self):
         self.assertEqual(list(self.suite("test_made_up.A.test_good")), ["test_made_up.A.test_good"])

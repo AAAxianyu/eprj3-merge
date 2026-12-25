@@ -36,6 +36,8 @@ from eprj3_merge import __version__, eda                # noqa: E402
 from eprj3_merge.output import fix_console              # noqa: E402
 
 PASS, FAIL, NOT_RUN, CLIENT_ONLY = "通过", "没过", "没跑成", "要客户端"
+NOT_HERE = "不适用"                     # 只在别的系统上有意义的测试，在这个系统上跳过
+ELSEWHERE = "这个系统上不适用："        # 这类测试跳过时理由的开头，和 tests/support.py 里的一样
 WATCH = "EPRJ3_ACCEPTANCE_SESSIONS"     # 设了就在每个测试之后查这个目录下有没有留下本工具的无界面会话
 SAVED = ROOT / "docs" / "acceptance"
 TRIALS = ROOT / "trials" / "results"
@@ -86,7 +88,7 @@ class Recorder(unittest.TestResult):
     def note(self, test, state, why=""):
         name = getattr(test, "test_case", test).id()
         old = self.tests.setdefault(name, {"state": state, "why": why})
-        rank = (PASS, NOT_RUN, FAIL)
+        rank = (NOT_HERE, PASS, NOT_RUN, FAIL)
         if rank.index(state) > rank.index(old["state"]):
             old |= {"state": state, "why": why}
 
@@ -96,7 +98,7 @@ class Recorder(unittest.TestResult):
 
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
-        self.note(test, NOT_RUN, reason)
+        self.note(test, NOT_HERE if reason.startswith(ELSEWHERE) else NOT_RUN, reason)
 
     def addFailure(self, test, err):
         super().addFailure(test, err)
@@ -240,7 +242,8 @@ class Run:
 
 @dataclass(frozen=True)
 class Tests:
-    """这些测试都要跑到并通过；跳过的算没跑成。不写名字就是整个目录。"""
+    """这些测试都要跑到并通过；跳过的算没跑成。只在别的系统上有意义、在这里跳过的不算，写明个数；
+    一项都没有在这里跑的，仍算没跑成。不写名字就是整个目录。"""
     names: tuple[str, ...] = ()
     folder: str = "tests"
 
@@ -248,11 +251,12 @@ class Tests:
         found = {n: t for n, t in run.suite(self.folder).items() if not self.names or matches(n, self.names)}
         count = Counter(t["state"] for t in found.values())
         lost = [w for w in self.names if not any(matches(n, [w]) for n in found)]
-        said = f"{len(found)} 项测试，通过 {count[PASS]}"
+        said = f"{len(found)} 项测试，通过 {count[PASS]}" + (f"，这个系统上不适用 {count[NOT_HERE]}" if count[NOT_HERE] else "")
         if count[FAIL]:
             return FAIL, said + "，没过：" + "、".join(n for n, t in found.items() if t["state"] == FAIL)
-        if count[NOT_RUN] or lost or not found:
+        if count[NOT_RUN] or lost or len(found) == count[NOT_HERE]:
             why = sorted({t["why"] for t in found.values() if t["state"] == NOT_RUN}) + [f"没有找到 {w}" for w in lost]
+            why += ["这个系统上一项都不适用"] if found and len(found) == count[NOT_HERE] else []
             return NOT_RUN, said + f"，没跑成 {count[NOT_RUN]}：" + "；".join(why)[:300]
         return PASS, said
 

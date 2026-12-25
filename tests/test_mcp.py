@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT, cases, fake_client                    # noqa: E402
+from support import ROOT, cases, fake_client, only_on           # noqa: E402
 from eprj3_merge import __version__, cli, eda, mcp, output      # noqa: E402
 from test_git import GitCase                                    # noqa: E402
 
@@ -296,7 +296,7 @@ class Tools(McpCase):
                 self.assertEqual(check["footprints"], [{"designator": "R3", "schematic": "SMD_2P", "pcb": "HDR_1x2", "from": side}])
                 self.assertEqual(json.loads(result["content"][0]["text"]), report)          # 只看文字的宿主也看得到
 
-    @unittest.skipUnless(sys.platform == "darwin", "只有 macOS 的客户端按 TMPDIR 找")
+    @only_on(sys.platform == "darwin", "只有 macOS 的客户端按 TMPDIR 找")
     def test_client_is_found_when_the_host_changes_the_temp_directory(self):
         """宿主把 TMPDIR 换成自己的目录或者去掉时，仍然用系统给这个用户的那个目录去找客户端。"""
         echo = self.root / "客户端"
@@ -364,7 +364,7 @@ class Tools(McpCase):
             self.assertIn(os.sep + "copies" + os.sep, path)
             self.assertIn("eprj3-merge-mcp-", path)
 
-    @unittest.skipIf(os.name == "nt", "Windows 上取消是直接结束做合并的进程，不经过中断信号，没有要恢复的信号处理")
+    @only_on(os.name != "nt", "Windows 上取消是直接结束做合并的进程，不经过中断信号，没有要恢复的信号处理")
     def test_interrupts_reach_the_work_even_if_the_host_ignores_them(self):
         """宿主从后台脚本里启动时，中断信号是被忽略的，而且会一路继承下去；不恢复的话取消不起作用，合并照样写出。
         只在 macOS 和 Linux 上有这个问题：那里取消是给做合并的进程发中断信号，让它关掉自己开的客户端会话再退出。"""

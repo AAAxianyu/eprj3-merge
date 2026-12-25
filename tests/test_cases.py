@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT, CommandCase, cases, snapshot, tags          # noqa: E402
+from support import ROOT, CommandCase, cases, only_on, snapshot, tags          # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
 from eprj3_merge.merge import attributes, merge_projects        # noqa: E402
 from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites, _without_id   # noqa: E402
@@ -590,7 +590,7 @@ class OutputInUse(CommandCase):
         self.assertNotIn("没有权限", said)
         self.assertEqual(cli.output.reason(PermissionError(13, "Permission denied", file)), f"没有权限读写 {file}")    # 真的没有权限时照旧
 
-    @unittest.skipUnless(os.name == "nt", "只有 Windows 上锁住的文件别的程序读不了")
+    @only_on(os.name == "nt", "只有 Windows 上锁住的文件别的程序读不了")
     def test_file_locked_on_windows(self):
         import msvcrt
         self.run_case("separate", "--no-verify")            # 先写出三份工程
@@ -626,7 +626,7 @@ class OutputInUse(CommandCase):
                 self.assertEqual(code, 2, text)
                 self.assertIn(expected, text)
 
-    @unittest.skipUnless(os.name == "nt", "只有 Windows 上能独占打开文件，不让别的程序读")
+    @only_on(os.name == "nt", "只有 Windows 上能独占打开文件，不让别的程序读")
     def test_file_opened_exclusively_on_windows(self):
         """别的程序独占打开时，打开那一步就失败（WinError 32）。"""
         import ctypes
@@ -648,7 +648,7 @@ class OutputInUse(CommandCase):
         self.assertIn(f"{file} 正被别的程序占用", text)
         self.assertNotIn("没有权限", text)
 
-    @unittest.skipUnless(os.name == "nt", "只有 Windows 上别的程序开着的文件挪不动")
+    @only_on(os.name == "nt", "只有 Windows 上别的程序开着的文件挪不动")
     def test_file_held_open_on_windows(self):
         before = self.in_place()
         with contextlib.ExitStack() as held:
