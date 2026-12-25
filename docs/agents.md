@@ -17,7 +17,9 @@ eprj3-merge mcp                  # 装成命令以后；没有装时在仓库目
 | `merge_projects` | `merge` | 复验时需要 |
 | `git_merge` | `git-merge` | 复验时需要 |
 
-- 每次调用都另起一个进程运行对应的命令，返回的 `structuredContent` 就是那条命令 `--json` 写出的内容，`content` 里是同一份 JSON 的文字。`exit_code` 的含义也相同，见 [README](../README.md)。只有一处不同：有位号冲突时，`renumber_command` 给的是「加上 `renumber: true` 再调用」，不是命令行。
+- 每次调用都另起一个进程运行对应的命令，返回的 `structuredContent` 就是那条命令 `--json` 写出的内容，`content` 里是同一份 JSON 的文字。`exit_code` 的含义也相同，见 [README](../README.md)。每个字段的意思见 [report.md](report.md)。只有两处不同：`renumber_command` 和 `next_command` 写的是再调用时该加哪个参数，不是命令行。
+- `inspect_project` 和 `check_scope` 标着只读（`readOnlyHint`），不收任何写文件的参数。`merge_projects` 和 `git_merge` 可以用 `report` 把报告另存一份，只写到新文件，或者盖掉以前的报告；指到别的文件上时不合并，`exit_code` 是 2。0.7.0 里两个只读工具也收 `report`，而且会盖掉已有的文件，0.8.0 去掉了。
+- 有冲突时，返回里的 `resolve_template` 是待填的裁决。填好以后存成文件，用 `resolve` 带上它再调用。
 - 有冲突（1）和复验不通过（3）是正常的结论，`isError` 是 false。参数、输入有误（2）和客户端不可用（4）时 `isError` 是 true，原因写在 `status` 里。客户端不可用时，在终端里运行 `eprj3-merge doctor`，会逐项写明缺什么、怎么修。
 - 参数里的路径都要写绝对路径，因为宿主从哪个目录启动服务并不确定。
 - 复验要几十秒到几分钟。请求里带了 `progressToken` 时，每完成一步发一条进度通知。

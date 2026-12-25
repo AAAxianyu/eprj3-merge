@@ -32,8 +32,8 @@ Windows 上 Git 默认（`core.autocrlf=true`）会在检出时把换行改成 C
 **前三步只读仓库，加上往对象库里存新内容；工作区、暂存区和分支只在第 4 步更新。** 有冲突、复验不过、客户端不可用时停在第 4 步之前，什么都没有动过，不需要 `git merge --abort`。看着报告写好裁决文件，再运行一次就行：
 
 ```bash
-eprj3-merge git-merge 对方分支 --json report.json
-eprj3-merge git-merge 对方分支 --resolve resolve.json
+eprj3-merge git-merge 对方分支 --resolve-template resolve.json      # 写出待填的裁决文件，每处冲突一行
+eprj3-merge git-merge 对方分支 --resolve resolve.json               # 填好以后
 ```
 
 退出码和 `merge` 相同。
@@ -57,10 +57,13 @@ eprj3-merge git-merge 对方分支 --resolve resolve.json
 
 ```bash
 git merge -s eprj3 对方分支
+git merge -s eprj3 -X resolve-template=resolve.json 对方分支
 git merge -s eprj3 -X resolve=resolve.json -X renumber 对方分支
 ```
 
 `-X` 后面写的就是上面那些选项，去掉开头的 `--`。合并和复验是同一套代码，提交由 Git 生成，所以 `--no-commit`、提交前的钩子、`git merge --abort` 都照常。
+
+提交说明也由 Git 生成，**里面不写有没有复验**，加了 `-X no-verify` 时从历史里看不出来；想留下记录，就用 `-m` 自己写上，或者改用 `eprj3-merge git-merge`。
 
 有冲突或复验不过时，Git 会恢复到合并之前，退出码不是 0，提示「Merge with strategy eprj3 failed」。这里不会像文本合并那样停在合并到一半：冲突没有写进文件，停下来的话，接着一个 `git commit` 就会把对方的改动悄悄丢掉。
 

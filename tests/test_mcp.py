@@ -158,7 +158,7 @@ class Protocol(McpCase):
 
 class Tools(McpCase):
     def test_same_report_as_the_command_line(self):
-        """工具返回的就是命令行 --json 写出的那一份，只有输入参数和改号的说法不同。"""
+        """工具返回的就是命令行 --json 写出的那一份，只有改号和下一步的说法不同。"""
         client = self.start()
         for name in ("both-add", "same-designator", "joined-nets"):
             with self.subTest(name):
@@ -172,6 +172,7 @@ class Tools(McpCase):
                 got = result["structuredContent"]
                 self.assertEqual(got["exit_code"], done.returncode)
                 self.assertEqual(bool(expected.pop("renumber_command")), "renumber: true" in (got.pop("renumber_command") or ""))
+                self.assertEqual(bool(expected.pop("next_command")), "用 resolve 带上" in (got.pop("next_command") or ""))
                 self.assertEqual(got, expected)
                 self.assertFalse(result["isError"])         # 有冲突是正常的结论，不是调用失败
 

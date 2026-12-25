@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import ROOT, CommandCase, cases, snapshot, tags          # noqa: E402
 from eprj3_merge import cli, eda                                # noqa: E402
-from eprj3_merge.merge import merge_projects                    # noqa: E402
+from eprj3_merge.merge import attributes, merge_projects        # noqa: E402
 from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites, _without_id   # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
@@ -676,6 +676,35 @@ class Footprints(unittest.TestCase):
                  pcb: {"gge1": part("U1", "B"), "gge4": part("C1", "C")}}
         seen = [Observation(schematics={sch: {}}, pcbs={pcb: {}}, props=props) for _ in range(4)]
         self.assertEqual(check_footprints(seen, merged).summary, "核对 1 个位号，合并新增的不一致 0 个")
+
+    def test_renumbered_part_is_still_known_as_that_sides_own(self):
+        """两边各放一个 R5，乙的 R5 在原理图上换了封装、还没有同步。改号成 R6 以后，仍要认得出这是乙带来的，只提示。"""
+        def observer(project, pages):
+            """假的编辑器：和真的一样用唯一 ID 称呼器件，网络表和属性里都有它；只给出位号和封装，不给网络。"""
+            profile = project.index.data["profile"]
+            at = {"SCH_PAGE": next(iter(profile["schematics"])), "PCB": next(iter(profile["pcbs"]))}
+            docs = [d for src in project.sources.values() for d in src.documents]
+            title = {d.uuid: next(r.fields["title"] for r in d.live().values() if r.type == "META") for d in docs if d.doc_type == "FOOTPRINT"}
+            seen = Observation(schematics={at["SCH_PAGE"]: {}}, pcbs={at["PCB"]: {}}, props={uuid: {} for uuid in at.values()},
+                               ratlines={at["PCB"]: Counter()})
+            for (rel, key, rid), part in parts(project).items():
+                used = attributes(project.sources[rel].by_key()[key].live())[rid].get("Footprint")
+                (seen.schematics if key[0] == "SCH_PAGE" else seen.pcbs)[at[key[0]]][part.uid or rid] = {}
+                seen.props[at[key[0]]][part.uid or rid] = {"Designator": part.designator, "FootprintName": title.get(used and used.fields["value"], "SMD_2P")}
+            return seen
+
+        for name in ("same-designator-pcb", "same-page-pcb"):
+            with self.subTest(name), mock.patch.object(eda, "validate", lambda *a, **k: {"problems": []}):
+                copies = cases.CASES[name].build()
+                page = next(d for d in copies[2].sources[cases.P1 if name == "same-page-pcb" else cases.P2].documents if d.doc_type == "SCH_PAGE")
+                rid, attrs = next((rid, a) for rid, a in attributes(page.live()).items() if "Designator" in a and a["Designator"].fields["value"] == "R5")
+                other = attributes(next(d for d in copies[2].sources[cases.PCB].documents if d.doc_type == "PCB").live())
+                header = next(a["Footprint"].fields["value"] for a in other.values() if "Designator" in a and a["Designator"].fields["value"] == "J1")
+                page.records[page.records.index(attrs["Footprint"])] = attrs["Footprint"].replace(body={**attrs["Footprint"].fields, "value": header})
+                result, sides = settle(*copies, policy=lambda merged: {"renumber": True})
+                self.assertIn(("R5", "R6"), [(r["from"], r["to"]) for r in result.renames])
+                found, = (c for c in verify(*copies, result, observer=observer, sides=sides).checks if c.name == "原理图与 PCB 封装")
+                self.assertEqual((found.ok, [f["designator"] for f in found.footprints], [f["from"] for f in found.footprints]), (True, ["R6"], ["theirs"]), found)
 
     def test_a_long_list_is_cut_short(self):
         same, apart = ({f"R{n}": ("A", second) for n in range(1, 8)} for second in ("A", "B"))

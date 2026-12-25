@@ -21,7 +21,7 @@ from typing import Callable
 
 from .merge import MAIN_DOCS, OURS, STAMP_FIELDS, THEIRS, VIEW_FIELDS, VIEW_TYPES, Conflict, attributes, change, close, label, owner_id, plain
 from .project import Project
-from .records import Document, FormatError, Record, dumps
+from .records import Document, FormatError, Record, dumps, text_of
 from .semantics import LIBRARY_KEYS, Part, pads, parts, pins
 from .shapes import arc_points
 from .space import _foot, copper, copper_layers, layer_name, touching
@@ -36,6 +36,7 @@ SHAPES = {"REGION": "禁止区域", "FILL": "填充", "POLY": "折线", "RECT": 
 NUMBERED = re.compile(r"(\D+)(\d+)-(?:(\D+))?(\d+)")
 MANY = 200              # 全工程器件超过这么多时，概览里不逐个列出
 SLACK = 1e-3            # 刚好在边线上算在范围内
+OUTLINE = 11            # 板框层
 Box = tuple[float, float, float, float]
 
 
@@ -64,7 +65,9 @@ def load(raw: bytes, where: str = CLAIMS) -> dict[str, Claim]:
         return FormatError(f"{where} {text}")
 
     try:
-        data = json.loads(raw.decode("utf-8-sig"))
+        data = json.loads(text_of(raw, where))
+    except FormatError:
+        raise
     except ValueError as exc:
         raise bad(f"不是合法 JSON：{exc}") from None
     if not isinstance(data, dict) or not data:
@@ -410,6 +413,7 @@ def touched(base: View, side: View) -> list[Touched]:
                 what = f"符号 {title}（{first.id}）" if title else what
             if first.type in SHAPES:
                 what = f"{SHAPES[first.type]} {first.fields.get('text') or first.fields.get('value') or first.id}"
+                what = f"板框（{what}）" if key[0] == "PCB" and first.fields.get("layerId") == OUTLINE else what
             if first.type == "META":        # 标题在图页里和工程索引里各有一份
                 what, targets = f"{name} 的标题等属性", targets and targets + titles.pop(key, ())
             out.append(Touched(key, owner, mine, rel, what, _verb(*whole), targets,
@@ -572,6 +576,14 @@ class Judge:
                 return [round(v, 4) for v in at]
         return None
 
+    def moved_to(self, item: Touched, at: list | None) -> list | None:
+        """报的是器件挪动之前的位置时，它现在在哪里。"""
+        spots = [v.anchor(item.key, item.owner) for v in self.views if (item.key, item.owner) in v.parts]
+        if at is None or len(spots) < 2 or any(len(s) != 1 or len(s[0]) != 1 for s in spots):
+            return None
+        before, now = ([round(v, 4) for v in s[0][0]] for s in spots)
+        return now if at == before != now else None
+
     def owners(self, name: str, item: Touched) -> list[str]:
         """这处改动属于哪些别人的范围。跨着几个人的区域时都列出来。"""
         out = []
@@ -601,14 +613,14 @@ def judge(claims: dict[str, Claim], name: str, base: View, side: View, number: i
                     notes.append(f"{by}改了{item.what}，它的范围外也有器件在用：{'、'.join(others[:8])}" + (f" 等 {len(others)} 个" if len(others) > 8 else ""))
             continue
         at, owners = court.spot(name, item), court.owners(name, item)
-        page = court.side.titles.get(item.key) or base.titles.get(item.key)
-        detail = f"{by}{item.how}了它" + (f"，位置 {page} ({at[0]:g},{at[1]:g})" if at else "") + "；"
+        page, now = court.side.titles.get(item.key) or base.titles.get(item.key), court.moved_to(item, at)
+        detail = f"{by}{item.how}了它" + (f"，位置 {page} ({at[0]:g},{at[1]:g})" if at else "") + (f"，已挪到 ({now[0]:g},{now[1]:g})" if now else "") + "；"
         detail += why or ("这里属于 " + "、".join(owners) + " 的范围" if owners else "这里没有人认领")
         found.append(Conflict(
             "scope", item.where, item.what, detail,
             hint="认可这处改动就裁决为 accept" + ("；不要它就裁决为 base，这一边的这个对象退回基线" if item.targets else ""),
             choices=("base", "accept") if item.targets else ("accept",),
-            data={"side": who, "person": name, "owners": owners, "at": at, "page": page},
+            data={"side": who, "person": name, "owners": owners, "at": at, "page": page, **({"moved_to": now} if now else {})},
             target=("scope", number, item.targets or ((item.key, item.owner),)), evidence=item.evidence))
     return found, notes
 

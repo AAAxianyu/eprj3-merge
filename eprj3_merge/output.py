@@ -1,10 +1,13 @@
 """把合并结果写进输出目录，以及生成报告。"""
 from __future__ import annotations
 
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -49,6 +52,32 @@ def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
     return current
 
 
+def check_report(file: str | Path) -> None:
+    """报告只写到新文件、空文件，或者盖掉本工具以前写的报告。别的文件一律不动：写错一个路径，盖掉的可能就是工程。"""
+    path = Path(file)
+    if not path.is_file() or not (data := path.read_bytes()):
+        return
+    try:
+        found = json.loads(data.decode("utf-8-sig"))
+    except ValueError:
+        found = None
+    if not isinstance(found, dict) or not {"tool_version", "status", "exit_code"} <= found.keys():
+        raise FormatError(f"{file} 里已经有内容，又不是本工具写的报告，没有覆盖；请换一个文件名")
+
+
+def check_template(file: str | Path, resolve: str | Path | None) -> None:
+    """待填的裁决文件只写到新文件、空文件、这次用的裁决文件（里面写过的会留着），或者盖掉一份还没有填过的。"""
+    path = Path(file)
+    if not path.is_file() or not (data := path.read_bytes()) or resolve and Path(resolve).is_file() and path.samefile(resolve):
+        return
+    try:
+        found = json.loads(data.decode("utf-8-sig"))
+    except ValueError:
+        found = None
+    if not isinstance(found, dict) or not found or any(v != "" for v in found.values()):
+        raise FormatError(f"{file} 里已经有内容，没有覆盖；请换一个文件名")
+
+
 def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
     """先把所有要改的文件写成临时文件，全部成功后再逐个替换。"""
     files = project.files()
@@ -74,28 +103,61 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
 
 def as_dict(result: Result, verification: Verification | None, status: str, exit_code: int, inputs: dict,
             argv: list[str]) -> dict:
+    """JSON 报告。每个字段的意思见 docs/report.md，增减字段时一起改。"""
+    open_ids = [c.id for c in result.conflicts if c.choices]
     return {
         "tool_version": __version__,
         "status": status,
         "exit_code": exit_code,
         "inputs": inputs,
-        "changes": result.stats,
-        "normalized": result.normalized,
         "conflicts": [_conflict(c) for c in result.conflicts],
-        "swept": result.swept,
-        "renames": result.renames,
-        "part_changes": result.part_changes,
+        "resolve_template": {**result.decisions, **dict.fromkeys(open_ids, "")} if open_ids else None,
         "renumber_command": (_command([*argv, "--renumber"])
                              if any(c.kind == "designator" for c in result.conflicts) else None),
-        "repoured": result.stale_pours,
-        "confirm": [_conflict(c) for c in result.confirm],
-        "resolved": [_plain(r) for r in result.resolved],
-        "notes": result.notes,
+        "next_command": None,
         "verification": None if verification is None else {
             "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
             "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes,
                         **{k: getattr(c, k) for k in ("violations", "footprints") if getattr(c, k)}} for c in verification.checks]},
+        "resolved": [_plain(r) for r in result.resolved],
+        "renames": result.renames,
+        "confirm": [_conflict(c) for c in result.confirm],
+        "notes": result.notes,
+        "part_changes": result.part_changes,
+        "repoured": result.repoured,
+        "stale_pours": result.stale_pours,
+        "changes": result.stats,
+        "normalized": result.normalized,
+        "swept": result.swept,
     }
+
+
+def write_template(template: dict[str, str], file: str | Path) -> None:
+    Path(file).write_text(json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+RESOLVING = ("--resolve", "--resolve-template")
+
+
+def strategy_command(options: list[str], branch: str) -> str:
+    """经 git 调用时，选项要写成 -X，去掉开头的两横。"""
+    return shlex.join(["git", "merge", "-s", "eprj3", *(word for option in options for word in ("-X", option.removeprefix("--")))]) + f" {branch}"
+
+
+def next_command(argv: list[str], written: str | None, bare: bool = False) -> str | list[str]:
+    """有冲突时接下来运行的命令：还没有待填的裁决文件，就先写一份；写好了，就带上它重新合并。其余参数不变。
+    bare 时只给出参数，选项和值写在一个词里。"""
+    put = (lambda option, value: [f"{option}={value}"]) if bare else (lambda option, value: [option, value])
+    kept, skip = [], False
+    for word in argv:
+        if not skip and word.partition("=")[0] not in RESOLVING:
+            kept.append(word)
+        skip = not skip and word in RESOLVING       # 选项的值是下一个词
+    decided = next((argv[n + 1] for n, word in enumerate(argv[:-1]) if word == "--resolve"), None) \
+        or next((word.partition("=")[2] for word in argv if word.startswith("--resolve=")), None)
+    words = [*kept, *(put("--resolve", written) if written else
+                      [*(put("--resolve", decided) if decided else []), *put("--resolve-template", decided or "resolve.json")])]
+    return words if bare else _command(words)
 
 
 def _conflict(c: Conflict) -> dict:
@@ -117,39 +179,43 @@ def _value(value) -> str:
     return text if len(text) <= 80 else text[:77] + "…"
 
 
+def _width(text: str) -> int:
+    """在终端里占几格；汉字占两格。"""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def naming(people: dict[str, str | None]):
+    """返回一个函数：把说明文字里的 ours、theirs 换成「甲（ours）」。没有写明是谁的不换，已经那样写的、路径和选项里的也不动。"""
+    known = {side: who for side, who in people.items() if who}
+    if not known:
+        return lambda text: text
+    pattern = re.compile(rf"（(?:{'|'.join(known)})）|(?<![\w/.\\\-\"'])({'|'.join(known)})(?![\w/.\\\-\"'])( (?=[\u4e00-\u9fff]))?")
+    return lambda text: pattern.sub(lambda m: f"{known[m[1]]}（{m[1]}）" if m[1] else m[0], text)
+
+
 TAKES = {"ours": "取 ours", "theirs": "取 theirs", "base": "取基线，两边的改动都不要", "stay": "新接的引脚留在原网络",
          ("same-new-net", "accept"): "确认是同一个网络", ("net-join", "accept"): "确认要把它们连起来", ("placement", "accept"): "确认就这样放",
          ("scope", "accept"): "放行", ("scope", "base"): "不要，退回基线"}
 
 
 def as_text(report: dict) -> str:
+    """给人看的报告：要处理的放最前面，统计放在后面，最后是结论和下一步。"""
+    people = {side: report["inputs"].get(f"{side}_as") for side in ("ours", "theirs")}
+    say = naming(people)
     lines = []
-    for rel, n in report["changes"].items():
-        detail = "，".join(f"{k} {v}" for k, v in n.items() if v)
-        lines.append(f"  {rel}：{detail or '无记录级改动'}")
-    if lines:
-        lines.insert(0, "改动的记录数（both 为两边都改过）：")
-    if report["normalized"]:
-        lines.append("客户端规范化（客户端保存时的改写，不是用户改动，按普通改动合并）：")
-        for rel, n in report["normalized"].items():
-            lines.append(f"  {rel}：" + "，".join(f"{k} {v} 处" for k, v in n.items()))
-    for rel, what in report["swept"].items():
-        lines.append(f"合并后没人再用、已清理（{rel}）：" + "、".join(what[:10]) + (f" 等 {len(what)} 个" if len(what) > 10 else ""))
-    for item in report["renames"]:
-        lines.append(f"  {item['kind']}：theirs 的 {item['designator']} 由 {item['from']} 改为 {item['to']}（{'、'.join(item['places'])}）")
     if report["conflicts"]:
         kinds = Counter(c["kind"] for c in report["conflicts"])
-        lines.append(f"\n冲突 {len(report['conflicts'])} 处（{'，'.join(f'{k} {v}' for k, v in kinds.items())}）：")
+        lines.append(f"冲突 {len(report['conflicts'])} 处（{'，'.join(f'{k} {v}' for k, v in kinds.items())}）：")
         for n, c in enumerate(report["conflicts"], 1):
-            lines.append(f"  {n}. {c['what']}" + (f" 的 {c['field']}" if c.get("field") and c["kind"] in ("field", "both-added") else ""))
+            lines.append(f"  {n}. {say(c['what'])}" + (f" 的 {c['field']}" if c.get("field") and c["kind"] in ("field", "both-added") else ""))
             lines.append(f"     {c['where']}")
-            lines.append(f"     {c['detail']}")
+            lines.append(f"     {say(c['detail'])}")
             if c["kind"] in ("field", "both-added", "delete-modify"):
-                for side in ("base", "ours", "theirs"):
-                    if side in c:
-                        lines.append(f"     {side:7}{_value(c[side])}")
+                rows = [(say(side), _value(c[side])) for side in ("base", "ours", "theirs") if side in c]
+                wide = max(7, *(_width(name) + 1 for name, _ in rows)) if rows else 0
+                lines += [f"     {name}{' ' * (wide - _width(name))}{value}" for name, value in rows]
             if c.get("hint"):
-                lines.append(f"     建议：{c['hint']}")
+                lines.append(f"     建议：{say(c['hint'])}")
             lines.append(f"     标识：{c['id']}，" + (f"可裁决为 {' / '.join(c['choices'])}" if c["choices"] else "不能靠裁决解决，要改其中一份输入"))
     if report["renumber_command"]:
         lines.append(f"\n要自动改号，运行：\n  {report['renumber_command']}")
@@ -158,28 +224,61 @@ def as_text(report: dict) -> str:
         lines.append(f"\n复验（{check['seconds']} 秒）：")
         for c in check["checks"]:
             lines.append(f"  [{'通过' if c['ok'] else '不通过'}] {c['name']}：{c['summary']}")
-            lines += [f"      - {p}" for p in c["problems"][:20]]
+            lines += [f"      - {say(p)}" for p in c["problems"][:20]]
             if len(c["problems"]) > 20:
                 lines.append(f"      - 其余 {len(c['problems']) - 20} 条见 JSON 报告")
-            lines += [f"      提示：{p}" for p in c["notes"]]
+            lines += [f"      提示：{say(p)}" for p in c["notes"]]
         lines += [f"  注意：{r}" for r in check["retries"]]
     if report["resolved"]:
         lines.append(f"\n按裁决文件处理 {len(report['resolved'])} 处：")
         for n, item in enumerate(report["resolved"], 1):
-            lines.append(f"  {n}. {item['what']}：{TAKES.get((item['kind'], item['take'])) or TAKES[item['take']]}（{item['id']}）")
-            lines.append(f"     {item['detail']}" + "".join(f"；{side} {_value(item[side])}" for side in ("base", "ours", "theirs") if side in item))
+            lines.append(f"  {n}. {say(item['what'])}：{say(TAKES.get((item['kind'], item['take'])) or TAKES[item['take']])}（{item['id']}）")
+            lines.append(f"     {say(item['detail'])}" + "".join(f"；{say(side)} {_value(item[side])}" for side in ("base", "ours", "theirs") if side in item))
             if item["dropped"]:
-                lines.append(f"     放弃了：{'、'.join(item['dropped'][:8])}" + (f" 等 {len(item['dropped'])} 处" if len(item["dropped"]) > 8 else ""))
+                lines.append(f"     放弃了：{say('、'.join(item['dropped'][:8]))}" + (f" 等 {len(item['dropped'])} 处" if len(item["dropped"]) > 8 else ""))
+    if report["renames"]:
+        lines.append("\n自动改过的编号：")
+        lines += [say(f"  {item['kind']}：theirs 的 {item['designator']} 由 {item['from']} 改为 {item['to']}（{'、'.join(item['places'])}）") for item in report["renames"]]
     if report["confirm"]:
         lines.append(f"\n需要确认 {len(report['confirm'])} 处（没有拦下；加 --strict 时按冲突处理）：")
         for n, item in enumerate(report["confirm"], 1):
-            lines.append(f"  {n}. {item['detail']}")
+            lines.append(f"  {n}. {say(item['detail'])}")
             if item["pins"]:
                 lines.append(f"     相连的引脚：{'、'.join(item['pins'][:12])}" + (f" 等 {len(item['pins'])} 个" if len(item["pins"]) > 12 else ""))
             elif item["places"]:
-                lines.append("     位置：" + "；".join(f"{p['side']} 的 {p['what']}（{p['file']}）" for p in item["places"][:6])
+                lines.append("     位置：" + "；".join(f"{say(p['side'])} 的 {p['what']}（{p['file']}）" for p in item["places"][:6])
                              + (f" 等 {len(item['places'])} 处" if len(item["places"]) > 6 else "") + "。相连的引脚要复验后才知道")
             lines.append(f"     标识：{item['id']}，确认过就在裁决文件里写 accept")
-    lines += [f"提示：{n}" for n in report["notes"]]
+    if report["notes"]:
+        lines += ["", *(f"提示：{say(n)}" for n in report["notes"])]
+    lines += _statistics(report)
     lines.append(f"\n{report['status']}")
+    if report["next_command"]:
+        lines += ["", *_next_step(report)]
     return "\n".join(lines).lstrip("\n")
+
+
+def _statistics(report: dict) -> list[str]:
+    lines = []
+    for rel, n in report["changes"].items():
+        detail = "，".join(f"{k} {v}" for k, v in n.items() if v)
+        lines.append(f"  {rel}：{detail or '无记录级改动'}")
+    if lines:
+        lines[:0] = ["", "改动的记录数（both 为两边都改过）："]
+    if report["normalized"]:
+        lines.append("客户端规范化（客户端保存时的改写，不是用户改动，按普通改动合并）：")
+        for rel, n in report["normalized"].items():
+            lines.append(f"  {rel}：" + "，".join(f"{k} {v} 处" for k, v in n.items()))
+    for rel, what in report["swept"].items():
+        lines.append(f"合并后没人再用、已清理（{rel}）：" + "、".join(what[:10]) + (f" 等 {len(what)} 个" if len(what) > 10 else ""))
+    return lines
+
+
+def _next_step(report: dict) -> list[str]:
+    stuck = sum(not c["choices"] for c in report["conflicts"])
+    file = report["inputs"].get("resolve_template")
+    if file:
+        lines = [f"下一步：打开 {file}，每处冲突一行，把空着的值填成上面「可裁决为」里的一种；留空的等于还没有决定。填好后运行："]
+    else:
+        lines = ["下一步：先写出一份待填的裁决文件，运行："]
+    return [*lines, f"  {report['next_command']}", *([f"另有 {stuck} 处不能靠裁决解决，要改其中一份输入。"] if stuck else [])]

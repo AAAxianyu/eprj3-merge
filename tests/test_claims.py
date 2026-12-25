@@ -61,7 +61,13 @@ class Divisions(unittest.TestCase):
         self.only("甲", BY_AREA, edit(lambda e: e.via("GND", 900, 100)), "过孔 GND (900,100)", ["乙"], at=[900, 100])
         self.only("甲", BY_AREA, edit(lambda e: e.track("GND", 700, 100, 900, 100)), "走线 GND 层1 (700,100)-(900,100)", ["乙"], at=[900, 100])
         self.only("甲", BY_AREA, edit(move("R1", 900, 100)), "器件 R1", ["乙"], at=[900, 100])       # 自己的器件挪进别人的区域
-        self.only("甲", BY_AREA, edit(move("R3", 700, 100)), "器件 R3", ["乙"], at=[850, 700])       # 别人的器件挪到自己的区域
+        one = self.only("甲", BY_AREA, edit(move("R3", 700, 100)), "器件 R3", ["乙"], at=[850, 700], moved_to=[700, 100])       # 别人的器件挪到自己的区域
+        self.assertIn("位置 PCB1 (850,700)，已挪到 (700,100)；", one.detail)          # 报的是原来的地方，要写明现在在哪里
+
+    def test_board_outline_is_called_so(self):
+        outline = lambda e: next(r for r in e.find(PCB, "POLY") if r.fields["layerId"] == 11)
+        one, = found("甲", edit(lambda e: e.set(PCB, outline(e), path=[0, 0, "L", 0, 900, 1600, 900, 1600, 0, 0, 0])), BY_PART)
+        self.assertTrue(one.what.startswith("板框（折线 "), one.what)
 
     def test_by_parts(self):
         (track,) = [r for r in cases.Edit("x").find(PCB, "LINE") if r.fields["netName"] == "LED_A"][:1] or [None]
@@ -327,6 +333,7 @@ class InGit(GitCase):
         self.git("checkout", "-q", "乙")
         where = str(self.repo / self.where)
         self.assertEqual(self.merge(where, "--base", "main", command="scope"), 1, self.said)
+        self.assertRegex(self.said, r"（对照和 main 的分叉点 \w{12}）")
         self.assertIn("器件 R2", self.said)
         good = edit(lambda e: e.value(P2, "R3", "2k"))
         good.others[CLAIMS] = (self.repo / self.where / CLAIMS).read_bytes()

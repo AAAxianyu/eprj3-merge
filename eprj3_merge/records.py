@@ -25,6 +25,14 @@ class FormatError(ValueError):
     """源文件不符合记录流格式。"""
 
 
+def text_of(raw: bytes, where) -> str:
+    """人手写的设置文件（裁决、认领、策略）的文字。Windows PowerShell 5 用 > 写出来的是带 BOM 的 UTF-16，也认。"""
+    try:
+        return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise FormatError(f"{where} 的文字编码认不出来，请用编辑器打开它，另存为 UTF-8") from None
+
+
 def dumps(value) -> str:
     """紧凑 JSON，写法与编辑器落盘一致。"""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))

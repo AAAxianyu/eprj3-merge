@@ -19,6 +19,8 @@ import threading
 from pathlib import Path
 
 from . import __version__
+from .output import check_report
+from .records import FormatError
 
 MODERN = ("2026-07-28",)
 LEGACY = ("2025-11-25", "2025-06-18", "2024-11-05")
@@ -29,7 +31,7 @@ BAD_INPUT, NO_CLIENT = 2, 4             # 命令行的退出码，见 cli.py
 
 INSTRUCTIONS = """合并同一份嘉立创EDA .eprj3 工程的两份并行改动，用编辑器复验通过才写出。
 顺序：check_scope 自查越界 → merge_projects 或 git_merge → 看 exit_code：0 已写出，1 有冲突，3 复验不通过，4 客户端中断可原样重来。
-有冲突时读 conflicts，把 {"冲突标识": "取哪一边"} 写成 JSON 文件，用 resolve 带上再调用一次。只能写该条 choices 里有的。
+有冲突时读 conflicts，把 resolve_template 填好写成 JSON 文件，用 resolve 带上再调用一次。只能写该条 choices 里有的，空着等于没决定。
 裁决里的 accept、stay、follow，以及两边都有道理的取舍，先问人，不要自己决定。不要直接改工程文件来绕过冲突。路径一律写绝对路径。"""
 
 
@@ -45,9 +47,8 @@ def _flag(text: str) -> dict:
     return {"type": "boolean", "description": text}
 
 
-REPORT = {"report": _path("另外把报告存成这个 JSON 文件，报告很长时用")}
 MERGING = {
-    "resolve": _path('裁决文件：{"冲突标识": "ours / theirs / base / accept / stay / follow"}，每条能写哪几种看冲突的 choices'),
+    "resolve": _path('裁决文件：{"冲突标识": "ours / theirs / base / accept / stay / follow"}，每条能写哪几种看冲突的 choices，空着的等于没有决定'),
     "ours_as": _text("ours 是认领范围里的谁；写明了才检查这一边有没有越界"),
     "theirs_as": _text("theirs 是认领范围里的谁"),
     "claims": _path("认领范围文件，默认用基线工程里的 eprj3-claims.json"),
@@ -55,7 +56,7 @@ MERGING = {
     "strict": _flag("两边各自新建了同名网络时按冲突处理。默认放行，列在 confirm 里"),
     "verify": _flag("用编辑器复验，默认 true。写 false 时不需要客户端，但查不出要靠复验才能发现的冲突，合并成功也会写出"),
     "timeout": {"type": "number", "minimum": 1, "maximum": 86400, "description": "复验时客户端每一步最多等多少秒，默认 120"},
-    **REPORT,
+    "report": _path("另外把报告存成这个 JSON 文件，报告很长时用。只写到新文件或以前的报告上，已有别的内容的文件不覆盖"),
 }
 RESULT = {"type": "object", "properties": {"tool_version": {"type": "string"}, "status": {"type": "string"}, "exit_code": {"type": "integer"}},
           "required": ["tool_version", "status", "exit_code"]}
@@ -64,12 +65,12 @@ RESULT = {"type": "object", "properties": {"tool_version": {"type": "string"}, "
 TOOLS = {
     "inspect_project": ("inspect", "查看工程", "列出 .eprj3 工程里有哪些图页和 PCB、每份的标题和器件（位号、坐标、所在层）。只读，不需要客户端。"
                         "写认领范围、找器件时用。坐标和认领范围的 box 是同一套。",
-                        {"project": _path("工程目录，或其中的 .eprj3 文件"), "only": _text("只看这一份图页或 PCB：标题、文件路径或 uuid。器件多的工程要写明才会逐个列出"), **REPORT}, ("project",), True),
+                        {"project": _path("工程目录，或其中的 .eprj3 文件"), "only": _text("只看这一份图页或 PCB：标题、文件路径或 uuid。器件多的工程要写明才会逐个列出")}, ("project",), True),
     "check_scope": ("scope", "越界自查", "检查一份副本相对起点的改动，有没有改到自己的认领范围外面。只读，不需要客户端。交出改动之前先查一遍。"
                     "exit_code：0 没有越界，1 有越界，逐处列在 findings 里。",
                     {"copy": _path("改过的那份工程目录"), "base": _text("对照的起点：起点工程的目录（绝对路径），或者在 Git 仓库里要合并进去的分支名"),
                      "person": _text("这份副本是认领范围里的谁；在 Git 仓库里默认取和当前分支同名的那个"),
-                     "claims": MERGING["claims"], **REPORT}, ("copy", "base"), True),
+                     "claims": MERGING["claims"]}, ("copy", "base"), True),
     "merge_projects": ("merge", "合并两份工程", "三方合并同一份 .eprj3 工程的两份改动，用编辑器复验，通过才写到 out。通常要几十秒到几分钟。"
                        "exit_code：0 已写出，notes 和 verification.checks 各项的 notes 是要告诉人的提示；1 有冲突，见 conflicts；3 复验不通过，见 verification；4 客户端中断，可以原样再调用一次。不是 0 时什么都没有写出。",
                        {"base": _path("两份改动共同的起点"), "ours": _path("第一份改动"), "theirs": _path("第二份改动"),
@@ -109,6 +110,14 @@ def problem(name: str, given) -> str | None:
             return f"{key} 不能是空的，也不能以 - 开头"
         if known[key]["description"].endswith("绝对路径") and not Path(value).is_absolute():
             return f"{key} 要写绝对路径，现在是 {value}"
+        low, high = known[key].get("minimum"), known[key].get("maximum")
+        if low is not None and not low <= value <= high:
+            return f"{key} 应该在 {low} 到 {high} 之间，现在是 {value:g}"
+    if given.get("report"):
+        try:
+            check_report(given["report"])
+        except (FormatError, OSError) as exc:
+            return str(exc)
     return None
 
 
@@ -267,14 +276,17 @@ class Server:
                 process.stdout.close(), process.stderr.close()
             if not file.exists():           # 没有报告：输入有误，或者没有要合并的
                 return {"tool_version": __version__, "status": "\n".join(said[-20:] if code else [*spoken]).strip() or f"没有完成，退出码 {code}", "exit_code": code}
+            report = json.loads(file.read_text(encoding="utf-8"))
             if given.get("report"):
                 try:
+                    check_report(given["report"])           # 开头查过，但合并结果可能刚好写在这个位置
                     shutil.copyfile(file, given["report"])
-                except OSError as exc:
-                    return refused(f"报告写不到 {given['report']}：{exc.strerror}；这一次的结论：{json.loads(file.read_text(encoding='utf-8'))['status']}")
-            report = json.loads(file.read_text(encoding="utf-8"))
+                except (FormatError, OSError) as exc:
+                    return refused(f"报告写不到 {given['report']}：{getattr(exc, 'strerror', None) or exc}；这一次的结论：{report['status']}")
             if report.get("renumber_command"):
                 report["renumber_command"] = f"再调用一次 {name}，参数不变，加上 renumber: true"
+            if report.get("next_command"):
+                report["next_command"] = f"把 resolve_template 里空着的值填成对应冲突 choices 里的一种，写成 JSON 文件，再调用一次 {name}，参数不变，用 resolve 带上这个文件"
             return report
 
 

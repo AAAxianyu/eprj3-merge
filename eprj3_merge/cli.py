@@ -14,7 +14,7 @@ from . import __version__, claims, doctor, eda, gitrepo, mcp, output, resolve
 from .merge import OURS, THEIRS, BadDecision, Result
 from .observe import repour
 from .project import Project
-from .records import FormatError
+from .records import FormatError, text_of
 from .semantics import footprints_in_one_place, same_new_net
 from .verify import Verification, verify
 
@@ -60,7 +60,15 @@ def cmd_roundtrip(args) -> int:
 def cmd_doctor(args) -> int:
     """检查这台机器能不能用：Python、客户端在不在、版本、能不能开无界面会话，逐项给出怎么修。"""
     eda.timeout = args.timeout
-    items = doctor.run(lambda item: print(f"[{item.state}] {item.name}：{item.found}" + (f"\n       怎么修：{item.fix}" if item.fix else ""), flush=True))
+
+    def show_item(item) -> None:
+        if isinstance(item, str):           # 等得久时的「还在等」
+            print(item, file=sys.stderr, flush=True)
+        else:
+            print(f"[{item.state}] {item.name}：{item.found}" + (f"\n       怎么修：{item.fix}" if item.fix else ""), flush=True)
+
+    with eda.waiting(show_item) as say:
+        items = doctor.run(say)
     bad = [item.name for item in items if item.state == doctor.BAD]
     notes = doctor.about()
     status = ("要先修：" + "、".join(bad) + "。不带复验的合并（--no-verify）不需要客户端") if bad else "合并和复验都可以用。"
@@ -86,7 +94,9 @@ def load_policy(project: Project, args) -> dict:
     raw = project.others.get(CONFIG)
     if raw is not None:
         try:
-            data = json.loads(raw.decode("utf-8-sig"))
+            data = json.loads(text_of(raw, CONFIG))
+        except FormatError:
+            raise
         except ValueError as exc:
             raise FormatError(f"{CONFIG} 不是合法 JSON：{exc}") from None
         if not isinstance(data, dict) or any(k not in policy or not isinstance(v, bool) for k, v in data.items()):
@@ -148,14 +158,16 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
             result.notes.append(note)
         return OK, "**没有复验**", result, None
     verification, retries, start = None, [], time.monotonic()
-    say = lambda text: print(f"[{time.monotonic() - start:5.1f} 秒] {text}", file=sys.stderr, flush=True)
+    speak = lambda text: print(f"[{time.monotonic() - start:5.1f} 秒] {text}", file=sys.stderr, flush=True)
     eda.timeout = args.timeout
     try:
-        if result.stale_pours:
-            say("两边都动过铜，先用编辑器重铺：" + "、".join(result.stale_pours))
-            eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries, say)
-            result.notes.append("两边都动过铜，已用编辑器重铺：" + "、".join(result.stale_pours))
-        verification = verify(base, ours, theirs, result, sides=sides, say=say)
+        with eda.waiting(speak, f"。客户端偶尔会停住，每一步最多等 {args.timeout:g} 秒，还没有回应就自动重做一次") as say:
+            if result.stale_pours:
+                say("两边都动过铜，先用编辑器重铺：" + "、".join(result.stale_pours))
+                eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries, say)
+                result.repoured, result.stale_pours = result.stale_pours, []
+                result.notes.append("两边都动过铜，已用编辑器重铺：" + "、".join(result.repoured))
+            verification = verify(base, ours, theirs, result, sides=sides, say=say)
         verification.retries[:0] = retries
         note_joined(result, verification, load_policy(result.project, args)["strict"])
         check_decisions(result, True, args)
@@ -172,6 +184,17 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
 
 
 def show(report: dict, args) -> None:
+    """写出待填的裁决文件，打印报告，再写 JSON 报告。"""
+    typed = args.typed_template         # 命令里原样写的路径；经 git 调用时，实际写的位置不一样
+    if report["resolve_template"]:
+        if typed:
+            try:
+                output.write_template(report["resolve_template"], args.resolve_template)
+            except OSError as exc:
+                print(f"待填的裁决文件没有写成：{reason(exc)}", file=sys.stderr)
+                typed = None
+        report["next_command"] = args.next_command(typed)
+    report["inputs"]["resolve_template"] = typed if report["resolve_template"] else None
     print(output.as_text(report))
     write_report(report, args)
 
@@ -179,9 +202,22 @@ def show(report: dict, args) -> None:
 def write_report(report: dict, args) -> None:
     if args.json:
         try:
+            output.check_report(args.json)          # 开头查过，但合并结果可能刚好写在这个位置
             Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        except OSError as exc:          # 结果已经有了，退出码照旧
+        except (FormatError, OSError) as exc:       # 结果已经有了，退出码照旧
             print(f"报告没有写成：{reason(exc)}", file=sys.stderr)
+
+
+def check_outputs(args) -> None:
+    """--json 和 --resolve-template 指到别的文件上时，动手之前就拒绝。"""
+    if getattr(args, "json", None):
+        output.check_report(args.json)
+    if getattr(args, "resolve_template", None):
+        output.check_template(args.resolve_template, args.resolve)
+
+
+def who(args) -> dict:
+    return {"resolve": args.resolve and str(args.resolve), "ours_as": args.ours_as, "theirs_as": args.theirs_as}
 
 
 def reason(exc: Exception) -> str:
@@ -213,8 +249,7 @@ def cmd_merge(args) -> int:
         output.write(result.project, out, current)
     status = f"已合并到 {out}，{status}。" if code == OK else f"{status}。没有写出任何文件。"
     show(output.as_dict(result, verification, status, code,
-                        {"base": str(args.base), "ours": str(args.ours), "theirs": str(args.theirs), "out": str(out),
-                         "resolve": args.resolve and str(args.resolve)},
+                        {"base": str(args.base), "ours": str(args.ours), "theirs": str(args.theirs), "out": str(out), **who(args)},
                         args.argv), args)
     return code
 
@@ -237,7 +272,7 @@ def merge_commits(repo: gitrepo.Repo, commits: tuple[str, str, str], names: tupl
         code, status = (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "工程没有要合并的改动")
     result.notes[:0] = todo.notes
     tree = gitrepo.merged_tree(repo, todo, project) if code == OK else None
-    inputs = {**dict(zip(("base", "ours", "theirs"), commits)), "project": todo.root, "resolve": args.resolve and str(args.resolve)}
+    inputs = {**dict(zip(("base", "ours", "theirs"), commits)), "project": todo.root, **who(args)}
     return code, status, output.as_dict(result, verification, status, code, inputs, args.argv), tree
 
 
@@ -287,7 +322,8 @@ def cmd_scope(args) -> int:
         print(f"  {n}. {c.what}\n     {c.where}\n     {c.detail}")
     for note in notes:
         print(f"提示：{note}")
-    print(f"{args.name} 的改动有 {len(found)} 处越界（对照{start}）。" if found else f"{args.name} 的改动没有越界（对照{start}）。")
+    against = start if start.startswith("和") else f" {start}"
+    print(f"{args.name} 的改动有 {len(found)} 处越界（对照{against}）。" if found else f"{args.name} 的改动没有越界（对照{against}）。")
     return CONFLICT if found else OK
 
 
@@ -341,24 +377,28 @@ def strategy(argv: list[str] | None = None) -> int:
     parser.add_argument("bases", nargs="*")
     cut = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:cut])
-    args.argv = argv
-    for name in ("resolve", "json", "claims"):        # git 在仓库顶层运行策略，相对路径要从用户所在的目录算
+    args.argv, args.typed_template = argv, args.resolve_template
+    for name in ("resolve", "resolve_template", "json", "claims"):        # git 在仓库顶层运行策略，相对路径要从用户所在的目录算
         if getattr(args, name):
             setattr(args, name, os.path.join(os.environ.get("GIT_PREFIX", ""), getattr(args, name)))
     heads = argv[cut + 1:]
     try:
         if len(heads) != 2:
             raise gitrepo.GitError("一次只能合并一个分支" if len(heads) > 2 else "这个命令由 git merge -s eprj3 调用，不能直接运行")
+        check_outputs(args)
         repo = gitrepo.Repo()
         repo.check_clean()
         ours, theirs = map(repo.commit, heads)
+        name = os.environ.get(f"GITHEAD_{theirs}") or "<分支>"
+        options = [word for word in argv[:cut] if word.startswith("--")]        # 其余的是共同基线
+        args.next_command = lambda typed: output.strategy_command(output.next_command(options, typed, bare=True), name)
         base = repo.merge_base(ours, theirs, args.base)
         guess_names(repo, base, args, repo.branch(), os.environ.get(f"GITHEAD_{theirs}"))
         code, status, report, tree = merge_commits(repo, (base, ours, theirs), ("共同基线", "当前分支", "对方分支"), args)
         if code == OK:
             repo.run("read-tree", "-m", "-u", ours, tree)
         report["status"] = f"{status}。" if code == OK else f"{status}。没有合并，由 git 恢复到合并之前。"
-        report["renumber_command"] = report["renumber_command"] and "git merge -s eprj3 -X renumber <分支>"
+        report["renumber_command"] = report["renumber_command"] and output.strategy_command([*options, "--renumber"], name)
         show(report, args)
         return 0 if code == OK else 2
     except Exception as exc:        # 不能以 1 退出，git 会停在合并到一半
@@ -383,7 +423,8 @@ def add_timeout(cmd: argparse.ArgumentParser) -> None:
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
     cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
-    cmd.add_argument("--resolve", metavar="文件", help="冲突裁决文件：{冲突标识: ours / theirs / base / accept / stay / follow}")
+    cmd.add_argument("--resolve", metavar="文件", help="冲突裁决文件：{冲突标识: ours / theirs / base / accept / stay / follow}，空着的等于没有决定")
+    cmd.add_argument("--resolve-template", metavar="文件", help="有冲突时写出待填的裁决文件，每处一行；已经用 --resolve 决定过的会带上")
     cmd.add_argument("--ours-as", metavar="名字", help="ours 是认领范围里的谁；写明了才检查这一边有没有越界")
     cmd.add_argument("--theirs-as", metavar="名字", help="theirs 是认领范围里的谁")
     cmd.add_argument("--claims", metavar="文件", help=f"认领范围文件，默认用基线工程里的 {claims.CLAIMS}")
@@ -448,7 +489,10 @@ def main(argv: list[str] | None = None) -> int:
     add_merge_options(cmd)
     args = parser.parse_args(argv)
     args.argv = sys.argv[1:] if argv is None else list(argv)
+    args.typed_template = getattr(args, "resolve_template", None)
+    args.next_command = lambda typed: output.next_command(args.argv, typed)
     try:
+        check_outputs(args)
         return args.func(args)
     except Exception as exc:
         return failed(exc)

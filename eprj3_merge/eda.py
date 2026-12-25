@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -20,6 +21,7 @@ MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 NOT_FOUND, BROKEN_REPLY = "NOT_FOUND", "BROKEN_REPLY"
 TIMEOUT_VARIABLE = "EPRJ3_MERGE_TIMEOUT"
 timeout = 120.0                     # 客户端执行一步最多等多少秒；命令行的 --timeout 会改它
+QUIET = 15.0                        # 等客户端时这么久没有新的进度，就说一声还在等
 # 一个会话崩溃时，同时开着的另一个会话有时会卡住不回应，直到超时
 RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整"}
 
@@ -121,6 +123,35 @@ def session(index_file: str | Path):
             call("session", "close", "--session", sid, "--destroy", "true")
         raise
     call("session", "close", "--session", sid, "--destroy", "true")
+
+
+@contextmanager
+def waiting(say, more: str = ""):
+    """等客户端的一段时间里，每隔 QUIET 秒没有新的进度就报一行「还在等」，免得被当成卡死。只说话，不影响等多久。
+    给出的是包了一层的 say，进度都经它报。more 只在第一次说。"""
+    lock, done = threading.Lock(), threading.Event()
+    last, told = [time.monotonic()], [0]
+
+    def tell(text: str) -> None:
+        with lock:
+            last[0], told[0] = time.monotonic(), 0
+            say(text)
+
+    def watch() -> None:
+        first = True
+        while not done.wait(min(1.0, QUIET / 5)):
+            with lock:
+                quiet = int((time.monotonic() - last[0]) / QUIET)
+                if quiet > told[0]:
+                    told[0] = quiet
+                    say(f"还在等客户端，已等 {quiet * QUIET:g} 秒" + (more if first else ""))
+                    first = False
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        yield tell
+    finally:
+        done.set()
 
 
 def retry_crashed(work, what: str, log: list[str], say=lambda text: None):

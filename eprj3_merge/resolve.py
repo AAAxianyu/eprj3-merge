@@ -14,14 +14,14 @@ from typing import Callable
 
 from .merge import POSE, SIDES, TEXT_POSE, BadDecision, Conflict, Result, _reachable, change, label, merge_projects, owner_id
 from .project import Project
-from .records import Document, Record, SourceFile, dumps
+from .records import Document, FormatError, Record, SourceFile, dumps, text_of
 from .semantics import check
 
 NUMBER = {"base": 0, "ours": 1, "theirs": 2}
 
 
 def load(path: str | Path) -> dict[str, str]:
-    """裁决文件是一个 JSON 对象：{冲突标识: 怎么裁决}。"""
+    """裁决文件是一个 JSON 对象：{冲突标识: 怎么裁决}。值是空的等于还没有决定，不算数。"""
     def unique(pairs):
         out = dict(pairs)
         if len(out) != len(pairs):
@@ -29,14 +29,14 @@ def load(path: str | Path) -> dict[str, str]:
         return out
 
     try:
-        data = json.loads(Path(path).read_bytes().decode("utf-8-sig"), object_pairs_hook=unique)
-    except BadDecision:
+        data = json.loads(text_of(Path(path).read_bytes(), path), object_pairs_hook=unique)
+    except (BadDecision, FormatError):
         raise
     except ValueError as exc:
         raise BadDecision(f"{path} 不是合法 JSON（{exc}）") from None
     if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
         raise BadDecision(f'{path} 应该是 {{"冲突标识": "ours"}} 这样的 JSON 对象')
-    return data
+    return {k: v.strip() for k, v in data.items() if v.strip()}
 
 
 def settle(base: Project, ours: Project, theirs: Project, decisions: dict[str, str] | None = None,
