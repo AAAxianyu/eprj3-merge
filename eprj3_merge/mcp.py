@@ -307,6 +307,8 @@ def tidy_up(copies: Path) -> None:
         print("做合并的进程没有正常结束，没能列出客户端里的会话，不知道它有没有留下无界面会话", file=sys.stderr, flush=True)
     elif closed := len(found) - len(left):
         print(f"做合并的进程没有正常结束，替它关掉了客户端里 {closed} 个无界面会话", file=sys.stderr, flush=True)
+    elif not found:
+        print(f"做合并的进程没有正常结束，客户端里没有找到它留下的无界面会话（找的是 {copies} 下面的工程）", file=sys.stderr, flush=True)
     if left:
         print(left_open(left), file=sys.stderr, flush=True)
 

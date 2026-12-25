@@ -346,10 +346,13 @@ class Tools(McpCase):
         time.sleep(1)                       # 几份副本是同时打开的，等都开出来
         self.assertTrue(sessions()[1], "还没有开出会话")
         client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "要取消的"}})
+        deadline = time.monotonic() + 60
         while sessions()[1] and time.monotonic() < deadline:
             time.sleep(0.5)
         opened, alive = sessions()
-        self.assertEqual(alive, set())
+        if alive:                           # 服务在取消以后出的错不回给客户端，只能看它的标准错误
+            _, said = client.close()
+            self.fail(f"还开着 {sorted(alive)}\n服务的标准错误：\n{said[-3000:]}\n假客户端的日志：\n{log.read_text(encoding='utf-8')[-3000:]}")
         for path in opened.values():
             self.assertIn(os.sep + "copies" + os.sep, path)
             self.assertIn("eprj3-merge-mcp-", path)
