@@ -109,6 +109,7 @@ class Result:
     part_changes: list[dict] = field(default_factory=list)  # 哪些器件换了封装、器件或符号，只提示
     stale_pours: list[str] = field(default_factory=list)    # 铺铜填充过期、还没有重铺的 PCB 文件
     repoured: list[str] = field(default_factory=list)       # 已经用编辑器重铺过的
+    left_open: list[str] = field(default_factory=list)      # 复验用完没能关掉、还开在客户端里的无界面会话 id
     swept: dict[str, list[str]] = field(default_factory=dict)   # 合并后没人再用、已清理的网络和库文档
     confirm: list[Conflict] = field(default_factory=list)   # 没有拦下、但需要人确认的事
     # 冲突裁决，由 resolve.settle 填写

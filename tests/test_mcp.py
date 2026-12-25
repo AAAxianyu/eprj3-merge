@@ -320,6 +320,40 @@ class Tools(McpCase):
         self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
         self.assertFalse(Path(sides["out"]).exists())
 
+    def test_sessions_of_a_cancelled_merge_are_closed(self):
+        """取消一次要复验的合并，它在客户端里开的无界面会话最后都要关掉。macOS 和 Linux 上由做合并的进程收到中断信号后自己关；
+        Windows 上那个进程是被直接结束的，由服务按这次调用的副本目录找出来关。"""
+        from test_sessions import FAKE
+        log = self.root / "sessions.jsonl"
+        editor = fake_client(self.root, "fake_editor", FAKE)
+        client = self.start(env={"LCEDA_CLI": str(editor), "FAKE_LOG": str(log), "FAKE_PLAN": json.dumps({"invoke": "slow", "seconds": 3})})
+        client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
+            "name": "merge_projects", "arguments": self.demo("separate"), "_meta": {**MODERN, "progressToken": 1}}})
+
+        def sessions():
+            opened, closed = {}, set()
+            for line in log.read_text(encoding="utf-8").splitlines() if log.exists() else []:
+                event = json.loads(line)
+                if event["do"] == "open":
+                    opened[event["sid"]] = event["path"]
+                elif event["do"] == "close":
+                    closed.add(event["sid"])
+            return opened, {sid for sid in opened if sid not in closed}
+
+        deadline = time.monotonic() + 60
+        while not sessions()[0] and time.monotonic() < deadline:
+            time.sleep(0.2)
+        time.sleep(1)                       # 几份副本是同时打开的，等都开出来
+        self.assertTrue(sessions()[1], "还没有开出会话")
+        client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "要取消的"}})
+        while sessions()[1] and time.monotonic() < deadline:
+            time.sleep(0.5)
+        opened, alive = sessions()
+        self.assertEqual(alive, set())
+        for path in opened.values():
+            self.assertIn(os.sep + "copies" + os.sep, path)
+            self.assertIn("eprj3-merge-mcp-", path)
+
     @unittest.skipIf(os.name == "nt", "Windows 上取消是直接结束做合并的进程，不经过中断信号，没有要恢复的信号处理")
     def test_interrupts_reach_the_work_even_if_the_host_ignores_them(self):
         """宿主从后台脚本里启动时，中断信号是被忽略的，而且会一路继承下去；不恢复的话取消不起作用，合并照样写出。

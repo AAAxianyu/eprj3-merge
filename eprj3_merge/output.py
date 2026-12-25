@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from . import __version__
+from . import __version__, eda
 from .merge import Conflict, Result
 from .project import Project
 from .records import FormatError
@@ -204,11 +204,25 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "notes": result.notes,
         "part_changes": result.part_changes,
         "repoured": result.repoured,
+        "sessions_left_open": result.left_open,
         "stale_pours": result.stale_pours,
         "changes": result.stats,
         "normalized": result.normalized,
         "swept": result.swept,
     }
+
+
+SLOW_WINDOWS = "Windows 上实测一步常要等 120 秒以上，先用 --timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600"
+
+
+def left_open(ids: list[str]) -> str:
+    """没能关掉的无界面会话：写明会话 id 和关掉它们的命令。"""
+    try:
+        program = eda.locate()
+    except eda.EdaError:
+        program = "客户端的可执行文件"
+    commands = "\n".join("  " + _join([program, "session", "close", "--session", sid, "--destroy", "true"]) for sid in ids)
+    return f"本工具开的 {len(ids)} 个无界面会话没能关掉，还开在客户端里，会一直占内存。逐个运行下面的命令可以关掉：\n{commands}"
 
 
 def write_template(template: dict[str, str], file: str | Path) -> None:

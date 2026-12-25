@@ -29,6 +29,7 @@
 | `part_changes` | 哪些器件换了封装、器件或符号，来自哪一边 |
 | `repoured` | 这次**已经用编辑器重铺过铜**的 PCB 文件。没有复验时一定是空的 |
 | `stale_pours` | 两边都动过铜、填充**已经过期、还没有重铺**的 PCB 文件；打开以后要重铺。重铺过的不列在这里 |
+| `sessions_left_open` | 复验时本工具在客户端里开的无界面会话，用完没能关掉的会话 id。一般是空的；不空时 `notes` 里写着逐个关掉的命令（`session close --session 会话id --destroy true`），不关会一直占着客户端的内存 |
 | `changes` | 每个文件改动的记录数：`ours` 只有 ours 改，`theirs` 只有 theirs 改，`both` 两边都改，`字段级合并` 是两边改了同一条记录的不同字段、合成一条 |
 | `normalized` | 编辑器保存时顺手做的改写有几处，不是人的改动 |
 | `swept` | 合并后没有人再用、已经清理掉的网络和库文档 |
@@ -43,6 +44,6 @@
 |---|---|
 | `scope`，MCP 的 `check_scope` | `base`、`copy`、`person`；`findings` 是逐处越界，带对象、位置（`at`，挪动过的器件是挪动前的位置，另有 `moved_to`）、属于谁（`owners`）；`notes` |
 | `inspect`，MCP 的 `inspect_project` | `documents` 是图页和 PCB，带标题、文件和器件；`notes` |
-| `doctor` | `checks` 逐项写 `name`、`state`、`found`、`fix`；`notes` |
+| `doctor` | `checks` 逐项写 `name`、`state`、`found`、`fix`；`notes`；`sessions_left_open`，意思同上 |
 
 MCP 的 `inspect_project` 和 `check_scope` 是只读的，不收写文件的参数，要存就由调用的一方自己存。

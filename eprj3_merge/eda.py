@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager, suppress
@@ -20,7 +21,20 @@ MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 # 这几个代码是我们自己定的：找不到客户端；输出不是完整的 JSON
 NOT_FOUND, BROKEN_REPLY = "NOT_FOUND", "BROKEN_REPLY"
 TIMEOUT_VARIABLE = "EPRJ3_MERGE_TIMEOUT"
-timeout = 120.0                     # 客户端执行一步最多等多少秒；命令行的 --timeout 会改它
+SCRATCH_VARIABLE = "EPRJ3_MERGE_SCRATCH"     # 工程副本建在这个目录下；MCP 服务和验收脚本靠它认出一次运行开的会话
+DEFAULT_TIMEOUT = 120.0
+
+
+def _timeout_from_environment() -> float:
+    """不经命令行、直接用这个模块的脚本（重放、DRC 对照、编辑器测试）也认 EPRJ3_MERGE_TIMEOUT。写错了这里不管，命令行会报。"""
+    try:
+        value = float(os.environ.get(TIMEOUT_VARIABLE) or DEFAULT_TIMEOUT)
+    except ValueError:
+        return DEFAULT_TIMEOUT
+    return value if 1 <= value <= 86400 else DEFAULT_TIMEOUT
+
+
+timeout = _timeout_from_environment()   # 客户端执行一步最多等多少秒；命令行的 --timeout 会改它
 QUIET = 15.0                        # 等客户端时这么久没有新的进度，就说一声还在等
 # 一个会话崩溃时，同时开着的另一个会话有时会卡住不回应，直到超时
 RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整",
@@ -112,18 +126,80 @@ class Session:
         raise EdaError("读取一直为空")
 
 
+_lock = threading.Lock()
+_open: dict[str, str] = {}          # 本进程开着、还没确认关掉的会话 id -> 工程索引文件
+_asked: set[str] = set()            # 本进程让客户端打开过的工程索引文件，打开命令报错的也算
+
+
+def scratch() -> tempfile.TemporaryDirectory:
+    """放工程副本的临时目录。设了 EPRJ3_MERGE_SCRATCH 就建在那个目录下面。"""
+    return tempfile.TemporaryDirectory(prefix="eprj3-merge-", dir=os.environ.get(SCRATCH_VARIABLE) or None)
+
+
 @contextmanager
 def session(index_file: str | Path):
-    """无界面打开一个工程，退出时销毁这个会话。"""
-    value = call("open", "--path", str(Path(index_file).resolve()), "--headless", "true")
-    sid = value["sessionId"]
+    """无界面打开一个工程，用完销毁这个会话。关不掉的先记着，由 tidy() 再关一次，还关不掉就报出来。"""
+    path = str(Path(index_file).resolve())
+    with _lock:
+        _asked.add(path)
+    sid = call("open", "--path", path, "--headless", "true")["sessionId"]
+    with _lock:
+        _open[sid] = path
     try:
         yield Session(sid)
-    except BaseException:
-        with suppress(EdaError, OSError, subprocess.SubprocessError):     # 会话可能已经不在了，不要盖住原来的错误
-            call("session", "close", "--session", sid, "--destroy", "true")
-        raise
-    call("session", "close", "--session", sid, "--destroy", "true")
+    finally:                # 出错时会话可能已经不在了；关不掉也不盖住原来的错误
+        close(sid)
+
+
+def close(sid: str) -> bool:
+    """销毁本工具开的一个会话，返回关没关成；出错不抛。"""
+    try:
+        call("session", "close", "--session", sid, "--destroy", "true")
+    except (EdaError, OSError, subprocess.SubprocessError):
+        return False
+    with _lock:
+        _open.pop(sid, None)
+    return True
+
+
+def alive(files=(), under: str | Path | None = None) -> list[str]:
+    """客户端里还活着的、本工具开的无界面会话：工程是 files 里的某个索引文件，或者在 under 目录下面。
+    别人开的、带窗口的、不在这些位置的一概不算。"""
+    key = lambda path: os.path.normcase(os.path.realpath(path))
+    wanted, root = {key(f) for f in files}, key(under) if under else None
+    found = []
+    for item in call("session", "list") or []:
+        path = item.get("path")
+        if item.get("status") != "alive" or item.get("origin") != "cli" or not item.get("headless") or not path:
+            continue
+        where = key(path)
+        if where in wanted or root and where.startswith(root.rstrip(os.sep) + os.sep):
+            found.append(item["sessionId"])
+    return found
+
+
+def sweep(files=(), under: str | Path | None = None) -> tuple[list[str], list[str] | None]:
+    """关掉 alive() 找到的会话。返回 (找到的, 关完以后还活着的)；查不了会话列表时找到的是空的，还活着的是 None。"""
+    try:
+        found = alive(files, under)
+        for sid in found:
+            close(sid)
+        return found, alive(files, under) if found else []
+    except (EdaError, OSError, subprocess.SubprocessError):
+        return [], None
+
+
+def tidy() -> list[str]:
+    """收尾：关掉本进程开过、还活着的无界面会话，包括关的时候出了错的，和打开命令报错、客户端却已经开出来的。
+    只认本进程让客户端打开过的那几个工程文件。返回没关掉、或者没法确认关掉的会话 id。"""
+    with _lock:
+        files, remembered = set(_asked), list(_open)
+        _asked.clear()
+        _open.clear()
+    if not files:
+        return []
+    _, left = sweep(files)
+    return [sid for sid in remembered if not close(sid)] if left is None else left
 
 
 @contextmanager

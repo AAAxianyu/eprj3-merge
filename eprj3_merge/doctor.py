@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import eda
 from .observe import observe
+from .output import SLOW_WINDOWS
 from .project import Project
 
 PYTHON = (3, 12)                    # 自动测试覆盖的最低版本
@@ -27,6 +28,9 @@ WHERE = {
     "win32": f"没有装就{INSTALL}，装完重新打开终端；仍然找不到，用环境变量 LCEDA_CLI 写明 lceda-pro.exe 的完整路径",
 }
 ELSEWHERE = f"没有装就{INSTALL}；已经装了，用 export LCEDA_CLI=… 写明可执行文件（要有执行权限）"
+# 打开自带案例的无界面会话要多久，拿来和这台机器比。参考值：2026-12-24 在 macOS arm64（Apple 芯片）、客户端 4.1.128 上实测 19 秒。
+# 2026-12-25 在一台 Windows 11（16 GB，无桌面的 SSH 会话）上是 55 秒，那台机器上复验一步常常超过默认的 120 秒，放到 600 秒才都做完。
+REFERENCE_SECONDS, SLOWER = 19, 2
 
 
 @dataclass
@@ -119,9 +123,15 @@ def check_session() -> Item:
         seen = observe(Project.load(sample()))
     except (eda.EdaError, OSError) as exc:
         return Item("无界面会话", BAD, f"没有做成：{exc}",
-                    "原样再运行一次；反复不行，就退出客户端重新打开，关掉一些占资源的程序，或者用 --timeout 加大等待时间")
+                    "原样再运行一次；反复不行，就退出客户端重新打开，关掉一些占资源的程序，或者用 --timeout 加大等待时间"
+                    + (f"。{SLOW_WINDOWS}" if sys.platform == "win32" else ""))
+    seconds = time.monotonic() - start
     pins = sum(len(p) for nets in (seen.schematics, seen.pcbs) for net in nets.values() for p in net.values())
-    return Item("无界面会话", OK, f"打开自带的案例工程，读到 {pins} 个引脚的网表和 DRC，用了 {time.monotonic() - start:.0f} 秒，会话已关闭")
+    found = f"打开自带的案例工程，读到 {pins} 个引脚的网表和 DRC，用了 {seconds:.0f} 秒，会话已关闭"
+    if seconds > REFERENCE_SECONDS * SLOWER and eda.timeout < 600:
+        return Item("无界面会话", NOTE, f"{found}；比参考的 {REFERENCE_SECONDS} 秒（macOS arm64）慢 {seconds / REFERENCE_SECONDS:.1f} 倍",
+                    f"复验时一步可能超过现在的 {eda.timeout:g} 秒：用 --timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600")
+    return Item("无界面会话", OK, found)
 
 
 def run(say=lambda item: None) -> list[Item]:
@@ -146,4 +156,8 @@ def about() -> list[str]:
     """这台机器的系统有没有带客户端测过，如实说。"""
     if sys.platform == "darwin" and platform.machine() == "arm64":
         return []
-    return ["带复验的流程只在 macOS arm64 上实测过；这个系统只自动测试了不带客户端的部分。上面都可用时应当能用，但没有验证过"]
+    if sys.platform == "win32":
+        return ["Windows 11 上带复验实测过（SSH 无桌面会话、16 GB 机器、客户端 4.1.128）：doctor 通过，客户端不锁工程文件，"
+                "工程开着时就地合并与带复验合并通过；单步耗时约为 macOS 的 10 倍，先放大超时（--timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600）；"
+                "完整档没有入库结果。工具和客户端要在同一个登录会话里，不然无界面会话读回为空"]
+    return ["带复验的流程只在 macOS arm64 和一台 Windows 11 上实测过；这个系统只自动测试了不带客户端的部分。上面都可用时应当能用，但没有验证过"]

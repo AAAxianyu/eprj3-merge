@@ -18,8 +18,8 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import __version__
-from .output import check_report, reason
+from . import __version__, eda
+from .output import check_report, left_open, reason
 from .records import FormatError
 
 MODERN = ("2026-07-28",)
@@ -257,6 +257,9 @@ class Server:
             env = {**os.environ, "PYTHONIOENCODING": "utf-8",
                    "PYTHONPATH": os.pathsep.join(filter(None, (str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH"))))}
             uses_editor = name in ("merge_projects", "git_merge") and given.get("verify", True)
+            copies = Path(tmp) / "copies"           # 这次调用的工程副本都放这里，事后靠它认出这次开的会话
+            copies.mkdir()
+            env[eda.SCRATCH_VARIABLE] = str(copies)
             with self.editor if uses_editor else threading.Lock():
                 process = call.start([sys.executable, "-m", "eprj3_merge", argv[0], "--json", str(file), *argv[1:]], env=env,
                                      cwd=where if Path(where).is_dir() else Path(where).parent,
@@ -274,6 +277,8 @@ class Server:
                 code = process.wait()
                 reader.join()
                 process.stdout.close(), process.stderr.close()
+                if (call.cancelled or code not in range(5)) and any(copies.iterdir()):
+                    tidy_up(copies)
             if not file.exists():           # 没有报告：输入有误，或者没有要合并的
                 status = "\n".join(said[-20:] if code else [*spoken]).strip() or f"没有完成，退出码 {code}"
                 return {"tool_version": __version__, "status": in_our_words(status, name), "exit_code": code}
@@ -292,6 +297,18 @@ class Server:
             if report.get("next_command"):
                 report["next_command"] = f"把 resolve_template 里空着的值填成对应冲突 choices 里的一种，写成 JSON 文件，再调用一次 {name}，参数不变，用 resolve 带上这个文件"
             return report
+
+
+def tidy_up(copies: Path) -> None:
+    """做合并的进程被取消或者半路退出时（Windows 上取消是直接结束它），它开的无界面会话来不及关，这里替它关掉。
+    只认工程在这次调用的副本目录里的；关不掉的写进服务的标准错误，宿主的日志里看得到。"""
+    found, left = eda.sweep(under=copies)
+    if left is None:
+        print("做合并的进程没有正常结束，没能列出客户端里的会话，不知道它有没有留下无界面会话", file=sys.stderr, flush=True)
+    elif closed := len(found) - len(left):
+        print(f"做合并的进程没有正常结束，替它关掉了客户端里 {closed} 个无界面会话", file=sys.stderr, flush=True)
+    if left:
+        print(left_open(left), file=sys.stderr, flush=True)
 
 
 def in_our_words(text: str, name: str) -> str:

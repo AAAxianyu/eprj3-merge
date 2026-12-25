@@ -32,10 +32,11 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "examples"), str(ROOT / "trials")]
 import cases                                            # noqa: E402
-from eprj3_merge import __version__                     # noqa: E402
+from eprj3_merge import __version__, eda                # noqa: E402
 from eprj3_merge.output import fix_console              # noqa: E402
 
 PASS, FAIL, NOT_RUN, CLIENT_ONLY = "通过", "没过", "没跑成", "要客户端"
+WATCH = "EPRJ3_ACCEPTANCE_SESSIONS"     # 设了就在每个测试之后查这个目录下有没有留下本工具的无界面会话
 SAVED = ROOT / "docs" / "acceptance"
 TRIALS = ROOT / "trials" / "results"
 GOALS = {
@@ -64,9 +65,10 @@ CLASSES = {
 class Recorder(unittest.TestResult):
     """记下每个测试的结果和用时。子测试算在所属的测试上，有一个没过就是没过。"""
 
-    def __init__(self):
+    def __init__(self, watch: str | None = None):
         super().__init__()
         self.tests: dict[str, dict] = {}
+        self.watch = watch
 
     def startTest(self, test):
         super().startTest(test)
@@ -75,6 +77,10 @@ class Recorder(unittest.TestResult):
 
     def stopTest(self, test):
         super().stopTest(test)
+        if self.watch:
+            found, left = eda.sweep(under=self.watch)
+            if found:
+                self.note(test, FAIL, left_open(len(found), left))
         self.tests.setdefault(test.id(), {"state": NOT_RUN, "why": ""})["seconds"] = round(time.monotonic() - self.start, 1)
 
     def note(self, test, state, why=""):
@@ -113,7 +119,7 @@ def run_suite(folder: str, wanted: list[str], out: str) -> int:
             yield from flat(item) if isinstance(item, unittest.TestSuite) else (item,)
 
     found = [t for t in flat(unittest.defaultTestLoader.discover(folder)) if not wanted or matches(t.id(), wanted)]
-    recorder = Recorder()
+    recorder = Recorder(os.environ.get(WATCH))
     unittest.TestSuite(found).run(recorder)
     Path(out).write_text(json.dumps(recorder.tests, ensure_ascii=False), encoding="utf-8", newline="\n")
     return 0
@@ -127,6 +133,10 @@ def matches(name: str, wanted) -> bool:
     return any(name == w or name.startswith(w + ".") for w in wanted)
 
 
+def left_open(found: int, left: list[str] | None) -> str:
+    return f"用完还开着本工具的 {found} 个无界面会话，" + (f"关不掉的：{'、'.join(left)}" if left else "已经替它关掉")
+
+
 def child_encoding() -> str:
     """这边标准错误的编码，子进程照它写。main 开头的 fix_console 已经保证它写得出中文。"""
     return getattr(sys.stderr, "encoding", None) or "utf-8"
@@ -137,25 +147,55 @@ class Run:
 
     def __init__(self, full: bool, only: list[str]):
         self.full, self.tests, self.cases = full, {}, {}
+        # 要客户端的各次运行跑完以后，客户端里还开着的本工具会话：名字 -> (找到的, 关完还开着的)；正在判的这一行用到了哪几次
+        self.left: dict[str, tuple[list[str], list[str] | None]] = {}
+        self.touched: set[str] = set()
         self.rows = [r for r in ROWS if not only or any(r.id == o or r.id.startswith(o + ".") or goal(r.id) == o for o in only)]
         self.tmp = tempfile.TemporaryDirectory(prefix="acceptance-")
         self.root = Path(self.tmp.name)
 
-    def python(self, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess:
+    def python(self, *args: str, timeout: float | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         """子进程的标准错误直接写进这边的标准错误（窗口或者重定向到的文件），所以和这边用同一个编码，免得一处混着两种编码；
         标准输出由这边读，按同一个编码解。"""
         encoding = child_encoding()
-        env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": f"{encoding}:backslashreplace"}
+        env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": f"{encoding}:backslashreplace", **(env or {})}
         return subprocess.run([sys.executable, *args], cwd=ROOT, env=env, stdout=subprocess.PIPE, encoding=encoding, errors="replace",
                               timeout=timeout)
+
+    def watched(self, name: str, *args: str) -> subprocess.CompletedProcess:
+        """要客户端的一次运行。它的临时文件（工程副本、编辑器测试的目录）都放进这次验收里单独的一个目录，
+        跑完按这个目录找客户端里还开着的本工具无界面会话，有就替它关掉，记在 name 名下：用到这次运行的各行都算没过。"""
+        folder = tempfile.mkdtemp(prefix="t", dir=self.root)
+        env = {**dict.fromkeys(("TMPDIR", "TEMP", "TMP", WATCH), folder), eda.SCRATCH_VARIABLE: ""}
+        try:
+            return self.python(*args, env=env)
+        finally:
+            self.left[name] = eda.sweep(under=folder)
+
+    def sessions_left(self, state: str, seen: str) -> tuple[str, str]:
+        """这一行用到的、要客户端的各次运行，跑完都不能在客户端里留下本工具开的无界面会话。"""
+        mine = {n: self.left[n] for n in sorted(self.touched) if n in self.left}
+        leaked = {n: (found, left) for n, (found, left) in mine.items() if found}
+        if leaked:
+            stuck = [sid for _, left in leaked.values() for sid in left or ()]
+            return FAIL, seen + f"；{'、'.join(leaked)}" + left_open(sum(len(f) for f, _ in leaked.values()), stuck)
+        unknown = [n for n, (_, left) in mine.items() if left is None]
+        if unknown and state == PASS:
+            return NOT_RUN, seen + f"；{'、'.join(unknown)}跑完没能列出客户端里的会话，没有核对有没有留下"
+        return state, seen
 
     def suite(self, folder: str) -> dict[str, dict]:
         if folder not in self.tests:
             every = any(w.folder == folder and not w.names for w in self.wanted)
             names = [] if every else [n for w in self.wanted if w.folder == folder for n in w.names]
             out = self.root / f"{Path(folder).name}.json"
-            self.python(__file__, "--suite", folder, str(out), *names)
+            if folder == "tests/editor":
+                self.watched("编辑器测试", __file__, "--suite", folder, str(out), *names)
+            else:
+                self.python(__file__, "--suite", folder, str(out), *names)
             self.tests[folder] = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+        if folder == "tests/editor":
+            self.touched.add("编辑器测试")
         return self.tests[folder]
 
     @property
@@ -164,11 +204,14 @@ class Run:
 
     def case(self, name: str, verify: bool) -> dict:
         """从命令行合并一个用例，返回报告，外加有没有写出。"""
+        if verify:
+            self.touched.add(f"{name}（复验）")
         if (name, verify) not in self.cases:
             folder = self.root / f"{name}-{'verify' if verify else 'offline'}"
             self.python("examples/cases.py", name, str(folder))
             sides = [a for s in ("base", "ours", "theirs", "out") for a in (f"--{s}", str(folder / s))]
-            done = self.python("-m", "eprj3_merge", "merge", *sides, "--json", str(folder / "report.json"), *([] if verify else ["--no-verify"]))
+            merge = ["-m", "eprj3_merge", "merge", *sides, "--json", str(folder / "report.json")]
+            done = self.watched(f"{name}（复验）", *merge) if verify else self.python(*merge, "--no-verify")
             report = folder / "report.json"
             self.cases[name, verify] = {**(json.loads(report.read_text(encoding="utf-8")) if report.exists() else {"status": "没有报告", "conflicts": [], "verification": None}),
                                         "exit_code": done.returncode, "written": (folder / "out").exists()}
@@ -178,14 +221,17 @@ class Run:
     def client(self) -> dict:
         """doctor 的报告：带客户端的各行都以它可用为前提。"""
         out = self.root / "doctor.json"
-        self.python("-m", "eprj3_merge", "doctor", "--json", str(out))
+        self.watched("体检", "-m", "eprj3_merge", "doctor", "--json", str(out))
         return json.loads(out.read_text(encoding="utf-8"))
 
     def replay(self, verify: bool) -> tuple[int, list[dict]]:
         key = "verify" if verify else "offline"
+        if verify:
+            self.touched.add("重放（复验）")
         if not hasattr(self, key):
             out = self.root / f"replay-{key}.json"
-            done = self.python("scripts/replay.py", "--json", str(out), *(["--verify"] if verify else []))
+            replay = ["scripts/replay.py", "--json", str(out)]
+            done = self.watched("重放（复验）", *replay, "--verify") if verify else self.python(*replay)
             setattr(self, key, (done.returncode, json.loads(out.read_text(encoding="utf-8")) if out.exists() else []))
         return getattr(self, key)
 
@@ -333,7 +379,8 @@ def claimed(run: Run) -> tuple[str, str]:
 
 
 def drc(run: Run) -> tuple[str, str]:
-    said = run.python("scripts/compare_drc.py")
+    run.touched.add("DRC 对照")
+    said = run.watched("DRC 对照", "scripts/compare_drc.py")
     rows = [[c.strip() for c in line.split("|")[1:-1]] for line in said.stdout.splitlines() if line.startswith("|") and "---" not in line][1:]
     total = [sum(int(r[n]) for r in rows) for n in (2, 3, 4)]
     text = f"{len(rows)} 块板子，离线报出 {total[0]} 对，原生 DRC 报出 {total[1]} 对，两者都有 {total[2]} 对"
@@ -427,12 +474,15 @@ def judge(run: Run, say=lambda text: None) -> list[dict]:
     for row in run.rows:
         start = time.monotonic()
         say(f"{row.id} {row.what}")
+        run.touched = {"体检"}
         if row.client and not run.full:
             state, seen = CLIENT_ONLY, "离线档不跑"
         elif row.client and run.client["exit_code"]:
-            state, seen = NOT_RUN, run.client["status"]
+            state, seen = run.sessions_left(NOT_RUN, run.client["status"])
         else:
             state, seen = row.check(run)
+            if row.client:
+                state, seen = run.sessions_left(state, seen)
         out.append({"id": row.id, "what": row.what, "state": state, "seen": seen, "seconds": round(time.monotonic() - start, 1)})
         say(f"  {state}：{seen}")
     return out
@@ -474,6 +524,8 @@ def save(run: Run, rows: list[dict], folder: Path) -> list[Path]:
     _, clean, _ = cleaner(run.root)
     head = about(run)
     detail = {**head, "exit_code": exit_code(rows), "rows": rows, "tests": run.tests,
+              # 要客户端的运行跑完以后核对过几次客户端里的会话；留下了会话、或者没能核对的列出来
+              "sessions_checked": len(run.left), "sessions_left": {n: {"found": f, "still_open": l} for n, (f, l) in run.left.items() if f or l is None},
               "cases": {f"{name}{'（复验）' if v else ''}": {"exit_code": r["exit_code"], "written": r["written"], "status": r["status"],
                         "conflicts": [{k: c.get(k) for k in ("id", "kind", "where", "what", "detail")} for c in r["conflicts"]],
                         "checks": [{k: c[k] for k in ("name", "ok", "summary", "problems")} for c in (r["verification"] or {}).get("checks", [])],

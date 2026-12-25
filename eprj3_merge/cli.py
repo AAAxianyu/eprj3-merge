@@ -68,16 +68,19 @@ def cmd_doctor(args) -> int:
         else:
             print(f"[{item.state}] {item.name}：{item.found}" + (f"\n       怎么修：{item.fix}" if item.fix else ""), flush=True)
 
-    with eda.waiting(show_item) as say:
-        items = doctor.run(say)
+    try:
+        with eda.waiting(show_item) as say:
+            items = doctor.run(say)
+    finally:
+        left = eda.tidy()
     bad = [item.name for item in items if item.state == doctor.BAD]
-    notes = doctor.about()
+    notes = doctor.about() + ([output.left_open(left)] if left else [])
     status = ("要先修：" + "、".join(bad) + "。不带复验的合并（--no-verify）不需要客户端") if bad else "合并和复验都可以用。"
     for note in notes:
         print(f"提示：{note}")
     print(status)
     write_report({"tool_version": __version__, "status": status, "exit_code": NO_CLIENT if bad else OK,
-                  "checks": [vars(item) for item in items], "notes": notes}, args)
+                  "checks": [vars(item) for item in items], "notes": notes, "sessions_left_open": left}, args)
     return NO_CLIENT if bad else OK
 
 
@@ -165,8 +168,9 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
     verification, retries, start = None, [], time.monotonic()
     speak = lambda text: print(f"[{time.monotonic() - start:5.1f} 秒] {text}", file=sys.stderr, flush=True)
     eda.timeout = args.timeout
+    slow = f"。{output.SLOW_WINDOWS}" if output.WINDOWS and args.timeout < 600 else ""
     try:
-        with eda.waiting(speak, f"。客户端偶尔会停住，每一步最多等 {args.timeout:g} 秒，还没有回应就自动重做一次") as say:
+        with eda.waiting(speak, f"。客户端偶尔会停住，每一步最多等 {args.timeout:g} 秒，还没有回应就自动重做一次{slow}") as say:
             if result.stale_pours:
                 say("两边都动过铜，先用编辑器重铺：" + "、".join(result.stale_pours))
                 eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries, say)
@@ -184,8 +188,12 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
             result.notes.append("运行 eprj3-merge doctor，会逐项检查缺什么、怎么修")
         else:
             result.notes.append("这不是冲突，也不是合并结果有问题，是客户端中途出了状况。原样再运行一次这条命令就行；"
-                                f"反复超时，就关掉一些占资源的程序，或者用 --timeout 加大等待时间（这次每一步最多等 {args.timeout:g} 秒）")
+                                f"反复超时，就关掉一些占资源的程序，或者用 --timeout 加大等待时间（这次每一步最多等 {args.timeout:g} 秒）{slow}")
         return NO_CLIENT, f"无法完成复验：{exc}", result, verification
+    finally:                # 不管怎样结束，都关掉自己开的无界面会话；关不掉的写进报告
+        if left := eda.tidy():
+            result.left_open = left
+            result.notes.append(output.left_open(left))
 
 
 def describe(result: Result, verification: Verification | None, status: str, code: int, inputs: dict, args) -> dict:
@@ -421,8 +429,8 @@ def seconds(text: str) -> float:
 
 
 def add_timeout(cmd: argparse.ArgumentParser) -> None:
-    cmd.add_argument("--timeout", metavar="秒", type=seconds, default=os.environ.get(eda.TIMEOUT_VARIABLE) or eda.timeout,
-                     help=f"客户端每一步最多等多久，默认 {eda.timeout:g}；也可以用环境变量 {eda.TIMEOUT_VARIABLE} 设置")
+    cmd.add_argument("--timeout", metavar="秒", type=seconds, default=os.environ.get(eda.TIMEOUT_VARIABLE) or eda.DEFAULT_TIMEOUT,
+                     help=f"客户端每一步最多等多久，默认 {eda.DEFAULT_TIMEOUT:g}；也可以用环境变量 {eda.TIMEOUT_VARIABLE} 设置")
 
 
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:

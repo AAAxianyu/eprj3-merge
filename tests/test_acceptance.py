@@ -11,9 +11,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "examples")]
+sys.path.insert(0, str(ROOT / "tests"))
 import acceptance                                               # noqa: E402
 import cases                                                    # noqa: E402
 from acceptance import CLIENT_ONLY, FAIL, NOT_RUN, PASS         # noqa: E402
+from test_sessions import FakeEditor                            # noqa: E402
 
 SUITE = '''
 import unittest
@@ -199,6 +201,83 @@ class Judging(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(str(Path.home()), text)
             self.assertNotIn(str(done.root), text)
+
+
+LEAK = """
+import pathlib, sys, tempfile
+from eprj3_merge import eda
+index = pathlib.Path(tempfile.mkdtemp(prefix="eprj3-merge-")) / "a.eprj3"
+index.write_text("{}", encoding="utf-8")
+eda.call("open", "--path", str(index), "--headless", "true")
+"""
+
+
+class SessionsLeft(FakeEditor, unittest.TestCase):
+    """完整档的每次合并、复验、编辑器测试跑完，客户端里都不能留下本工具开的无界面会话；留下的替它关掉，用到它的行算没过。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.start_editor(self.root)
+        self.run_ = acceptance.Run(True, [])
+        self.addCleanup(self.run_.tmp.cleanup)
+        self.run_.client = {"exit_code": 0, "status": "都可用", "checks": []}
+        self.someone_else("别人的", str(self.run_.root / "x" / "b.eprj3"), origin="user")
+
+    def judge(self, *rows):
+        self.run_.rows = [acceptance.Row(name, name, check, True) for name, check in rows]
+        with contextlib.redirect_stderr(io.StringIO()):
+            return {r["id"]: (r["state"], r["seen"]) for r in acceptance.judge(self.run_)}
+
+    def test_a_row_that_left_a_session_fails_and_the_session_is_closed(self):
+        def leaky(run):
+            run.touched.add("漏的")
+            run.watched("漏的", "-c", LEAK)
+            return PASS, "合并了"
+
+        def clean(run):
+            run.touched.add("干净的")
+            run.watched("干净的", "-c", "pass")
+            return PASS, "合并了"
+        got = self.judge(("A", leaky), ("B", clean), ("C", leaky))
+        self.assertEqual({k: v[0] for k, v in got.items()}, {"A": FAIL, "B": PASS, "C": FAIL})     # 同一次运行的结果给第二行用，也算
+        self.assertIn("漏的用完还开着本工具的 1 个无界面会话，已经替它关掉", got["A"][1])
+        self.assertEqual(list(self.alive()), ["别人的"])
+        rows = [{"id": "T1.2", "what": "x", "state": FAIL, "seen": got["A"][1], "seconds": 1.0}]
+        detail, _ = acceptance.save(self.run_, rows, self.root / "saved")
+        kept = json.loads(detail.read_text(encoding="utf-8"))
+        self.assertEqual((kept["sessions_checked"], list(kept["sessions_left"])), (2, ["漏的"]))
+
+    def test_a_session_that_cannot_be_closed_is_named(self):
+        self.plan(close="fail")
+
+        def leaky(run):
+            run.touched.add("漏的")
+            run.watched("漏的", "-c", LEAK)
+            return NOT_RUN, "客户端超时"
+        state, seen = self.judge(("A", leaky))["A"]
+        stuck = [sid for sid in self.alive() if sid != "别人的"]
+        self.assertEqual((state, len(stuck)), (FAIL, 1))
+        self.assertIn(f"关不掉的：{stuck[0]}", seen)
+
+    def test_each_editor_test_is_checked_on_its_own(self):
+        (self.root / "suite").mkdir()
+        (self.root / "suite" / "test_leaky.py").write_text(f"""
+import subprocess, sys, unittest
+class A(unittest.TestCase):
+    def test_leaks(self):
+        subprocess.run([sys.executable, "-c", {LEAK!r}], check=True)
+    def test_clean(self):
+        pass
+""", encoding="utf-8")
+        out = self.root / "out.json"
+        self.run_.watched("编辑器测试", acceptance.__file__, "--suite", str(self.root / "suite"), str(out))
+        got = {n.rpartition(".")[2]: t for n, t in json.loads(out.read_text(encoding="utf-8")).items()}
+        self.assertEqual({n: t["state"] for n, t in got.items()}, {"test_leaks": FAIL, "test_clean": PASS})
+        self.assertIn("已经替它关掉", got["test_leaks"]["why"])
+        self.assertEqual(self.run_.left["编辑器测试"], ([], []))
+        self.assertEqual(list(self.alive()), ["别人的"])
 
 
 if __name__ == "__main__":

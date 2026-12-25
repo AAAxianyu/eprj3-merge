@@ -4,7 +4,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import tempfile
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -135,7 +134,7 @@ def check_format(copies: list[Project], retries: list[str], say) -> Check:
     """官方格式校验（宽松模式）。只查内容与两边都不同的文件。"""
     check = Check("格式校验")
     base, ours, theirs, merged = copies
-    with tempfile.TemporaryDirectory(prefix="eprj3-merge-") as tmp:
+    with eda.scratch() as tmp:
         jobs = []
         for rel, src in merged.sources.items():
             data = src.dump()

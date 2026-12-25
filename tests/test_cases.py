@@ -734,6 +734,10 @@ class CrashedSession(CommandCase):
 
     def test_waiting_time_comes_from_the_option_or_the_environment(self):
         self.addCleanup(setattr, eda, "timeout", eda.timeout)
+        patch = mock.patch.dict(os.environ)             # 外面可能设了这个变量，例如照 Windows 的说明跑验收时
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop(eda.TIMEOUT_VARIABLE, None)
         for env, options, expected in (({}, (), 120), ({eda.TIMEOUT_VARIABLE: "300"}, (), 300), ({eda.TIMEOUT_VARIABLE: "300"}, ("--timeout", "45"), 45)):
             with self.subTest(env=env, options=options), mock.patch.dict(os.environ, env):
                 shutil.rmtree(self.root / "out", ignore_errors=True)
@@ -743,6 +747,15 @@ class CrashedSession(CommandCase):
             with self.subTest(bad), mock.patch.dict(os.environ, {eda.TIMEOUT_VARIABLE: bad}), self.assertRaises(SystemExit) as caught:
                 self.run_with(0)
             self.assertEqual(caught.exception.code, 2)
+
+    def test_scripts_that_use_the_module_directly_also_read_the_environment(self):
+        """重放、DRC 对照、编辑器测试不经命令行；写错的值在这里不管，交给命令行去报。"""
+        read = "from eprj3_merge import eda; print(eda.timeout)"
+        for value, expected in (("600", "600.0"), ("", "120.0"), ("abc", "120.0"), ("0", "120.0")):
+            with self.subTest(value):
+                env = {**os.environ, eda.TIMEOUT_VARIABLE: value, "PYTHONPATH": str(ROOT)}
+                said = subprocess.run([sys.executable, "-c", read], env=env, capture_output=True, encoding="utf-8", check=True)
+                self.assertEqual(said.stdout.strip(), expected)
 
     def test_a_command_that_never_ends_counts_as_no_answer(self):
         self.addCleanup(setattr, eda, "timeout", eda.timeout)

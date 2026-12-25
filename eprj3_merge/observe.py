@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -126,7 +125,7 @@ def observe(project: Project, pages: set[str] = frozenset()) -> Observation:
     fills = _fill_owner(project)
     missing = _without_id(project)
     pages = {*pages, *(page for _, page in missing)}
-    with tempfile.TemporaryDirectory(prefix="eprj3-merge-") as tmp:
+    with eda.scratch() as tmp:
         root = Path(tmp) / "project"
         project.save(root)
         with eda.session(root / project.index_name) as session:
@@ -191,7 +190,7 @@ def _rewrites(rel: str, before: bytes | None, after: bytes | None) -> Counter:
 def repour(project: Project, rels: list[str]) -> None:
     """用编辑器重铺指定 PCB 的铜，只取回 POURED 记录，其余一律不动。"""
     targets = {(rel, doc.uuid): doc for rel in rels for doc in project.sources[rel].documents if doc.doc_type == "PCB"}
-    with tempfile.TemporaryDirectory(prefix="eprj3-merge-") as tmp:
+    with eda.scratch() as tmp:
         root = Path(tmp) / "project"
         project.save(root)
         with eda.session(root / project.index_name) as session:
