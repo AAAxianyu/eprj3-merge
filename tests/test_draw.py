@@ -105,7 +105,8 @@ class Places(unittest.TestCase):
         for name in ("crossing", "stacked-parts"):
             _, seen, _ = self.draw(name)
             self.assertIn("不是编辑器截图", seen.text)
-            self.assertIn("铺铜、填充、丝印没有画", seen.text)
+            self.assertIn("别的铜层、铺铜、填充、丝印没有画", seen.text)
+            self.assertIn("两边合起来的样子", seen.text)
 
     def test_only_what_is_in_view_is_written(self):
         """大板子上，画面以外的对象不写进文件。"""

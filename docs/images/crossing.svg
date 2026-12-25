@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" data-generator="eprj3-merge" viewBox="0 0 956 684" width="956" height="684" role="img" aria-label="顶层 (630, 360) 两段走线相交" font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="56.00" y="28.00" font-size="18" fill="#111827" font-weight="600">顶层 (630, 360) 两段走线相交</text>
+<text x="56.00" y="49.00" font-size="12" fill="#6b7280" >pcb/PCB1.epcb2</text>
+<clipPath id="plot"><rect x="56" y="62" width="880" height="500"/></clipPath>
+<rect x="56" y="62" width="880" height="500" fill="#fafafa"/>
+<g clip-path="url(#plot)">
+<line x1="63.05" x2="63.05" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="163.73" x2="163.73" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="264.42" x2="264.42" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="365.11" x2="365.11" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="465.79" x2="465.79" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="566.48" x2="566.48" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="667.17" x2="667.17" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="767.85" x2="767.85" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="868.54" x2="868.54" y1="62" y2="562" stroke="#e5e7eb"/>
+<line x1="56" x2="936" y1="473.10" y2="473.10" stroke="#e5e7eb"/>
+<line x1="56" x2="936" y1="372.41" y2="372.41" stroke="#e5e7eb"/>
+<line x1="56" x2="936" y1="271.73" y2="271.73" stroke="#e5e7eb"/>
+<line x1="56" x2="936" y1="171.04" y2="171.04" stroke="#e5e7eb"/>
+<line x1="56" x2="936" y1="70.35" y2="70.35" stroke="#e5e7eb"/>
+<polyline points="-138.32,674.47 -138.32,-332.39 1472.66,-332.39 1472.66,674.47 -138.32,674.47" fill="none" stroke="#111827" stroke-width="2"/>
+<polyline points="12.70,120.70 113.39,120.70" fill="none" stroke="#c3c9d2" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="113.39,120.70 113.39,191.18" fill="none" stroke="#c3c9d2" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="496.00,-30.33 496.00,120.70" fill="none" stroke="#c3c9d2" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="496.00,120.70 435.59,120.70" fill="none" stroke="#c3c9d2" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="435.59,120.70 435.59,221.38" fill="none" stroke="#c3c9d2" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="747.72,372.41 1220.94,372.41" fill="none" stroke="#c3c9d2" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="420.49,239.00 511.10,239.00 511.10,203.76 420.49,203.76" fill="#c3c9d2" fill-opacity="0.12" stroke="#9aa3af" stroke-width="1" stroke-dasharray="6 4"/>
+<polygon points="672.20,390.03 762.82,390.03 762.82,354.79 672.20,354.79" fill="#c3c9d2" fill-opacity="0.12" stroke="#9aa3af" stroke-width="1" stroke-dasharray="6 4"/>
+<polygon points="420.49,239.00 450.69,239.00 450.69,203.76 420.49,203.76" fill="#aab2bd"/>
+<polygon points="480.90,239.00 511.10,239.00 511.10,203.76 480.90,203.76" fill="#aab2bd"/>
+<polygon points="672.20,390.03 702.41,390.03 702.41,354.79 672.20,354.79" fill="#aab2bd"/>
+<polygon points="732.61,390.03 762.82,390.03 762.82,354.79 732.61,354.79" fill="#aab2bd"/>
+<polygon points="508.08,281.79 507.98,280.22 507.67,278.67 507.16,277.17 506.46,275.75 505.59,274.44 504.54,273.25 503.36,272.21 502.04,271.33 500.62,270.63 499.13,270.12 497.58,269.82 496.00,269.71 494.42,269.82 492.87,270.12 491.38,270.63 489.96,271.33 488.64,272.21 487.46,273.25 486.41,274.44 485.54,275.75 484.84,277.17 484.33,278.67 484.02,280.22 483.92,281.79 484.02,283.37 484.33,284.92 484.84,286.42 485.54,287.84 486.41,289.15 487.46,290.34 488.64,291.38 489.96,292.26 491.38,292.96 492.87,293.46 494.42,293.77 496.00,293.88 497.58,293.77 499.13,293.46 500.62,292.96 502.04,292.26 503.36,291.38 504.54,290.34 505.59,289.15 506.46,287.84 507.16,286.42 507.67,284.92 507.98,283.37" fill="#aab2bd"/>
+<polygon points="502.04,281.79 501.99,281.01 501.84,280.23 501.58,279.48 501.23,278.77 500.79,278.12 500.27,277.52 499.68,277.00 499.02,276.56 498.31,276.21 497.56,275.96 496.79,275.80 496.00,275.75 495.21,275.80 494.44,275.96 493.69,276.21 492.98,276.56 492.32,277.00 491.73,277.52 491.21,278.12 490.77,278.77 490.42,279.48 490.16,280.23 490.01,281.01 489.96,281.79 490.01,282.58 490.16,283.36 490.42,284.11 490.77,284.81 491.21,285.47 491.73,286.07 492.32,286.59 492.98,287.03 493.69,287.38 494.44,287.63 495.21,287.78 496.00,287.84 496.79,287.78 497.56,287.63 498.31,287.38 499.02,287.03 499.68,286.59 500.27,286.07 500.79,285.47 501.23,284.81 501.58,284.11 501.84,283.36 501.99,282.58" fill="#ffffff"/>
+<polyline points="113.39,191.18 687.30,372.41" fill="none" stroke="#e06a00" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round" opacity="0.72"/>
+<polyline points="496.00,221.38 496.00,342.21" fill="none" stroke="#1d6fd8" stroke-width="10.07" stroke-linecap="round" stroke-linejoin="round" opacity="0.72"/>
+<text x="465.79" y="221.38" font-size="12" fill="#4b5563" text-anchor="middle" dominant-baseline="central" stroke="#ffffff" stroke-width="4" paint-order="stroke">R2</text>
+<text x="717.51" y="372.41" font-size="12" fill="#4b5563" text-anchor="middle" dominant-baseline="central" stroke="#ffffff" stroke-width="4" paint-order="stroke">R4</text>
+<g class="marker" data-x="630" data-y="360" fill="none" stroke="#d11f2f" stroke-width="2.5"><circle cx="496.00" cy="312.00" r="13"/><line x1="509.00" y1="312.00" x2="521.00" y2="312.00"/><line x1="483.00" y1="312.00" x2="471.00" y2="312.00"/><line x1="496.00" y1="325.00" x2="496.00" y2="337.00"/><line x1="496.00" y1="299.00" x2="496.00" y2="287.00"/></g>
+<text x="518.00" y="294.00" font-size="14" fill="#d11f2f" font-weight="700" stroke="#ffffff" stroke-width="4" paint-order="stroke">(630, 360)</text>
+<g class="locator"><rect x="765.00" y="69.00" width="164.00" height="107.75" fill="#ffffff" stroke="#d1d5db"/><polyline points="772.00,169.75 772.00,76.00 922.00,76.00 922.00,169.75 772.00,169.75" fill="none" stroke="#111827"/><rect x="790.09" y="112.72" width="81.94" height="46.56" fill="#d11f2f" fill-opacity="0.18" stroke="#d11f2f"/></g>
+</g>
+<rect x="56" y="62" width="880" height="500" fill="none" stroke="#9ca3af"/>
+<text x="63.05" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">200</text>
+<text x="163.73" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">300</text>
+<text x="264.42" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">400</text>
+<text x="365.11" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">500</text>
+<text x="465.79" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">600</text>
+<text x="566.48" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">700</text>
+<text x="667.17" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">800</text>
+<text x="767.85" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">900</text>
+<text x="868.54" y="577.00" font-size="11" fill="#6b7280" text-anchor="middle" class="tick-x">1000</text>
+<text x="50.00" y="473.10" font-size="11" fill="#6b7280" text-anchor="end" dominant-baseline="central" class="tick-y">200</text>
+<text x="50.00" y="372.41" font-size="11" fill="#6b7280" text-anchor="end" dominant-baseline="central" class="tick-y">300</text>
+<text x="50.00" y="271.73" font-size="11" fill="#6b7280" text-anchor="end" dominant-baseline="central" class="tick-y">400</text>
+<text x="50.00" y="171.04" font-size="11" fill="#6b7280" text-anchor="end" dominant-baseline="central" class="tick-y">500</text>
+<text x="50.00" y="70.35" font-size="11" fill="#6b7280" text-anchor="end" dominant-baseline="central" class="tick-y">600</text>
+<rect x="56" y="589" width="22" height="13" rx="2" fill="#1d6fd8" opacity="0.8"/>
+<text x="88.00" y="600.00" font-size="14" fill="#111827" >ours：走线 GND 层1 (630,450)-(630,330)</text>
+<rect x="56" y="613" width="22" height="13" rx="2" fill="#e06a00" opacity="0.8"/>
+<text x="88.00" y="624.00" font-size="14" fill="#111827" >theirs：走线 VIN 层1 (250,480)-(820,300)</text>
+<text x="56.00" y="656.00" font-size="11" fill="#6b7280" >按文件里的坐标画的示意，不是编辑器截图。画的是两边合起来的样子，单位 mil，从顶面看。</text>
+<text x="56.00" y="672.00" font-size="11" fill="#6b7280" >只画冲突所在的铜层，以及过孔和通孔焊盘；别的铜层、铺铜、填充、丝印没有画。eprj3-merge 0.8.0</text>
+</svg>

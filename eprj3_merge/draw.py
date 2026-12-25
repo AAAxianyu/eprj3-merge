@@ -1,7 +1,8 @@
 """把 PCB 上有坐标的冲突画成 SVG：走线相碰、器件叠放，以及复验里新增的 DRC 违例，一处一张。
 
 只是给人看的示意，按文件里的坐标画，不参与任何判定。有一个参与冲突的对象画不出来，这一张就不画。
-只画走线、过孔、焊盘、元件外形和板框；铺铜、填充、丝印不画，图上写明。
+画的是两边合起来的样子（有冲突时这份结果不写出，只在内存里）。只画冲突所在的铜层上的走线、焊盘、元件外形，
+以及过孔、通孔焊盘和板框；别的铜层、铺铜、填充、丝印不画，图上写明。
 """
 from __future__ import annotations
 
@@ -179,7 +180,7 @@ def _svg(shot: Shot, plain, marked, names, bounds, edges, say) -> str:
 
     path = lambda points: " ".join(f"{px(x):.2f},{py(y):.2f}" for x, y in points)
     foot = HEAD + HEIGHT + 24
-    total = foot + 24 * len(shot.legend) + 34
+    total = foot + 24 * len(shot.legend) + 50
     text = lambda x, y, words, size=13, color="#374151", more="": f'<text x="{x:.2f}" y="{y:.2f}" font-size="{size}" fill="{color}" {more}>{escape(words)}</text>'
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" {MARK} viewBox="0 0 {LEFT + WIDTH + 20} {total}" width="{LEFT + WIDTH + 20}" height="{total}" role="img" '
            f'aria-label={quoteattr(shot.title)} {FONT}>',
@@ -233,7 +234,8 @@ def _svg(shot: Shot, plain, marked, names, bounds, edges, say) -> str:
         y = foot + 14 + 24 * n
         words = f"{says[who]}：{what}"
         out += [f'<rect x="{LEFT}" y="{y - 11}" width="22" height="13" rx="2" fill="{COLORS[who]}" opacity="0.8"/>', text(LEFT + 32, y, words if len(words) <= 90 else words[:89] + "…", 14, "#111827")]
-    out.append(text(LEFT, total - 12, f"按文件里的坐标画的示意，不是编辑器截图。单位 mil，从顶面看。铺铜、填充、丝印没有画。eprj3-merge {__version__}", 11, "#6b7280"))
+    out += [text(LEFT, total - 28, "按文件里的坐标画的示意，不是编辑器截图。画的是两边合起来的样子，单位 mil，从顶面看。", 11, "#6b7280"),
+            text(LEFT, total - 12, f"只画冲突所在的铜层，以及过孔和通孔焊盘；别的铜层、铺铜、填充、丝印没有画。eprj3-merge {__version__}", 11, "#6b7280")]
     return "\n".join([*out, "</svg>"]) + "\n"
 
 

@@ -47,6 +47,10 @@ python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/the
 
 想看两边的改动直接合到一起的，把 `same-field demo` 换成 `both-add demo2`，下一条命令里的 `demo` 也都换成 `demo2`。
 
+PCB 上有坐标的冲突，加 `--draw 目录` 会各画一张示意图。下面是自带用例 `crossing` 的图：两边各改了一段走线，合起来交叉了。图是按文件坐标画的，用官方客户端打开两边的工程、在同一范围里[对照过](docs/images/crossing-vs-editor.png)，位置一致。
+
+![自带用例 crossing：ours 的 GND 走线和 theirs 的 VIN 走线在 (630, 360) 交叉](docs/images/crossing.svg)
+
 **没有冲突时，写出之前要用编辑器复验**，需要装有嘉立创EDA专业版客户端并且开着，通常要几十秒到几分钟。没有客户端就在后面加 `--no-verify`，只合并、不复验。缺什么、怎么修，运行这一条：
 
 ```bash
@@ -70,7 +74,29 @@ python3 -m eprj3_merge merge --base 起点 --ours 甲的副本 --theirs 乙的�
 - **已经各自改过，没有留起点**：做不了。没有起点就分不清一处不同是谁改的，也分不清一边没有的东西是它删掉的还是另一边新加的。如果有分头之前的备份，或者能从云端、邮件里找回当时的那一份，就拿它当起点；起点拿错了，会把不是改动的地方当成改动。
 - 三份要来自同一个工程。各自新建、碰巧画得一样的不行，工具会拒绝。
 - 在客户端里改完要保存，合并读的是磁盘上的文件。合并只写 `--out` 指的目录，三份输入都不改。
-- 只支持 `.eprj3` 这种一个目录、里面是文本文件的工程。**别的格式在客户端里怎样转成它，我还没有核实过，所以这里没有写步骤。**
+- 只支持 `.eprj3` 这种一个目录、里面是文本文件的工程，怎么得到见下一节。
+
+### 在客户端里得到 `.eprj3`
+
+下面两种办法在 macOS、客户端 4.1.128、半离线模式下实测过。用的都是客户端公开的接口；界面里对应的菜单我没有逐项点过。
+
+- **新建的工程**：半离线或离线模式下新建的工程默认就是 `.eprj3`，在 `文档/LCEDA-Pro/projects/工程名/` 下面（放在哪几个目录，看客户端设置里的工程路径）。实测是用 `createProject` 接口、不指定格式新建的。客户端会在目录里放一个说明文件 `eprj3-intro.md`，合并时原样保留。
+- **已有的 `.eprj2`**（一个文件，客户端自带的示例工程就是这种）：用官方命令行先导出成工程包，再导入成本地的文件夹工程。**先复制一份再转**：客户端打开 `.eprj2` 时会改写这个文件。
+
+```bash
+LCEDA="/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
+mkdir -p /完整路径/转换结果
+S=$("$LCEDA" open --path /完整路径/副本.eprj2 --headless true | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"]["sessionId"])')
+"$LCEDA" invoke --session "$S" --args '{"folder": "/完整路径/转换结果"}' --code-file - <<'JS'
+for (let i = 0; i < 30 && !(await eda.dmt_Project.getCurrentProjectInfo()); i++) await new Promise(r => setTimeout(r, 1000));
+const file = await eda.sys_FileManager.getProjectFile();
+return await eda.sys_FileManager.importProjectByProjectFile(file, 'JLCEDA Pro', undefined,
+  {operation: 'Offline Client Local Path', folderPath: __CLI__.args.folder, fileFormat: 'eprj3'});
+JS
+"$LCEDA" session close --session "$S" --destroy true
+```
+
+转出来的工程在 `转换结果/工程名/` 下，旁边同样有 `eprj3-intro.md`。实测拿客户端自带的「示例工程_FPC补强设计」转过一次，`roundtrip` 逐字节相同，三份都用它合并，结果和它逐字节相同。路径要写完整；Windows 上换成客户端安装目录里的可执行文件，命令的写法也要改成那边 shell 的。全在线模式的工程在云端，没有本地目录，这里没有试过。
 
 不用安装：在仓库目录里用 `python3 -m eprj3_merge` 就是全部功能。在别的目录里用，先设 `PYTHONPATH`：
 
