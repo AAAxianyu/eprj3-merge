@@ -606,24 +606,25 @@ class OutputInUse(CommandCase):
         self.assertIn(f"{file} 正被别的程序占用", text)
         self.assertNotIn("没有权限", text)
 
-    def test_file_that_opens_but_cannot_be_read_is_named(self):
-        """打开了却读不出（Windows 上是别的程序锁住了一段）时，Python 的错误不带文件名；补上，提示指到那个文件。"""
+    def test_refused_reads_name_the_file_and_say_why(self):
+        """读工程时被拒绝，提示写出是哪个文件。Windows 上 Python 只给「拒绝访问」，要再问系统：
+        别的程序独占打开着（32），或者打开了却读不出、是锁住了一段（33），都按占用说；真的没有权限（5）照旧。"""
         from eprj3_merge import project as module
         self.run_case("separate", "--no-verify")
         file = self.root / "ours" / "pcb" / "PCB1.epcb2"
         real = Path.read_bytes
-
-        def locked(path):
-            if path == file:
-                raise PermissionError(13, "Permission denied")
-            return real(path)
-
-        for windows, expected in ((33, f"{file} 正被别的程序占用"), (None, f"没有权限读写 {file}")):
-            with self.subTest(windows=windows), mock.patch.object(module, "LOCK_VIOLATION", windows), \
-                    mock.patch.object(Path, "read_bytes", locked):
+        busy, denied = f"{file} 正被别的程序占用", f"没有权限读写 {file}"
+        for windows, at_open, system, expected in ((True, False, None, busy), (True, True, 32, busy), (True, True, 5, denied),
+                                                    (False, False, None, denied), (False, True, None, denied)):
+            def refuse(path):
+                if path == file:
+                    raise PermissionError(13, "Permission denied", *([str(path)] if at_open else []))
+                return real(path)
+            with self.subTest(windows=windows, at_open=at_open, system=system), mock.patch.object(module, "WINDOWS", windows), \
+                    mock.patch.object(module, "_open_error", lambda path: system), mock.patch.object(Path, "read_bytes", refuse):
                 code, text = self.run_case("separate", "--no-verify", out=self.root / "另一个")
-            self.assertEqual(code, 2, text)
-            self.assertIn(expected, text)
+                self.assertEqual(code, 2, text)
+                self.assertIn(expected, text)
 
     @unittest.skipUnless(os.name == "nt", "只有 Windows 上能独占打开文件，不让别的程序读")
     def test_file_opened_exclusively_on_windows(self):

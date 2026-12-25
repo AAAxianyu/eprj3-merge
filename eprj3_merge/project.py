@@ -11,24 +11,43 @@ from .records import FormatError, SourceFile
 # 按记录流解析的后缀；其余文件按字节保留
 SOURCE_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".ecfg"}
 IGNORED_DIRS = {".git"}
-# Windows：文件打开了，读的时候碰上别的程序锁住的那一段，就是锁冲突（WinError 33）
-LOCK_VIOLATION = 33 if os.name == "nt" else None
+WINDOWS = os.name == "nt"
+# Windows：别的程序独占打开着这个文件；打开了，读的时候碰上别的程序锁住的那一段
+SHARING_VIOLATION, LOCK_VIOLATION = 32, 33
 SECTIONS = ("boards", "schematics", "sheets", "pcbs", "panels")      # 工程索引里列出各类文档的部分
 
 
 def _read(file: Path) -> bytes:
-    """打开了却读不出时，Python 给的错误不带文件名，提示里就只剩「Permission denied」。补上文件名；
-    Windows 上权限在打开时就查过了，这时只会是别的程序锁住了文件的一段，记成锁冲突，提示按占用说。"""
+    """读一个文件。被拒绝时，Python 给的错误分不清是没有权限还是被别的程序占着：Windows 上打开文件走 C 运行库，
+    只剩「拒绝访问」；打开了却读不出时连文件名都没有。这里补上文件名；Windows 上再查清是不是被占用，
+    是的话记下系统的错误码，提示就按占用说。"""
     try:
         return file.read_bytes()
     except PermissionError as exc:
-        if exc.filename is not None:
+        if getattr(exc, "winerror", None):
             raise
         error = PermissionError(exc.errno, exc.strerror, str(file))
-        if LOCK_VIOLATION:
-            error.winerror = LOCK_VIOLATION
+        if WINDOWS:
+            code = LOCK_VIOLATION if exc.filename is None else _open_error(file)     # 打开了才读不出，只能是锁住了一段
+            if code in (SHARING_VIOLATION, LOCK_VIOLATION):
+                error.winerror = code
         raise error from exc
 
+
+def _open_error(file: Path) -> int:
+    """Windows：用系统调用以只读、不拦别人读写删的方式打开一次，返回系统的错误码，打得开就是 0。"""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(str(file), 0x80000000, 7, None, 3, 0, None)       # 只读；共享读、写、删；只开已有的
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        return ctypes.get_last_error()
+    kernel32.CloseHandle(handle)
+    return 0
 
 @dataclass
 class Index:
