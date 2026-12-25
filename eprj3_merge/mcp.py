@@ -275,8 +275,12 @@ class Server:
                 reader.join()
                 process.stdout.close(), process.stderr.close()
             if not file.exists():           # 没有报告：输入有误，或者没有要合并的
-                return {"tool_version": __version__, "status": "\n".join(said[-20:] if code else [*spoken]).strip() or f"没有完成，退出码 {code}", "exit_code": code}
+                status = "\n".join(said[-20:] if code else [*spoken]).strip() or f"没有完成，退出码 {code}"
+                return {"tool_version": __version__, "status": in_our_words(status, name), "exit_code": code}
             report = json.loads(file.read_text(encoding="utf-8"))
+            report["status"] = in_our_words(report["status"], name)
+            if isinstance(report.get("notes"), list):
+                report["notes"] = [in_our_words(n, name) if isinstance(n, str) else n for n in report["notes"]]
             if given.get("report"):
                 try:
                     check_report(given["report"])           # 开头查过，但合并结果可能刚好写在这个位置
@@ -288,6 +292,23 @@ class Server:
             if report.get("next_command"):
                 report["next_command"] = f"把 resolve_template 里空着的值填成对应冲突 choices 里的一种，写成 JSON 文件，再调用一次 {name}，参数不变，用 resolve 带上这个文件"
             return report
+
+
+def in_our_words(text: str, name: str) -> str:
+    """命令行的提示里写的是命令行的选项名，比如「要用 --as 写明」。经 MCP 调用时换成这个工具的参数名，Agent 照着才找得到：
+    --as 写成 person，--ours-as 写成 ours_as，开关写成 verify: false 这样。不是这个工具参数的选项原样留着。"""
+    known = TOOLS[name][3]
+
+    def swap(found: re.Match) -> str:
+        option = found.group(0)
+        for key, spec in known.items():
+            flag = OPTIONS.get(key, "--" + key.replace("_", "-"))
+            if spec["type"] == "boolean" and option in (flag, flag.replace("--", "--no-", 1)):
+                return f"{key}: {'true' if option == flag else 'false'}"
+            if option == flag:
+                return key
+        return "report" if option == "--json" and "report" in known else option
+    return re.sub(r"(?<![\w-])--[a-z][a-z-]*(?![\w-])", swap, text)
 
 
 def refused(why: str) -> dict:

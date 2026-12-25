@@ -28,17 +28,33 @@ eprj3-merge mcp                  # 装成命令以后；没有装时在仓库目
 - macOS 上官方 CLI 按环境变量 `TMPDIR` 找正开着的客户端。有的宿主会换掉或去掉它，所以这个工具调用 CLI 时总是用系统给当前用户的临时目录，不受宿主影响。
 - 协议版本：支持 2026-07-28（每个请求自带版本号），也支持先用 `initialize` 握手的 2025-11-25、2025-06-18、2024-11-05。
 
-### 接到 Claude Code
+### 接到各宿主
 
-在工程仓库根目录放一个 `.mcp.json`：
+服务都一样：`command` 写 `eprj3-merge`，`args` 写 `["mcp"]`。各宿主只是配置放的地方和写法不同。
+
+每个宿主标明了实测到哪一步，两种说法不混用：
+
+- **已实测**：在 [trials/](../trials/) 里用同一版本、同一组用例，让这个宿主里的 Agent 经 MCP 服务和 Skill 做完合并，记录在 `trials/results/`。只有 Claude Code 和 Codex。实测时配置是用启动参数传进去的：Claude Code 用 `--mcp-config` 指向一个内容和下面一样的文件，Codex 用 `-c mcp_servers.eprj3-merge.…` 逐项写。把 MCP 配置放在表里的位置、让宿主自己读，没有另外测过；Skill 就是放在表里的目录实测的。
+- **只校验了格式，未在该宿主实测**：样例照该宿主 2026 年 12 月的官方文档写。`tests/test_agents.py` 检查每段样例是合法的 JSON 或 TOML、启动的是这个服务；没有在那个宿主里运行过，宿主改版以后可能不对。
+
+| 宿主 | 实测到哪一步 | MCP 配置放在 | Skill 放在 |
+|---|---|---|---|
+| Claude Code | 已实测（2.1.355） | 工程仓库根目录的 `.mcp.json` | `.claude/skills/merge-lceda-projects/` |
+| Codex | 已实测（0.180.0-alpha.5.1） | `~/.codex/config.toml`，或者工程仓库的 `.codex/config.toml`（只对标记为信任的目录生效） | `.agents/skills/merge-lceda-projects/` |
+| Claude Desktop | 只校验了格式，未在该宿主实测 | `claude_desktop_config.json`：macOS 在 `~/Library/Application Support/Claude/`，Windows 在 `%APPDATA%\Claude\`，也可以从应用的设置 → Developer → Edit Config 打开 | 不按目录放：把 `merge-lceda-projects` 整个目录打成 zip，压缩包最外层就是这个目录，在应用里上传 |
+| Cursor | 只校验了格式，未在该宿主实测 | 工程里的 `.cursor/mcp.json`，或者 `~/.cursor/mcp.json` | `.cursor/skills/merge-lceda-projects/`；它也读 `.claude/skills/` 和 `.agents/skills/` |
+| Trae | 只校验了格式，未在该宿主实测 | 工程里的 `.trae/mcp.json`，要先在设置 → MCP 里打开「启用项目级 MCP」；也可以在设置 → MCP 里手动添加，贴进同样的 JSON | `.trae/skills/merge-lceda-projects/` |
+| Cline | 只校验了格式，未在该宿主实测 | 在 Cline 的 MCP Servers 面板里点 Configure → Configure MCP Servers，打开的 `cline_mcp_settings.json` | `.cline/skills/merge-lceda-projects/`，或者所有工程共用的 `~/.cline/skills/merge-lceda-projects/` |
+
+没有装成命令时，都把 `command` 写成 `python3`（Windows 上是 `python`），`args` 写成 `["-m", "eprj3_merge", "mcp"]`，再用环境变量 `PYTHONPATH` 指到这个仓库的目录。客户端不在默认位置时，用环境变量 `LCEDA_CLI` 写明。复验通常要几十秒到几分钟，宿主等一次工具调用的时限比这短时，会当成调用失败；能设时限的宿主，下面写了怎么设。
+
+#### Claude Code（已实测）
 
 ```json
 {"mcpServers": {"eprj3-merge": {"command": "eprj3-merge", "args": ["mcp"]}}}
 ```
 
-### 接到 Codex
-
-写进 `~/.codex/config.toml`，或者工程仓库的 `.codex/config.toml`（只对标记为信任的目录生效）：
+#### Codex（已实测）
 
 ```toml
 [mcp_servers.eprj3-merge]
@@ -49,7 +65,41 @@ tool_timeout_sec = 1800
 
 `tool_timeout_sec` 一定要写：默认 60 秒，复验通常比这久，超时以后 Codex 会当成调用失败。
 
-没有装成命令时，两边都把 `command` 写成 `python3`，`args` 写成 `["-m", "eprj3_merge", "mcp"]`，再用环境变量 `PYTHONPATH` 指到这个仓库的目录。客户端不在默认位置时，用环境变量 `LCEDA_CLI` 写明。
+#### Claude Desktop（只校验了格式，未在该宿主实测）
+
+```json
+{
+  "mcpServers": {
+    "eprj3-merge": {"command": "/装好的位置/eprj3-merge", "args": ["mcp"]}
+  }
+}
+```
+
+官方文档要求配置里的路径写绝对路径。从图形界面打开的应用不一定带着终端里的 `PATH`，所以 `command` 写完整路径：macOS 上用 `which eprj3-merge` 查，Windows 上用 `where eprj3-merge` 查，JSON 里的反斜杠要写两遍。改完要完全退出应用再打开。一次工具调用最多等多久，官方文档没有写，也没有测过。
+
+#### Cursor（只校验了格式，未在该宿主实测）
+
+```json
+{"mcpServers": {"eprj3-merge": {"type": "stdio", "command": "eprj3-merge", "args": ["mcp"]}}}
+```
+
+`command` 要在 `PATH` 里，或者写完整路径。官方文档没有给工具调用设时限的选项。
+
+#### Trae（只校验了格式，未在该宿主实测）
+
+```json
+{"mcpServers": {"eprj3-merge": {"command": "eprj3-merge", "args": ["mcp"]}}}
+```
+
+官方文档说 `command` 要在 `PATH` 里或者写完整路径，命令本身不能带空格，参数写进 `args`。工具调用的时限，官方文档没有写。
+
+#### Cline（只校验了格式，未在该宿主实测）
+
+```json
+{"mcpServers": {"eprj3-merge": {"command": "eprj3-merge", "args": ["mcp"], "disabled": false, "autoApprove": [], "timeout": 1800}}}
+```
+
+`timeout` 是一次调用最多等的秒数。官方的配置页没有写这个字段，是从 Cline 的更新记录和用户报告里看到的，默认 60 秒；没有实测，以装的版本为准。
 
 ## 无人值守时的权限
 
@@ -78,12 +128,7 @@ Codex 加上 `approval_policy="never"` 以后，MCP 工具照常能用；实测�
 
 ## Skill
 
-`skills/merge-lceda-projects/` 是同一份内容，两个宿主都能用。把整个目录复制到工程仓库里：
-
-| 宿主 | 放在 |
-|---|---|
-| Claude Code | `.claude/skills/merge-lceda-projects/` |
-| Codex | `.agents/skills/merge-lceda-projects/` |
+`skills/merge-lceda-projects/` 是同一份内容，各宿主都能用。把整个目录复制到工程仓库里，放在哪里见上面[接到各宿主](#接到各宿主)的表；目录名要和 `SKILL.md` 里的 `name` 一样，都是 `merge-lceda-projects`。
 
 工程目录就是仓库根目录时要复制，不要用符号链接：这个工具不处理带符号链接的工程目录。
 

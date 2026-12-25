@@ -18,17 +18,24 @@ from .verify import Verification
 
 
 def fix_console() -> None:
-    """Windows 上输出被重定向时，编码可能写不出中文（英文系统是 cp1252），这时改用 UTF-8；写得出中文的编码不动。"""
+    """Windows 上输出被重定向时，编码可能写不出中文（英文系统是 cp1252），这时改用 UTF-8；写得出中文的编码不动。
+
+    Git Bash 的窗口（mintty）按 UTF-8 显示，Python 却把它当成重定向，按系统的编码写（中文系统是 GBK），中文全成乱码。
+    看到 Git Bash 设的 MSYSTEM 或者 TERM_PROGRAM=mintty 时也改用 UTF-8；用 PYTHONIOENCODING 写明了编码的照写明的来。"""
+    git_bash = WINDOWS and (os.environ.get("MSYSTEM") or os.environ.get("TERM_PROGRAM") == "mintty") \
+        and not os.environ.get("PYTHONIOENCODING")
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
-                "冲突".encode(stream.encoding)
-                stream.reconfigure(errors="backslashreplace")
+                keep = not git_bash and bool("冲突".encode(stream.encoding))
             except UnicodeError:
-                stream.reconfigure(encoding="utf-8")
+                keep = False
+            stream.reconfigure(**({"errors": "backslashreplace"} if keep else {"encoding": "utf-8"}))
 
 
 WINDOWS = os.name == "nt"
+SHARING = {32, 33}          # Windows：文件正被另一个程序使用、文件被锁住了一部分
+IN_USE = {5, *SHARING}      # 挪动文件时，别的程序开着它报的常常是拒绝访问
 
 
 def _quote_windows(word: str) -> str:
@@ -76,7 +83,10 @@ def check_target(out: Path, inputs: list[Project]) -> dict[str, bytes]:
 
 
 def reason(exc: Exception) -> str:
-    """给人看的错误说明；系统给的文件错误换成中文。Windows 上往目录里写文件报的是没有权限，按目录说。"""
+    """给人看的错误说明；系统给的文件错误换成中文。Windows 上往目录里写文件报的是没有权限，按目录说；
+    文件被别的程序独占打开或锁住时报的也是没有权限，按占用说，和写出那一步换不掉时的说法一样。"""
+    if isinstance(exc, PermissionError) and exc.filename and getattr(exc, "winerror", None) in SHARING:
+        return f"{exc.filename} 正被别的程序占用，读写不了（{exc.strerror}）。比如编辑器还开着这个工程；关掉以后再运行一次"
     if isinstance(exc, PermissionError) and exc.filename and Path(exc.filename).is_dir():
         return f"{exc.filename} 是目录，应该是文件"
     for kind, text in ((FileNotFoundError, "找不到 {}"), (PermissionError, "没有权限读写 {}"),
@@ -114,9 +124,6 @@ def check_template(file: str | Path, resolve: str | Path | None) -> None:
 
 class NotWritten(OSError):
     """输出目录没有写成；里面的文件已经放回原样，临时文件也删掉了。"""
-
-
-IN_USE = {5, 32, 33}        # Windows：拒绝访问、文件正被另一个程序使用、文件被锁住了一部分
 
 
 def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
@@ -205,7 +212,7 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
 
 
 def write_template(template: dict[str, str], file: str | Path) -> None:
-    Path(file).write_text(json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    Path(file).write_text(json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 RESOLVING = ("--resolve", "--resolve-template")

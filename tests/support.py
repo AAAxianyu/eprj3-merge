@@ -1,6 +1,7 @@
 """离线测试和编辑器测试共用的部分。"""
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,25 @@ sys.path[:0] = [str(ROOT), str(ROOT / "examples")]
 import cases                                                    # noqa: E402
 from eprj3_merge import cli                                     # noqa: E402
 from eprj3_merge.merge import attributes                        # noqa: E402
+
+
+def fake_client(folder: Path, name: str, body: str) -> Path:
+    """一段 Python 写的假客户端，返回放进 LCEDA_CLI 的路径。
+
+    macOS 和 Linux 上是带 #! 的可执行文件。Windows 不认 #!，也不能直接运行 .py，就另写一个 .cmd，
+    用现在这个解释器去运行同一段代码；标准输入输出照样接通，参数原样转过去。
+    cmd.exe 按 OEM 代码页读 .cmd，名字用英文，路径里的 % 要写两遍。"""
+    script = folder / f"{name}.py"
+    script.write_text("import sys\nfor s in (sys.stdin, sys.stdout):\n    s.reconfigure(encoding='utf-8')\n" + body, encoding="utf-8")
+    if os.name == "nt":
+        wrapper = folder / f"{name}.cmd"
+        quote = lambda path: '"' + str(path).replace("%", "%%") + '"'
+        wrapper.write_text(f"@{quote(sys.executable)} {quote(script)} %*\r\n", encoding="oem")
+        return wrapper
+    runnable = folder / name
+    runnable.write_text(f"#!{sys.executable}\n" + script.read_text(encoding="utf-8"), encoding="utf-8")
+    runnable.chmod(0o755)
+    return runnable
 
 
 def snapshot(root: Path) -> dict[str, bytes]:

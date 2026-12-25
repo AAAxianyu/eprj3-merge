@@ -103,6 +103,15 @@ class Judging(unittest.TestCase):
         code = lambda *states: acceptance.exit_code([{"state": s} for s in states])
         self.assertEqual([code(PASS, CLIENT_ONLY), code(PASS, FAIL, NOT_RUN), code(PASS, NOT_RUN)], [0, 1, 4])
 
+    def test_children_write_in_the_same_encoding(self):
+        """重放、越界检查这些子进程的标准错误直接进同一个窗口或文件，要和这边的标准错误同一个编码；标准输出按同一个编码读回来。"""
+        run = acceptance.Run(False, [])
+        self.addCleanup(run.tmp.cleanup)
+        for encoding in ("gbk", "utf-8"):
+            with self.subTest(encoding), mock.patch.object(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding=encoding)):
+                said = run.python("-c", "import sys; print(sys.stderr.encoding, sys.stdout.encoding, sys.stderr.errors, '跳过')")
+            self.assertEqual(said.stdout.split(), [encoding, encoding, "backslashreplace", "跳过"])
+
     def test_one_goal_from_the_command_line(self):
         said = io.StringIO()
         with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):

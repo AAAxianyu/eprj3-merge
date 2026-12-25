@@ -108,12 +108,12 @@ export PYTHONPATH=/你克隆到的位置/eprj3-merge
 
 | | 要求 | 实测过的 |
 |---|---|---|
-| Python | 3.12 或以上 | 每次推送在 Ubuntu、Windows 上用 3.12 到 3.14 自动跑离线测试；macOS 上由作者在本机用 3.12 和 3.14 跑 |
+| Python | 3.12 或以上 | 每次推送在 Ubuntu、Windows 上用 3.12 到 3.14 自动跑离线测试；macOS 上由作者在本机用 3.12 和 3.14 跑；Windows 11 上用 3.12 人工实测过离线部分，见 [docs/windows.md](docs/windows.md) |
 | 客户端，复验时需要 | 嘉立创EDA专业版 4.1.128 或以上，先打开；半离线模式即可，不用登录 | **只在 macOS arm64、4.1.128 上测过。Windows 和 Linux 上没有带客户端测过** |
 
 - `doctor` 逐项检查 Python、Git、客户端在不在、版本、连不连得上、能不能开无界面会话，不行的写明怎么修。它会用自带的案例工程开一个会话再关掉。退出码 0 是都能用，4 是有要修的。
 - 客户端不在默认位置、也不在 `PATH` 里时，用环境变量 `LCEDA_CLI` 写明可执行文件的位置。
-- Windows 上把 `python3` 换成 `python`。
+- Windows 上把 `python3` 换成 `python`。在 Git Bash 里运行时，Python 会把窗口当成重定向、按系统编码（中文系统是 GBK）输出，而窗口按 UTF-8 显示；工具看到 Git Bash 设的环境变量 `MSYSTEM` 或 `TERM_PROGRAM=mintty` 时改用 UTF-8 输出。要用别的编码，用 `PYTHONIOENCODING` 写明。
 - 想要直接敲 `eprj3-merge`，在仓库目录里运行 `pip install .`。工具没有第三方依赖，但安装过程要联网取构建工具 `setuptools`。取不到时换一个镜像，例如 `pip install . -i https://mirrors.aliyun.com/pypi/simple/`（2026 年 12 月清华镜像对这个包返回过 403）；还是不行就不装，功能一样。
 
 ## 用法
@@ -186,7 +186,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 
 ### 给 Agent 用
 
-`eprj3-merge mcp` 是一个 MCP 服务，把查看工程、越界自查、合并、Git 合并做成四个工具，返回和 `--json` 相同的报告，只用标准库。`skills/merge-lceda-projects/` 是配套的 Agent Skill，写明分工、在编辑器里改动、自查、合并、裁决的流程，以及哪些冲突必须交给人决定。Claude Code 和 Codex 用同一份，接入方法见 [docs/agents.md](docs/agents.md)。
+`eprj3-merge mcp` 是一个 MCP 服务，把查看工程、越界自查、合并、Git 合并做成四个工具，返回和 `--json` 相同的报告，只用标准库。`skills/merge-lceda-projects/` 是配套的 Agent Skill，写明分工、在编辑器里改动、自查、合并、裁决的流程，以及哪些冲突必须交给人决定。Claude Code 和 Codex 用同一份，两边都实测过。Claude Desktop、Cursor、Trae、Cline 的接入样例照各自的官方文档写，只校验了格式，没有在这些宿主里实测。接入方法见 [docs/agents.md](docs/agents.md)。
 
 两个宿主各跑过同一组 7 个构造的用例，由宿主里的模型自己调用工具，每个用例一次：各过了 6 个，没过的是同一个「自查越界」。改了 Skill 以后复测，两边仍没过，原因是本工具 0.6.0 的一处误报；0.6.1 修了。0.8.0 时这个用例两边各再跑一次，都过了。
 
@@ -270,7 +270,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 - 空间冲突只报告，不自动消解。离线时只算两边的走线、过孔之间有没有碰到；间距不足、盲埋孔，以及和焊盘、铺铜之间的，由复验里的 DRC 发现。
 - 复验只能说明连接关系符合预期、没有新增规则违例，不判断电路设计是否合理。
 - 器件叠放检查用封装里画的元件外形；没有画外形的封装按焊盘围成的范围算，会偏小；读不出封装的不检查，报告里会提示。只看平面，不看高度，所以模块有意架在小器件上方时也会报，要在裁决文件里确认。
-- 带客户端的复验只在 macOS arm64、客户端 4.1.128 上实测过。Windows 和 Linux 上只自动测试了离线部分，没有带客户端测过；客户端没有开着时会怎样，也没有测过。
+- 带客户端的复验只在 macOS arm64、客户端 4.1.128 上实测过。Windows 11 上人工实测过离线部分：单元测试，10 个用例的合并结果与 macOS 逐字节相同，Git 策略，MCP 入口，中文和带空格的路径，就地合并；还在那里发现并修好了两处只在 Windows 上出现的问题，复现命令和逐项结果见 [docs/windows.md](docs/windows.md)。Windows 上带客户端的部分没有测过；Linux 上只有每次推送自动跑的离线测试。客户端没有开着时会怎样，也没有测过。
 - 一边把网络上的几个引脚一起挪到新网络，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚时，分不清新引脚该跟谁，默认判不通过，要在裁决文件里确认。
 - 网页上的合并按钮不会运行本工具，图形界面的 Git 客户端没有测过。
 - 认领范围是分工用的检查，不是权限控制：不写明两边是谁就不检查。
@@ -282,14 +282,14 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 
 ```bash
 python3 scripts/fetch_projects.py --history        # 拉取 4 个公开工程（约 41 MB）和其中 3 个的提交历史（约 58 MB）
-python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，约 10 分钟
+python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，macOS 上约 10 分钟，Windows 上实测约 67 分钟
 python3 scripts/acceptance.py --full               # 完整档，再加上要客户端的，第一次约 3 小时
 ```
 
 照[验收表](docs/acceptance.md)逐条检查，打印一张表：退出码 0 是这一档全部通过，1 是有没过的，4 是有没跑成的。跑过的记录在 [docs/acceptance/](docs/acceptance/)。也可以分开跑：
 
 ```bash
-python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时，用到它们的几项会跳过
+python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时用到它们的几项会跳过，这时 macOS 上约 2 分钟，Windows 上实测约 19 分钟
 python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 30 分钟；客户端不在时跳过并说明
 python3 scripts/compare_drc.py                     # 离线的碰撞检查与原生 DRC 逐对比较，需要客户端和公开工程，约 3 分钟
 ```

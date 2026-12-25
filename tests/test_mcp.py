@@ -1,4 +1,6 @@
 """MCP 服务：真的起一个服务进程，一行一条消息地和它说话。不用编辑器。"""
+import contextlib
+import io
 import json
 import os
 import queue
@@ -15,8 +17,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT, cases                                 # noqa: E402
-from eprj3_merge import __version__, eda, mcp, output           # noqa: E402
+from support import ROOT, cases, fake_client                    # noqa: E402
+from eprj3_merge import __version__, cli, eda, mcp, output      # noqa: E402
 from test_git import GitCase                                    # noqa: E402
 
 MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
@@ -224,6 +226,28 @@ class Tools(McpCase):
         self.assertEqual((found["isError"], found["structuredContent"]["exit_code"]), (False, 1))
         self.assertTrue(found["structuredContent"]["findings"])
 
+    def test_hints_name_the_parameters_of_this_entry(self):
+        """命令行的提示写的是选项名；经 MCP 调用时说的是工具的参数名，Agent 照着才找得到。"""
+        client, sides = self.start(), self.demo("both-add")
+        claims = self.root / "claims.json"
+        claims.write_text(json.dumps({"甲": {"parts": ["R1"]}, "乙": {"settings": True}}), encoding="utf-8")
+        missing = client.call("check_scope", copy=sides["ours"], base=sides["base"], claims=str(claims))["structuredContent"]
+        self.assertEqual(missing["exit_code"], 2)
+        self.assertIn("要用 person 写明", missing["status"])
+        self.assertNotIn("--as", missing["status"])
+        claimed = self.demo("both-add")                                    # 认领范围在工程里，没有写明两边各是谁
+        for side in ("base", "ours", "theirs"):
+            shutil.copyfile(claims, Path(claimed[side]) / "eprj3-claims.json")
+        merged = client.call("merge_projects", **claimed, verify=False)["structuredContent"]
+        self.assertEqual(merged["exit_code"], 0, merged["status"])
+        self.assertIn("用 ours_as 和 theirs_as 写明", " ".join(merged["notes"]))
+        self.assertNotIn("--ours-as", json.dumps(merged, ensure_ascii=False))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            cli.main(["scope", sides["ours"], "--base", sides["base"], "--claims", str(claims)])
+        self.assertIn("要用 --as 写明", said.getvalue())                    # 命令行照旧说选项名
+        self.assertEqual(mcp.in_our_words("加 --no-verify、--renumber、--quiet", "merge_projects"), "加 verify: false、renumber: true、--quiet")
+
     def test_wrong_arguments_say_what_to_change(self):
         client, sides = self.start(), self.demo("separate")
         relative = {**sides, "base": "base"}
@@ -283,11 +307,8 @@ class Tools(McpCase):
             del os.environ["TMPDIR"]
             self.assertEqual(eda.call("doctor"), expected)
 
-    @unittest.skipIf(os.name == "nt", "假的客户端是一段 shell 脚本")
     def test_cancelled_merge_writes_nothing(self):
-        slow = self.root / "慢客户端"
-        slow.write_text("#!/bin/sh\nsleep 2\necho '{\"ok\": false}'\n", encoding="utf-8")
-        slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+        slow = fake_client(self.root, "slow_client", "import time\ntime.sleep(2)\nprint('{\"ok\": false}')\n")
         client, sides = self.start(env={"LCEDA_CLI": str(slow)}), self.demo("separate")
         client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
             "name": "merge_projects", "arguments": sides, "_meta": {**MODERN, "progressToken": 1}}})
@@ -299,9 +320,10 @@ class Tools(McpCase):
         self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
         self.assertFalse(Path(sides["out"]).exists())
 
-    @unittest.skipIf(os.name == "nt", "Windows 上取消不靠中断信号")
+    @unittest.skipIf(os.name == "nt", "Windows 上取消是直接结束做合并的进程，不经过中断信号，没有要恢复的信号处理")
     def test_interrupts_reach_the_work_even_if_the_host_ignores_them(self):
-        """宿主从后台脚本里启动时，中断信号是被忽略的，而且会一路继承下去；不恢复的话取消不起作用，合并照样写出。"""
+        """宿主从后台脚本里启动时，中断信号是被忽略的，而且会一路继承下去；不恢复的话取消不起作用，合并照样写出。
+        只在 macOS 和 Linux 上有这个问题：那里取消是给做合并的进程发中断信号，让它关掉自己开的客户端会话再退出。"""
         seen, fake = self.root / "信号", self.root / "假客户端"
         fake.write_text(f"#!{sys.executable}\nimport signal\nprint(signal.getsignal(signal.SIGINT) == signal.SIG_IGN, file=open({str(seen)!r}, 'a'))\nprint('{{\"ok\": false}}')\n", encoding="utf-8")
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
@@ -309,11 +331,9 @@ class Tools(McpCase):
         client.call("merge_projects", **self.demo("separate"))
         self.assertEqual(set(seen.read_text().split()), {"False"})
 
-    @unittest.skipIf(os.name == "nt", "假的客户端是一段 shell 脚本")
     def test_closing_the_input_stops_the_work(self):
-        slow = self.root / "慢客户端"
-        slow.write_text(f"#!/bin/sh\nsleep 2\necho x >> '{self.root}/次数'\necho '{{\"ok\": false}}'\n", encoding="utf-8")
-        slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+        count = self.root / "次数"
+        slow = fake_client(self.root, "slow_client", f"import time\ntime.sleep(2)\nopen({str(count)!r}, 'a').write('x\\n')\nprint('{{\"ok\": false}}')\n")
         client, sides = self.start(env={"LCEDA_CLI": str(slow)}), self.demo("separate")
         client.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "merge_projects", "arguments": sides, "_meta": {**MODERN, "progressToken": 1}}})

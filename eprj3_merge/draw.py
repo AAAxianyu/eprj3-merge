@@ -323,7 +323,7 @@ def save(result: Result, verification, folder: Path, typed: str, say, warn) -> l
                 raise FormatError(f"{file} 已经有了，又不是本工具画的，没有覆盖")
             text = picture(result, shot, say)
             folder.mkdir(parents=True, exist_ok=True)
-            file.write_text(text, encoding="utf-8")
+            file.write_text(text, encoding="utf-8", newline="\n")
         except Exception as exc:
             warn(f"{shot.title} 这一处没有画图：{exc if isinstance(exc, (FormatError, OSError)) else type(exc).__name__}")
             continue

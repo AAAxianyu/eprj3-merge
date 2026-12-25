@@ -22,9 +22,12 @@ DEST = ROOT / "third_party" / "projects"
 HISTORY = ROOT / "third_party" / "history"
 
 
-def git(repo: Path, *args: str) -> str:
-    # autocrlf 和 symlinks 固定下来，保证检出的字节与仓库里的一致
-    cmd = ["git", "-c", "core.autocrlf=false", "-c", "core.symlinks=false", "-C", str(repo), *args]
+def git(repo: Path, *args: str, url: str = "") -> str:
+    # autocrlf 和 symlinks 固定下来，保证检出的字节与仓库里的一致。
+    # 用户的 Git 配置可能用 url.<别处>.insteadOf 把 https 地址改写成 SSH，没配好就取不到。Git 只改写一次，
+    # 取匹配得最长的那条；把清单里的整个地址映射成它自己，比任何前缀都长，地址就原样不动。
+    pin = ["-c", f"url.{url}.insteadOf={url}"] if url else []
+    cmd = ["git", "-c", "core.autocrlf=false", "-c", "core.symlinks=false", *pin, "-C", str(repo), *args]
     return subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
@@ -38,8 +41,8 @@ def fetch(item: dict) -> str:
     git(repo, "config", "remote.origin.promisor", "true")
     git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
     git(repo, "sparse-checkout", "set", "--no-cone", f"/{item['path']}/")
-    git(repo, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", item["commit"])
-    git(repo, "checkout", "-q", "--detach", item["commit"])
+    git(repo, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", item["commit"], url=item["url"])
+    git(repo, "checkout", "-q", "--detach", item["commit"], url=item["url"])     # 部分克隆检出时还要回远端取文件内容
     return f"{item['name']}：{item['commit'][:10]}"
 
 
@@ -53,7 +56,7 @@ def fetch_history(item: dict) -> str:
             pass
     repo.mkdir(parents=True, exist_ok=True)
     git(repo, "init", "-q", "--bare")
-    git(repo, "fetch", "-q", "--no-tags", item["url"], f"{item['commit']}:refs/heads/pinned")
+    git(repo, "fetch", "-q", "--no-tags", item["url"], f"{item['commit']}:refs/heads/pinned", url=item["url"])
     return f"{item['name']} 的历史：到 {item['commit'][:10]} 为止"
 
 
@@ -73,6 +76,11 @@ def main() -> int:
             except subprocess.CalledProcessError as exc:
                 failed += 1
                 print(f"{item['name']}：失败 {exc.stderr.strip()[-300:]}", file=sys.stderr)
+    if failed:
+        print("取不到时，可以先不用自己的全局 Git 配置再试一次（不改配置文件，只对这一次有效）：\n"
+              "  Windows 的 cmd：set GIT_CONFIG_GLOBAL=NUL，PowerShell：$env:GIT_CONFIG_GLOBAL=\"NUL\"，再运行本脚本\n"
+              "  macOS 和 Linux：GIT_CONFIG_GLOBAL=/dev/null python3 scripts/fetch_projects.py\n"
+              "全局配置里的代理设置这时也不生效；要走代理的，用 HTTPS_PROXY 环境变量。", file=sys.stderr)
     return 1 if failed else 0
 
 

@@ -491,6 +491,22 @@ class CommandLine(CommandCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertIn("复验不通过，没有写出", done.stdout.decode(expected))
 
+    def test_output_in_git_bash(self):
+        """Git Bash 的窗口按 UTF-8 显示，输出却被 Python 当成重定向、按 GBK 写；认出 Git Bash 时改用 UTF-8。
+        别的 Windows 窗口、用 PYTHONIOENCODING 写明了编码的、不是 Windows 的，都不动。"""
+        from eprj3_merge import output
+        clean = {k: v for k, v in os.environ.items() if k not in ("MSYSTEM", "TERM_PROGRAM", "PYTHONIOENCODING")}
+        for windows, more, expected in ((True, {"MSYSTEM": "MINGW64"}, "utf-8"), (True, {"TERM_PROGRAM": "mintty"}, "utf-8"),
+                                        (True, {}, "gbk"), (True, {"TERM_PROGRAM": "vscode"}, "gbk"),
+                                        (True, {"MSYSTEM": "MINGW64", "PYTHONIOENCODING": "gbk"}, "gbk"),
+                                        (False, {"MSYSTEM": "MINGW64"}, "gbk")):
+            with self.subTest(windows=windows, **more):
+                out, err = (io.TextIOWrapper(io.BytesIO(), encoding="gbk") for _ in range(2))
+                with mock.patch.dict(os.environ, {**clean, **more}, clear=True), mock.patch.object(output, "WINDOWS", windows), \
+                        mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+                    output.fix_console()
+                self.assertEqual((out.encoding, err.encoding), (expected, expected))
+
     def test_no_verify_writes_and_says_so(self):
         code, text = self.run_case("both-add", "--no-verify")
         self.assertEqual(code, 0)
@@ -563,6 +579,32 @@ class OutputInUse(CommandCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(snapshot(self.root / "work"), cli.output.Project.load(self.root / "work").files())
         self.assertFalse([p for p in (self.root / "work").rglob("*.eprj3-merge.*")])
+
+    def test_file_locked_while_reading_says_so(self):
+        """读不了也一样：Windows 上别的程序独占打开或锁住时报的是没有权限，按占用说，指向那个文件。"""
+        file = str(self.root / "ours" / "pcb" / "PCB1.epcb2")
+        locked = PermissionError(13, "另一个程序正在使用此文件，进程无法访问。", file, 32)
+        locked.winerror = 32
+        said = cli.output.reason(locked)
+        self.assertTrue(said.startswith(f"{file} 正被别的程序占用，读写不了（另一个程序正在使用此文件，进程无法访问。）"), said)
+        self.assertNotIn("没有权限", said)
+        self.assertEqual(cli.output.reason(PermissionError(13, "Permission denied", file)), f"没有权限读写 {file}")    # 真的没有权限时照旧
+
+    @unittest.skipUnless(os.name == "nt", "只有 Windows 上锁住的文件别的程序读不了")
+    def test_file_locked_on_windows(self):
+        import msvcrt
+        self.run_case("separate", "--no-verify")            # 先写出三份工程
+        file = self.root / "ours" / "pcb" / "PCB1.epcb2"
+        with open(file, "r+b") as held:
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, file.stat().st_size)
+            try:
+                code, text = self.run_case("separate", "--no-verify", out=self.root / "另一个")
+            finally:
+                held.seek(0)
+                msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, file.stat().st_size)
+        self.assertEqual(code, 2, text)
+        self.assertIn(f"{file} 正被别的程序占用", text)
+        self.assertNotIn("没有权限", text)
 
     @unittest.skipUnless(os.name == "nt", "只有 Windows 上别的程序开着的文件挪不动")
     def test_file_held_open_on_windows(self):

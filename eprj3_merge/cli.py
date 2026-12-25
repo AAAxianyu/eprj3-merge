@@ -217,7 +217,7 @@ def write_report(report: dict, args) -> None:
     if args.json:
         try:
             output.check_report(args.json)          # 开头查过，但合并结果可能刚好写在这个位置
-            Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         except (FormatError, OSError) as exc:       # 结果已经有了，退出码照旧
             print(f"报告没有写成：{reason(exc)}", file=sys.stderr)
 

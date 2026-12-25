@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT                                        # noqa: E402
+from support import ROOT, fake_client                           # noqa: E402
 sys.path.insert(0, str(ROOT / "trials"))
 import cases                                                    # noqa: E402
 import hosts                                                    # noqa: E402
@@ -24,30 +24,26 @@ from eprj3_merge import claims, mcp                             # noqa: E402
 from eprj3_merge.observe import Observation                     # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 
-FAKE = f"""#!{sys.executable}
-import json, os, sys
+FAKE = """import json, os, sys
 seen = open(os.environ["SEEN"], "a", encoding="utf-8")
 if sys.argv[1] != "--mcp":
-    print(" ".join(sys.argv[1:]), file=seen), print('{{"ok": true, "value": null}}'), sys.exit()
+    print(" ".join(sys.argv[1:]), file=seen), print('{"ok": true, "value": null}'), sys.exit()
 for line in sys.stdin:
     m = json.loads(line)
     print(line.strip(), file=seen, flush=True)
     if "id" in m:
-        path = m.get("params", {{}}).get("arguments", {{}}).get("path")
-        text = json.dumps({{"ok": True, "path": path, "data": {{"sessionId": "s1"}}}})
-        print(json.dumps({{"jsonrpc": "2.0", "id": m["id"], "result": {{"content": [{{"type": "text", "text": text}}]}}}}), flush=True)
+        path = m.get("params", {}).get("arguments", {}).get("path")
+        text = json.dumps({"ok": True, "path": path, "data": {"sessionId": "s1"}})
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": text}]}}), flush=True)
 """
 
 
-@unittest.skipIf(os.name == "nt", "假的客户端是一段带 #! 的脚本")
 class Gate(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        client = self.root / "客户端"
-        client.write_text(FAKE, encoding="utf-8")
-        client.chmod(0o755)
+        client = fake_client(self.root, "fake_client", FAKE)
         (self.root / "mine").mkdir()
         self.seen, self.log = self.root / "seen", self.root / "log.jsonl"
         self.process = subprocess.Popen([sys.executable, str(ROOT / "trials" / "gate.py"), "--root", str(self.root / "mine"), "--log", str(self.log)],

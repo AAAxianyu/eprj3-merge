@@ -809,7 +809,7 @@ def main() -> int:
             if args.verify:
                 print(row["project"], row["after"], row["mode"], row["status"], row.get("verified", ""), file=sys.stderr, flush=True)
     if args.json:
-        Path(args.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        Path(args.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     print("两边是从一次真实提交拆出来的，不是真实的分叉。\n")
     print(table(rows))
     reasons = Counter((r["mode"], r["reason"]) for r in rows if r["status"] == "不适用")

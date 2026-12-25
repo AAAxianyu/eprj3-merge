@@ -1,4 +1,5 @@
 """冲突位置的示意图：图上的位置要和报告里的坐标对得上；画不画、画没画成，都不影响合并的结论。"""
+import io
 import json
 import re
 import shutil
@@ -264,6 +265,26 @@ class Option(CommandCase):
                 self.assertEqual(plain, drawn)
                 self.assertEqual(folder.exists(), bool(pictures))
                 shutil.rmtree(folder, ignore_errors=True)
+
+    def test_text_files_end_lines_with_lf(self):
+        """报告、待填的裁决文件和示意图在 Windows 上也只用 \\n 换行，同一输入写出同一串字节。
+
+        Windows 上没指定换行就按 \\r\\n 写。这里把这个行为装到 io.open 上，在 macOS 和 Linux 上也能查出漏写的地方。"""
+        real = io.open
+
+        def windows_open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, *more, **named):
+            if "b" not in mode and set(mode) & set("wax") and newline is None:
+                newline = "\r\n"
+            return real(file, mode, buffering, encoding, errors, newline, *more, **named)
+
+        folder, template = self.root / "图", self.root / "裁决.json"
+        with mock.patch("io.open", windows_open):
+            code, text = self.run_case("crossing", "--no-verify", "--draw", str(folder), "--resolve-template", str(template))
+        self.assertEqual(code, 1, text)
+        files = [self.report, template, *folder.iterdir()]
+        self.assertEqual(len(files), 3, text)
+        for file in files:
+            self.assertNotIn(b"\r", file.read_bytes(), file.name)
 
     def test_refuses_to_write_into_a_project(self):
         self.run_case("crossing", "--no-verify")

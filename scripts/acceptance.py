@@ -115,7 +115,7 @@ def run_suite(folder: str, wanted: list[str], out: str) -> int:
     found = [t for t in flat(unittest.defaultTestLoader.discover(folder)) if not wanted or matches(t.id(), wanted)]
     recorder = Recorder()
     unittest.TestSuite(found).run(recorder)
-    Path(out).write_text(json.dumps(recorder.tests, ensure_ascii=False), encoding="utf-8")
+    Path(out).write_text(json.dumps(recorder.tests, ensure_ascii=False), encoding="utf-8", newline="\n")
     return 0
 
 
@@ -125,6 +125,11 @@ def goal(row: str) -> str:
 
 def matches(name: str, wanted) -> bool:
     return any(name == w or name.startswith(w + ".") for w in wanted)
+
+
+def child_encoding() -> str:
+    """这边标准错误的编码，子进程照它写。main 开头的 fix_console 已经保证它写得出中文。"""
+    return getattr(sys.stderr, "encoding", None) or "utf-8"
 
 
 class Run:
@@ -137,8 +142,12 @@ class Run:
         self.root = Path(self.tmp.name)
 
     def python(self, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess:
-        env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
-        return subprocess.run([sys.executable, *args], cwd=ROOT, env=env, stdout=subprocess.PIPE, encoding="utf-8", timeout=timeout)
+        """子进程的标准错误直接写进这边的标准错误（窗口或者重定向到的文件），所以和这边用同一个编码，免得一处混着两种编码；
+        标准输出由这边读，按同一个编码解。"""
+        encoding = child_encoding()
+        env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": f"{encoding}:backslashreplace"}
+        return subprocess.run([sys.executable, *args], cwd=ROOT, env=env, stdout=subprocess.PIPE, encoding=encoding, errors="replace",
+                              timeout=timeout)
 
     def suite(self, folder: str) -> dict[str, dict]:
         if folder not in self.tests:
