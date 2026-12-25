@@ -425,8 +425,8 @@ class Editor(CommandCase):
         used = lambda project: {p["Designator"]: p["FootprintName"] for props in observe(project, set()).props.values() for p in props.values() if "Default" == p.get("PCB Layer")}
         self.assertEqual([used(p).get("R3") for p in (copies[0], result.project)], ["HDR_1x2", "SMD_2P"])
 
-    def test_cancelled_call_closes_its_sessions(self):
-        """复验中途取消：不写出结果，自己打开的客户端会话都关掉。"""
+    def merging_in_the_service(self) -> Client:
+        """经 MCP 服务开始一次要复验的合并，等它在客户端里开出会话。"""
         for side, project in zip(("base", "ours", "theirs"), cases.CASES["separate"].build()):
             project.save(self.root / side)
         client = Client(env=self.env)
@@ -438,13 +438,25 @@ class Editor(CommandCase):
                 break
             time.sleep(.5)
         self.assertTrue(sessions(self.root), "一直没有打开会话")
+        return client
+
+    def test_closed_input_closes_its_sessions(self):
+        """复验中途关掉服务的标准输入：服务退出的时候，这次调用开的会话都已经关了，不写出结果。"""
+        client = self.merging_in_the_service()
+        self.assertEqual(client.close(wait=eda.timeout + 120)[0], 0)        # 服务最多等做合并的进程到每一步的时限再加 60 秒
+        self.assertEqual(sessions(self.root), set())
+        self.assertFalse((self.root / "out").exists())
+
+    def test_cancelled_call_closes_its_sessions(self):
+        """复验中途取消：不写出结果，自己打开的客户端会话都关掉。"""
+        client = self.merging_in_the_service()
         client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 9}})
         for _ in range(120):
             time.sleep(1)
             if not sessions(self.root):
                 break
         self.assertEqual(sessions(self.root), set())
-        self.assertEqual(list(self.scratch.glob("eprj3-merge-*/project")), [], "临时副本应该都清掉了")
+        self.assertEqual(list(self.scratch.glob("**/eprj3-merge-*/project")), [], "临时副本应该都清掉了")      # MCP 服务把副本放在自己临时目录下的 copies 里
         self.assertFalse((self.root / "out").exists())
 
     def test_nets_renamed_in_the_editor(self):

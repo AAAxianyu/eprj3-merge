@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from . import __version__, eda
@@ -145,6 +146,11 @@ class Call:
         self.process: subprocess.Popen | None = None
         self.cancelled = False
         self.lock = threading.Lock()
+        self.copies: Path | None = None         # 要复验的调用把工程副本放在这里，收尾时按它找这次开的会话
+        self.limit = eda.timeout + 60           # 服务退出前最多等做合并的进程多久，和调用客户端时外层等的一样
+        self.busy = False                       # 取消的时候副本目录里有没有东西，有就可能开着会话
+        self.tidying = threading.Lock()
+        self.tidied = False
 
     def start(self, argv: list[str], **options) -> subprocess.Popen | None:
         with self.lock:
@@ -153,10 +159,37 @@ class Call:
             return self.process
 
     def cancel(self) -> None:
+        """Windows 上直接结束做合并的进程，它来不及关会话；macOS 和 Linux 上发中断信号，它自己关。两种都要再由 tidy() 兜底。"""
         with self.lock:
             self.cancelled = True
+            self.busy = self.busy or self.has_copies()
             if self.process and self.process.poll() is None:
                 self.process.terminate() if os.name == "nt" else self.process.send_signal(signal.SIGINT)
+
+    def has_copies(self) -> bool:
+        try:
+            return self.copies is not None and any(self.copies.iterdir())
+        except OSError:                         # 调用线程可能正在删掉临时目录
+            return False
+
+    def tidy(self) -> None:
+        """按副本目录关掉这次调用留在客户端里的会话。只做一次；另一个线程正在做时，等它做完。
+        副本目录一直是空的就不问客户端：还没开过会话，而客户端没开着时，问一次会把它拉起来。"""
+        with self.tidying:
+            if not self.tidied and self.process is not None and (self.busy or self.has_copies()):
+                self.tidied = True
+                tidy_up(self.copies)
+
+    def settle(self, deadline: float) -> None:
+        """服务退出前：等做合并的进程退出，到期限还没退就强行结束它，然后收尾。"""
+        if self.process is None:
+            return
+        try:
+            self.process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.tidy()
 
 
 class Server:
@@ -179,13 +212,19 @@ class Server:
         self.send({"id": rid, "error": {"code": code, "message": message, **({"data": data} if data is not None else {})}})
 
     def serve(self) -> None:
+        """标准输入关掉（或者服务被中断）时，取消正在做的调用，等做合并的进程都退出，按副本目录收尾，再退出。
+        不等的话，调用线程随服务一起没了，Windows 上被结束的进程留下的会话就没有人关。"""
         try:
             for line in self.source:
                 if line.strip():
                     self.receive(line)
         finally:
-            for call in list(self.calls.values()):
+            calls = list(self.calls.values())
+            for call in calls:
                 call.cancel()
+            deadline = time.monotonic() + max((call.limit for call in calls), default=0)
+            for call in calls:
+                call.settle(deadline)
 
     def receive(self, line: bytes) -> None:
         try:
@@ -260,6 +299,8 @@ class Server:
             copies = Path(tmp) / "copies"           # 这次调用的工程副本都放这里，事后靠它认出这次开的会话
             copies.mkdir()
             env[eda.SCRATCH_VARIABLE] = str(copies)
+            call.copies = copies if uses_editor else None
+            call.limit = float(given.get("timeout") or eda.timeout) + 60
             with self.editor if uses_editor else threading.Lock():
                 process = call.start([sys.executable, "-m", "eprj3_merge", argv[0], "--json", str(file), *argv[1:]], env=env,
                                      cwd=where if Path(where).is_dir() else Path(where).parent,
@@ -277,8 +318,8 @@ class Server:
                 code = process.wait()
                 reader.join()
                 process.stdout.close(), process.stderr.close()
-                if (call.cancelled or code not in range(5)) and any(copies.iterdir()):
-                    tidy_up(copies)
+                if call.cancelled or code not in range(5):
+                    call.tidy()
             if not file.exists():           # 没有报告：输入有误，或者没有要合并的
                 status = "\n".join(said[-20:] if code else [*spoken]).strip() or f"没有完成，退出码 {code}"
                 return {"tool_version": __version__, "status": in_our_words(status, name), "exit_code": code}
@@ -300,15 +341,15 @@ class Server:
 
 
 def tidy_up(copies: Path) -> None:
-    """做合并的进程被取消或者半路退出时（Windows 上取消是直接结束它），它开的无界面会话来不及关，这里替它关掉。
-    只认工程在这次调用的副本目录里的；关不掉的写进服务的标准错误，宿主的日志里看得到。"""
+    """做合并的进程被取消或者半路退出以后（Windows 上取消是直接结束它），它开的无界面会话可能来不及关，这里替它关掉。
+    只认工程在这次调用的副本目录里的；结果写进服务的标准错误，宿主的日志里看得到。"""
     found, left = eda.sweep(under=copies)
     if left is None:
-        print("做合并的进程没有正常结束，没能列出客户端里的会话，不知道它有没有留下无界面会话", file=sys.stderr, flush=True)
+        print("收尾：没能列出客户端里的会话，不知道做合并的进程有没有留下无界面会话", file=sys.stderr, flush=True)
     elif closed := len(found) - len(left):
-        print(f"做合并的进程没有正常结束，替它关掉了客户端里 {closed} 个无界面会话", file=sys.stderr, flush=True)
+        print(f"收尾：做合并的进程没有关掉自己的会话，替它关掉了客户端里 {closed} 个无界面会话", file=sys.stderr, flush=True)
     elif not found:
-        print(f"做合并的进程没有正常结束，客户端里没有找到它留下的无界面会话（找的是 {copies} 下面的工程）", file=sys.stderr, flush=True)
+        print(f"收尾：客户端里没有这次调用留下的无界面会话（找的是 {copies} 下面的工程）", file=sys.stderr, flush=True)
     if left:
         print(left_open(left), file=sys.stderr, flush=True)
 

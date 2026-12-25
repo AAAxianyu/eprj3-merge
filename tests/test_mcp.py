@@ -86,11 +86,12 @@ class Client:
     def call(self, name, meta=MODERN, **arguments):
         return self.ask("tools/call", name=name, arguments=arguments, _meta=meta)["result"]
 
-    def close(self):
+    def close(self, wait=30):
+        """关掉服务的标准输入，等它退出。服务退出前会等做合并的进程退出、再收尾，带真实客户端时 wait 要放宽。"""
         if self.process.stdin.closed:
             return None
         self.process.stdin.close()
-        code = self.process.wait(30)
+        code = self.process.wait(wait)
         said = self.process.stderr.read().decode("utf-8")
         for stream in (self.process.stdout, self.process.stderr):
             stream.close()
@@ -320,31 +321,37 @@ class Tools(McpCase):
         self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
         self.assertFalse(Path(sides["out"]).exists())
 
+    def merge_with_sessions_open(self):
+        """用会记账的假客户端开始一次要复验的合并，等它在客户端里开出会话；客户端每次执行脚本都要等 3 秒，然后报超时。"""
+        from test_sessions import FAKE
+        self.log = self.root / "sessions.jsonl"
+        editor = fake_client(self.root, "fake_editor", FAKE)
+        client = self.start(env={"LCEDA_CLI": str(editor), "FAKE_LOG": str(self.log), "FAKE_PLAN": json.dumps({"invoke": "slow", "seconds": 3})})
+        client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
+            "name": "merge_projects", "arguments": self.demo("separate"), "_meta": {**MODERN, "progressToken": 1}}})
+        deadline = time.monotonic() + 60
+        while not self.sessions()[0] and time.monotonic() < deadline:
+            time.sleep(0.2)
+        time.sleep(1)                       # 几份副本是同时打开的，等都开出来
+        self.assertTrue(self.sessions()[1], "还没有开出会话")
+        return client
+
+    def sessions(self) -> tuple[dict, set]:
+        """开过的会话（id -> 工程路径），和其中还没关的。"""
+        opened, closed = {}, set()
+        for line in self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []:
+            event = json.loads(line)
+            if event["do"] == "open":
+                opened[event["sid"]] = event["path"]
+            elif event["do"] == "close":
+                closed.add(event["sid"])
+        return opened, {sid for sid in opened if sid not in closed}
+
     def test_sessions_of_a_cancelled_merge_are_closed(self):
         """取消一次要复验的合并，它在客户端里开的无界面会话最后都要关掉。macOS 和 Linux 上由做合并的进程收到中断信号后自己关；
         Windows 上那个进程是被直接结束的，由服务按这次调用的副本目录找出来关。"""
-        from test_sessions import FAKE
-        log = self.root / "sessions.jsonl"
-        editor = fake_client(self.root, "fake_editor", FAKE)
-        client = self.start(env={"LCEDA_CLI": str(editor), "FAKE_LOG": str(log), "FAKE_PLAN": json.dumps({"invoke": "slow", "seconds": 3})})
-        client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
-            "name": "merge_projects", "arguments": self.demo("separate"), "_meta": {**MODERN, "progressToken": 1}}})
-
-        def sessions():
-            opened, closed = {}, set()
-            for line in log.read_text(encoding="utf-8").splitlines() if log.exists() else []:
-                event = json.loads(line)
-                if event["do"] == "open":
-                    opened[event["sid"]] = event["path"]
-                elif event["do"] == "close":
-                    closed.add(event["sid"])
-            return opened, {sid for sid in opened if sid not in closed}
-
-        deadline = time.monotonic() + 60
-        while not sessions()[0] and time.monotonic() < deadline:
-            time.sleep(0.2)
-        time.sleep(1)                       # 几份副本是同时打开的，等都开出来
-        self.assertTrue(sessions()[1], "还没有开出会话")
+        client = self.merge_with_sessions_open()
+        sessions, log = self.sessions, self.log
         client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "要取消的"}})
         deadline = time.monotonic() + 60
         while sessions()[1] and time.monotonic() < deadline:
@@ -369,6 +376,8 @@ class Tools(McpCase):
         self.assertEqual(set(seen.read_text().split()), {"False"})
 
     def test_closing_the_input_stops_the_work(self):
+        """关掉标准输入，服务取消正在做的合并，等做合并的进程退出、查过一次客户端，然后退出，不写出结果。
+        假客户端每一步都要 2 秒，所以几秒内就该退出；真实的客户端最多等到每一步的时限再加 60 秒。"""
         count = self.root / "次数"
         slow = fake_client(self.root, "slow_client", f"import time\ntime.sleep(2)\nopen({str(count)!r}, 'a').write('x\\n')\nprint('{{\"ok\": false}}')\n")
         client, sides = self.start(env={"LCEDA_CLI": str(slow)}), self.demo("separate")
@@ -377,9 +386,21 @@ class Tools(McpCase):
         client.next()
         start = time.monotonic()
         self.assertEqual(client.close()[0], 0)
-        self.assertLess(time.monotonic() - start, 2)
+        self.assertLess(time.monotonic() - start, 30)
         time.sleep(4)
         self.assertFalse(Path(sides["out"]).exists())
+
+    def test_closing_the_input_closes_the_sessions(self):
+        """开着会话时关掉标准输入：服务退出的时候，这次调用在客户端里开的会话都已经关了。
+        Windows 上做合并的进程被直接结束，由服务关；macOS 和 Linux 上它收到中断信号自己关，服务等它退出再查一遍。"""
+        client = self.merge_with_sessions_open()
+        start = time.monotonic()
+        code, said = client.close()
+        opened, alive = self.sessions()
+        self.assertEqual((code, alive), (0, set()), f"服务的标准错误：\n{said[-3000:]}")
+        self.assertLess(time.monotonic() - start, 30)
+        for path in opened.values():
+            self.assertIn(os.sep + "copies" + os.sep, path)
 
 
 class InGit(GitCase):
