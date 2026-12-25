@@ -9,7 +9,7 @@ python3 scripts/acceptance.py --full            # 完整档，再加上要客户
 python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以写到某一行，例如 G3.1
 ```
 
-用时是 macOS 上的。Windows 11 上实测，离线档约 67 分钟（公开工程已拉取）；单独跑离线测试约 19 分钟（没有拉取公开工程，同样条件下 macOS 上约 2 分钟）。慢在哪里没有查，见 [windows.md](windows.md)。
+用时是 macOS 上的。Windows 11 上实测，离线档约 67 分钟（公开工程已拉取）；单独跑离线测试约 19 分钟（没有拉取公开工程；同样条件下 macOS 上实测 2 到 7 分钟，机器空闲时约 2 分钟，忙时更长）。慢在哪里没有查，见 [windows.md](windows.md)。
 
 | 退出码 | 含义 |
 |---|---|

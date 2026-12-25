@@ -289,7 +289,7 @@ python3 scripts/acceptance.py --full               # 完整档，再加上要客
 照[验收表](docs/acceptance.md)逐条检查，打印一张表：退出码 0 是这一档全部通过，1 是有没过的，4 是有没跑成的。跑过的记录在 [docs/acceptance/](docs/acceptance/)。也可以分开跑：
 
 ```bash
-python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时用到它们的几项会跳过，这时 macOS 上约 2 分钟，Windows 上实测约 19 分钟
+python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时用到它们的几项会跳过，这时 macOS 上实测 2 到 7 分钟（机器空闲时约 2 分钟，忙时更长），Windows 上实测约 19 分钟
 python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 30 分钟；客户端不在时跳过并说明
 python3 scripts/compare_drc.py                     # 离线的碰撞检查与原生 DRC 逐对比较，需要客户端和公开工程，约 3 分钟
 ```
