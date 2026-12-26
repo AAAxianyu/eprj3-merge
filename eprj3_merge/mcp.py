@@ -376,7 +376,11 @@ def refused(why: str) -> dict:
 
 
 def serve() -> int:
-    """标准输入关掉就退出。标准输出只能写协议消息，别处的 print 一律改到标准错误。"""
+    """标准输入关掉就退出。标准输出只能写协议消息，别处的 print 一律改到标准错误。
+    标准错误固定按 UTF-8 写，和协议消息一样：宿主一般按 UTF-8 读服务的日志。不跟系统区域走（中文 Windows 上是 GBK），
+    也不跟 PYTHONIOENCODING。命令行的其他命令照旧按 output.fix_console 的规则。"""
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     target, sys.stdout = sys.stdout.buffer, sys.stderr
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

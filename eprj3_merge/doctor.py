@@ -159,6 +159,6 @@ def about() -> list[str]:
         return []
     if sys.platform == "win32":
         return ["Windows 11 上带复验实测过（SSH 无桌面会话、16 GB 机器、客户端 4.1.128）：doctor 通过，客户端不锁工程文件，"
-                "工程开着时就地合并与带复验合并通过；单步耗时约为 macOS 的 10 倍，先放大超时（--timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600）；"
+                "工程开着时就地合并与带复验合并通过；单步耗时约为 macOS 的 2 到 3 倍（客户端刚起时），客户端连着跑过几个小时验收以后约 10 倍，先放大超时（--timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600）；"
                 "完整档没有入库结果。工具和客户端要在同一个登录会话里，不然无界面会话读回为空"]
     return ["带复验的流程只在 macOS arm64 和一台 Windows 11 上实测过；这个系统只自动测试了不带客户端的部分。上面都可用时应当能用，但没有验证过"]

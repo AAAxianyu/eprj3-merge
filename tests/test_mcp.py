@@ -321,12 +321,12 @@ class Tools(McpCase):
         self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
         self.assertFalse(Path(sides["out"]).exists())
 
-    def merge_with_sessions_open(self):
+    def merge_with_sessions_open(self, env=None):
         """用会记账的假客户端开始一次要复验的合并，等它在客户端里开出会话；客户端每次执行脚本都要等 3 秒，然后报超时。"""
         from test_sessions import FAKE
         self.log = self.root / "sessions.jsonl"
         editor = fake_client(self.root, "fake_editor", FAKE)
-        client = self.start(env={"LCEDA_CLI": str(editor), "FAKE_LOG": str(self.log), "FAKE_PLAN": json.dumps({"invoke": "slow", "seconds": 3})})
+        client = self.start(env={"LCEDA_CLI": str(editor), "FAKE_LOG": str(self.log), "FAKE_PLAN": json.dumps({"invoke": "slow", "seconds": 3}), **(env or {})})
         client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
             "name": "merge_projects", "arguments": self.demo("separate"), "_meta": {**MODERN, "progressToken": 1}}})
         deadline = time.monotonic() + 60
@@ -401,6 +401,15 @@ class Tools(McpCase):
         self.assertLess(time.monotonic() - start, 30)
         for path in opened.values():
             self.assertIn(os.sep + "copies" + os.sep, path)
+
+
+    def test_the_service_writes_its_log_in_utf8(self):
+        """服务的标准错误是宿主读的日志，按 UTF-8 写。中文 Windows 上 Python 的标准错误默认跟系统区域走，是 GBK，
+        宿主和这里的测试按 UTF-8 读就出错；这里用 PYTHONIOENCODING=gbk 在哪个系统上都造出这种情形。"""
+        client = self.merge_with_sessions_open(env={"PYTHONIOENCODING": "gbk"})
+        code, said = client.close()                 # 按 UTF-8 解；是 GBK 的话，「收尾」的第一个字节 0xCA 就解不开
+        self.assertEqual(code, 0)
+        self.assertIn("收尾：", said)
 
 
 class InGit(GitCase):
