@@ -6,6 +6,8 @@
 
 **一块板分给几个人、几个 Agent 同时改，改完合回一份。**
 
+![同一对改动：git merge 合并成功，R4 却和改名后的网络断开了；织板报冲突，不写出文件](docs/images/renamed-label-vs-git.png)
+
 把同一份嘉立创EDA专业版 `.eprj3` 工程的两份并行改动合成一份，再用编辑器给出的网表逐引脚核对连接关系，用原生 DRC 核对新增违例，都通过才写出。合并规则是确定的，不调用大模型。
 
 **给谁用**
@@ -14,28 +16,40 @@
 - 让几个 AI Agent 各改一块区域或几张图页，改完要合起来，并且查有没有改到别人那里。
 - 手上已经有两份各自改过的副本，要合回一份。
 
+**和客户端自带功能有什么区别**
+
+按官方文档：[版本控制](https://prodocs.lceda.cn/cn/project/file-version-control/)有分支、没有合并；[工程协作](https://prodocs.lceda.cn/cn/project/project-collaboration/)时多人同时编辑同一个文档，保存会相互覆盖；[多人实时协作](https://prodocs.lceda.cn/cn/project/real-time-multi-person-collaboration/)仅面向企业私有部署版本提供。所以几个人或几个 Agent 各改一份副本以后，客户端里没有办法把它们合回一份，这个工具补的就是这一步。
+
 **三条命令上手**（Python 3.12 以上，没有第三方依赖）
 
 ```bash
 git clone https://github.com/AAAxianyu/eprj3-merge.git && cd eprj3-merge
-python3 examples/cases.py same-field demo         # 写出一个构造的用例：起点 base，两份改动 ours 和 theirs
+python3 examples/cases.py renamed-label demo      # 写出一个构造的用例：起点 base，两份改动 ours 和 theirs
 python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/theirs --out demo/out
 ```
 
-这个用例里两边把同一个电阻改成了不同的阻值，所以会报冲突，不写出文件：
+这个用例里，甲（ours）在原理图上把网络 MID 改名为 SENSE，乙（theirs）把 R4 的 1 脚从 VIN 改接到 MID。两边改的是不同的几行。同样的三份放进 Git，用 `git merge` 合并，不报任何冲突：
+
+```console
+Auto-merging sch/Schematic1/02_指示与输出.esch2
+Merge made by the 'ort' strategy.
+ sch/Schematic1/02_指示与输出.esch2 | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+可是合并结果里，R4 的 1 脚接的是 MID，而 MID 这个名字已经被甲改成了 SENSE：R4 和本该相连的引脚断开了。上面第三条命令用本工具合并同一对改动，报冲突，不写出文件：
 
 ```text
-冲突 1 处（field 1）：
-  1. R3 的 Name 的 value
+冲突 1 处（reference 1）：
+  1. 网络 MID
      sch/Schematic1/02_指示与输出.esch2
-     两边改成了不同的值
-     base   1k
-     ours   10k
-     theirs 4.7k
-     标识：field-74c3527922，可裁决为 ours / theirs / base
+     theirs 在 sch/Schematic1/02_指示与输出.esch2 上新接到网络 MID（1 处），ours 已经把它改名为 SENSE
+     建议：让 theirs 改用 SENSE 后重新合并
+     标识：reference-55aa501e47，可裁决为 ours
 
 改动的记录数（both 为两边都改过）：
-  sch/Schematic1/02_指示与输出.esch2：both 1，字段级合并 1
+  sch/Schematic1/01_输入.esch2：ours 2
+  sch/Schematic1/02_指示与输出.esch2：ours 2，theirs 1
 
 有 1 处冲突。没有写出任何文件。
 
@@ -43,9 +57,23 @@ python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/the
   python3 -m eprj3_merge merge --base demo/base --ours demo/ours --theirs demo/theirs --out demo/out --resolve-template resolve.json
 ```
 
-照最后一行运行，会写出 `resolve.json`，每处冲突一行。把空着的值填成 `ours`、`theirs` 或 `base`，再照新报告的最后一行运行，就按你的决定合并。
+<details>
+<summary>git 那一段是怎么跑的</summary>
 
-想看两边的改动直接合到一起的，把 `same-field demo` 换成 `both-add demo2`，下一条命令里的 `demo` 也都换成 `demo2`。
+接着上面的命令，在仓库目录里运行（要先配好 Git 的用户名和邮箱）。起点一个提交，ours、theirs 各一个分支：
+
+```bash
+git init -q -b base demo/git && cp -R demo/base/. demo/git && git -C demo/git add -A && git -C demo/git commit -qm 起点
+git -C demo/git checkout -qb theirs && cp -R demo/theirs/. demo/git && git -C demo/git commit -qam 乙
+git -C demo/git checkout -qb ours base && cp -R demo/ours/. demo/git && git -C demo/git commit -qam 甲
+git -C demo/git -c core.quotepath=false merge --no-edit theirs
+```
+
+</details>
+
+照最后一行运行，会写出 `resolve.json`，每处冲突一行。这一处只能填 `ours`：保留甲的改名，放弃乙新接的那段连接。想保留乙的连接，要先在乙的副本里把它改接到 SENSE，再合并一次。填好以后照新报告的最后一行运行，就按你的决定合并。
+
+想看两边的改动直接合到一起的，把 `renamed-label demo` 换成 `both-add demo2`，下一条命令里的 `demo` 也都换成 `demo2`。
 
 PCB 上有坐标的冲突，加 `--draw 目录` 会各画一张示意图。下面是自带用例 `crossing` 的图：两边各改了一段走线，合起来交叉了。图是按文件坐标画的，用官方客户端打开两边的工程、在同一范围里[对照过](docs/images/crossing-vs-editor.png)，位置一致。
 
@@ -109,7 +137,7 @@ export PYTHONPATH=/你克隆到的位置/eprj3-merge
 | | 要求 | 实测过的 |
 |---|---|---|
 | Python | 3.12 或以上 | 每次推送在 Ubuntu、Windows 上用 3.12 到 3.14 自动跑离线测试；macOS 上由作者在本机用 3.12 和 3.14 跑；Windows 11 上用 3.12 人工实测过离线部分，见 [docs/windows.md](docs/windows.md) |
-| 客户端，复验时需要 | 嘉立创EDA专业版 4.1.128 或以上，先打开；半离线模式即可，不用登录 | macOS arm64、4.1.128 上跑过完整档。Windows 11 上带复验实测过（SSH 无桌面会话、16 GB 机器、客户端 4.1.128）：`doctor` 通过，客户端不锁工程文件，工程开着时就地合并与带复验合并通过；`doctor` 的会话检查每次是 macOS 的 2.7 到 2.9 倍，带复验的一次合并用过 53 到 865 秒、随用例不同（macOS 上 32 到 73 秒），原因没有查明；先把超时放大到 600 秒；完整档没有入库结果，见 [docs/windows.md](docs/windows.md)。Linux 上没有带客户端测过 |
+| 客户端，复验时需要 | 嘉立创EDA专业版，实测 4.1.128，更新的版本没有测过；先打开，半离线模式即可，不用登录 | macOS arm64 上跑过完整档。Windows 11 上带复验实测过，比 macOS 慢，要把超时放大到 600 秒，完整档没有入库结果，见 [docs/windows.md](docs/windows.md)。Linux 上没有带客户端测过 |
 
 - `doctor` 逐项检查 Python、Git、客户端在不在、版本、连不连得上、能不能开无界面会话，不行的写明怎么修。它会用自带的案例工程开一个会话再关掉。退出码 0 是都能用，4 是有要修的。
 - 客户端不在默认位置、也不在 `PATH` 里时，用环境变量 `LCEDA_CLI` 写明可执行文件的位置。
@@ -130,7 +158,7 @@ python3 -m eprj3_merge merge --base 起点 --ours 甲的副本 --theirs 乙的�
 - `--draw 目录`：把 PCB 上有坐标的冲突各画一张 SVG，看得到冲突在板上哪里、是哪两个对象。见 [docs/resolving.md](docs/resolving.md#看冲突在板上哪里)。
 - `--ours-as 名字`、`--theirs-as 名字`：两边各是认领范围里的谁，写明了才检查越界，见下面「多人分工」。报告里也会写成「甲（ours）」「乙（theirs）」。
 - `--json 文件`：另外写一份机器可读的报告，字段见 [docs/report.md](docs/report.md)。只写到新文件，或者盖掉以前的报告；指到别的文件上会拒绝。
-- `--no-verify`：没有客户端时只合并、不复验，报告里会写明没有复验。不带复验只能发现合并阶段的冲突，有的语义冲突要靠复验才拦得住，[对照表](docs/semantic-conflicts.md)里逐个标明了。
+- `--no-verify`：没有客户端时只合并、不复验，报告里会写明没有复验。不带复验只能发现合并阶段的冲突，有的冲突要靠复验才拦得住，[对照表](docs/semantic-conflicts.md)里逐个标明了。
 - `--timeout 秒`：复验时客户端每一步最多等多久，默认 120。机器慢、板子大时加大，也可以用环境变量 `EPRJ3_MERGE_TIMEOUT` 设置。Windows 上实测一步常要等 120 秒以上，先设成 600，见 [docs/windows.md](docs/windows.md#带客户端的结果)。
 
 复验要几十秒到几分钟，过程中会在标准错误里逐项写出进度，标准输出里只有最后的报告。客户端超过 15 秒没有新的进度时，会写一行「还在等客户端，已等 N 秒」，不是卡死。
@@ -200,6 +228,14 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
    例外是编辑器不列出的文档：同一个工程里可能有 PCB 或图页的源文件，编辑器却不列出它，复验读不到。合并改过这样的文档时默认照常写出，但总状态不写成单纯的「复验通过」，而是「复验通过；有 N 份文档编辑器不列出，没有复验到：…」，报告的 `verification.not_verified` 逐份列出；加 `--strict` 时按复验不通过处理，退出码 3，不写出。
 4. 冲突可以写进**裁决文件**再合并一次。裁决只决定取哪一边，后面的检查和复验照常。
 
+**怎么知道这些检查本身是对的**
+
+- 读写：25 个公开工程（24 个仓库、96 万条记录）读入再写出，逐字节相同，见[下文](#公开工程读入再写出)。
+- 离线碰撞检查：在这 25 个工程的板子上随机挪动走线和过孔造出碰撞，和原生 DRC 逐对比较，两者都报出的 2248 对相同，原生 DRC 报出、离线漏掉的 0 对，见 [docs/verification.md](docs/verification.md#离线的碰撞检查和原生-drc-是否一致)。
+- 合并：三个公开工程的 49 次真实提交，按「只有一边改」「两边改得一样」合并 147 次，结果都和那次提交逐字节相同，见 [docs/replay.md](docs/replay.md)。
+- 复验：把这些真实提交拆成两半再合并，90 步都用编辑器复验过；复验不通过的每一步都查明了原因，这些步的合并结果用编辑器打开，和打开真实提交看到的相同，见[下文](#真实提交历史重放)。
+- 冲突：九类冲突每类至少一个构造的最小用例，每个用例同时交给普通的 `git merge` 对照，见[下文](#和-git-merge-的对照)。
+
 ## 和 `git merge` 的对照
 
 下面的用例都是**构造的**：电路为演示而编，改动由脚本直接写进文件（[examples/cases.py](examples/cases.py)）。对照组是没有配置合并驱动的 `git merge`，每一行都有自动化测试。
@@ -243,7 +279,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 | 两段不同网络的走线靠得太近，没有碰到 | 冲突 | 复验不通过：指出位置、间距和两段走线各来自哪一边 |
 | 甲把一个网络上的两个引脚挪到新网络，乙往原网络上接了一个引脚 | **合并成功** | 复验不通过：列出挪走的和新接的引脚；在裁决文件里确认后通过 |
 
-这些用例分成九类语义冲突，其中五类 `git merge` 会静默合错：位号相撞、同一引脚接到不同网络、改名或删除与另一边新增的连接相撞、网络拆分与新增连接相撞、两个网络被并成同名。各在哪一步拦下，见 [docs/semantic-conflicts.md](docs/semantic-conflicts.md)。
+这些用例分成九类冲突。其中五类是 `git merge` 发现不了的语义冲突：位号相撞、同一引脚接到不同网络、改名或删除与另一边新增的连接相撞、网络拆分与新增连接相撞、两个网络被并成同名。其余四类是同字段改成不同值、一边删一边改这样的结构冲突，以及空间冲突、设计规则对不上，`git merge` 多半也会报冲突，但只说哪几行撞了；例外是两段走线改到交叉，`git merge` 照样合并成功。各在哪一步拦下，见 [docs/semantic-conflicts.md](docs/semantic-conflicts.md)。
 
 用例里两边都没有动时间戳，这对 Git 有利。经编辑器保存过的两份副本，时间戳一定不同，只要改了同一个文件，Git 就会冲突。
 
@@ -277,27 +313,27 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 - 空间冲突只报告，不自动消解。离线时只算两边的走线、过孔之间有没有碰到；间距不足、盲埋孔，以及和焊盘、铺铜之间的，由复验里的 DRC 发现。
 - 复验只能说明连接关系符合预期、没有新增规则违例，不判断电路设计是否合理。
 - 器件叠放检查用封装里画的元件外形；没有画外形的封装按焊盘围成的范围算，会偏小；读不出封装的不检查，报告里会提示。只看平面，不看高度，所以模块有意架在小器件上方时也会报，要在裁决文件里确认。
-- 完整档验收只在 macOS arm64、客户端 4.1.128 上跑过。Windows 11 上带复验实测过（SSH 无桌面会话、16 GB 机器、客户端 4.1.128）：`doctor` 通过，客户端不锁工程文件，工程开着时就地合并与带复验合并通过；`doctor` 的会话检查每次是 macOS 的 2.7 到 2.9 倍，带复验的一次合并用过 53 到 865 秒、随用例不同（macOS 上 32 到 73 秒），原因没有查明；先把超时放大到 600 秒；完整档没有入库结果。工具和客户端要在同一个登录会话里：客户端在桌面会话、工具在 SSH 会话里时连得上，但无界面会话读回为空，退出码 4，不写文件。Windows 11 上还人工实测过离线部分：单元测试，10 个用例的合并结果与 macOS 逐字节相同，Git 策略，MCP 入口，中文和带空格的路径，就地合并；在那里发现并修好了几处只在 Windows 上出现的问题。复现命令和逐项结果见 [docs/windows.md](docs/windows.md)。Linux 上只有每次推送自动跑的离线测试。客户端没有开着时会怎样，也没有测过。
+- 完整档验收只在 macOS arm64、客户端 4.1.128 上跑过。Windows 11 上离线部分和带复验的部分都实测过：带复验的合并比 macOS 慢得多，原因没有查明；工具和客户端要在同一个登录会话里；完整档没有入库结果。详见 [docs/windows.md](docs/windows.md)。Linux 上只有每次推送自动跑的离线测试。客户端没有开着时会怎样，也没有测过。
 - 一边把网络上的几个引脚一起挪到新网络，或者把原来的引脚全挪走，另一边同时往原网络上接新引脚时，分不清新引脚该跟谁，默认判不通过，要在裁决文件里确认。
 - 网页上的合并按钮不会运行本工具，图形界面的 Git 客户端没有测过。
 - 认领范围是分工用的检查，不是权限控制：不写明两边是谁就不检查。
 - 编辑器不一定列出工程里所有有源文件的 PCB 和图页（25 个公开工程里有 1 个工程有一块这样的 PCB）。合并改过这样的文档时，复验读不到它，只在总状态和报告里写明没有复验到哪几份；要拦下来就加 `--strict`。
 - 原理图和 PCB 的封装按编辑器给出的名字比，名字相同、内容不同的看不出来。只有一边把封装改得和 PCB 不一致时，复验提示但不拦：可能是那一边还没有同步到 PCB。加 `--no-verify` 时不核对，只列出只换了一处的器件。
-- 复验时客户端偶尔会停在加载工程这一步，或者会话崩溃，机器不忙时也会；原因没有查清，**没有解决**。工具等满时限后自动重做一次，报告里会写明，判定不受影响。2026-12-24 跑过三次完整档验收（前两次是 0.7.0，第三次是 0.8.1），12-25 又跑了两次（0.9.0 和 0.9.1），各有 16 次用例复验，分别遇到 5 次、1 次、1 次、0 次、0 次，重做以后都得出了结论；重放真实提交历史的 90 步复验里，0.9.0 那次有 4 步遇到，重做以后也都得出了结论，0.9.1 那次没有遇到；停住时一次复验从约 1 分钟变成约 3 分钟，等待期间每 15 秒会写一行「还在等」。重做后仍然失败时退出码是 4，不写出文件，再运行一次同样的命令即可。详见 [docs/verification.md](docs/verification.md#客户端会话崩溃或没有响应)。
+- 复验时客户端偶尔会停在加载工程这一步，或者会话崩溃，机器不忙时也会；原因没有查清，**没有解决**。工具等满时限后自动重做一次，报告里会写明，判定不受影响。2026-12-24 跑过三次完整档验收（前两次是 0.7.0，第三次是 0.8.1），12-25 又跑了两次（0.9.0 和 0.9.1），各有 16 次用例复验，分别遇到 5 次、1 次、1 次、0 次、0 次，重做以后都得出了结论；重放真实提交历史的 90 步复验里，0.9.0 那次有 4 步遇到，重做以后也都得出了结论（0.9.1 那次观测代码没有变，用的是 0.9.0 留下的复验结果，没有重新复验）；重做为什么不改变结论，见下面的链接；停住时一次复验从约 1 分钟变成约 3 分钟，等待期间每 15 秒会写一行「还在等」。重做后仍然失败时退出码是 4，不写出文件，再运行一次同样的命令即可。详见 [docs/verification.md](docs/verification.md#客户端会话崩溃或没有响应)。
 - 不调用任何下单接口。
 
 ## 测试
 
 ```bash
 python3 scripts/fetch_projects.py --history        # 拉取 25 个公开工程（检出后约 280 MB）和其中 3 个的提交历史（约 58 MB）
-python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，macOS 上约 10 分钟，Windows 上实测约 67 分钟
+python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，macOS 上约 10 分钟，Windows 上 0.8.1 实测约 67 分钟
 python3 scripts/acceptance.py --full               # 完整档，再加上要客户端的，第一次约 3 小时
 ```
 
 照[验收表](docs/acceptance.md)逐条检查，打印一张表：退出码 0 是这一档全部通过，1 是有没过的，4 是有没跑成的。跑过的记录在 [docs/acceptance/](docs/acceptance/)。也可以分开跑：
 
 ```bash
-python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时用到它们的几项会跳过，这时 macOS 上实测 2 到 7 分钟（机器空闲时约 2 分钟，忙时更长），Windows 上实测约 19 分钟
+python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时用到它们的几项会跳过，这时 macOS 上实测 2 到 7 分钟（机器空闲时约 2 分钟，忙时更长），Windows 上 0.8.1 实测约 19 分钟、0.9.1 约 21 分钟
 python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 30 分钟；客户端不在时跳过并说明
 python3 scripts/compare_drc.py                     # 离线的碰撞检查与原生 DRC 逐对比较，需要客户端和公开工程；原来的 4 个工程，约 3 分钟
 python3 scripts/compare_drc.py --all               # 同上，清单里的全部 25 个工程，实测约 22 分钟

@@ -284,9 +284,11 @@ class SessionsLeft(FakeEditor, unittest.TestCase):
         self.assertIn("漏的用完还开着本工具的 1 个无界面会话，已经替它关掉", got["A"][1])
         self.assertEqual(list(self.alive()), ["别人的"])
         rows = [{"id": "T1.2", "what": "x", "state": FAIL, "seen": got["A"][1], "seconds": 1.0}]
-        detail, _ = acceptance.save(self.run_, rows, self.root / "saved")
+        detail, table = acceptance.save(self.run_, rows, self.root / "saved")
         kept = json.loads(detail.read_text(encoding="utf-8"))
         self.assertEqual((kept["sessions_checked"], list(kept["sessions_left"])), (2, ["漏的"]))
+        self.assertIn("- 会话核对：要客户端的 2 次运行，每次跑完都核对了客户端里本工具开的无界面会话，1 次留下了会话或者没能核对：漏的\n",
+                      table.read_text(encoding="utf-8"))
 
     def test_a_session_that_cannot_be_closed_is_named(self):
         self.plan(close="fail")

@@ -548,9 +548,12 @@ def save(run: Run, rows: list[dict], folder: Path) -> list[Path]:
                         "retries": (r["verification"] or {}).get("retries", [])}
                         for (name, v), r in run.cases.items()}}
     dirty = "，有未提交的改动" if head["uncommitted_changes"] else ""
+    left = detail["sessions_left"]
+    sessions = (f"\n- 会话核对：要客户端的 {len(run.left)} 次运行，每次跑完都核对了客户端里本工具开的无界面会话，"
+                + ("没有留下" if not left else f"{len(left)} 次留下了会话或者没能核对：{'、'.join(left)}") if run.full else "")
     text = (f"# 验收记录：{head['tier']}\n\n由 `python3 scripts/acceptance.py{' --full' if run.full else ''} --save` 生成，不是手写的。怎样算达到见 [acceptance.md](../acceptance.md)。\n\n"
             f"- 日期：{head['date']}\n- 提交：`{head['commit']}`{dirty}，工具版本 {head['tool_version']}\n- 环境：{head['system']}，Python {head['python']}"
-            + (f"，客户端 {head['client']}" if head["client"] else "") + f"\n- 退出码：{exit_code(rows)}\n\n{as_table(rows)}\n")
+            + (f"，客户端 {head['client']}" if head["client"] else "") + f"{sessions}\n- 退出码：{exit_code(rows)}\n\n{as_table(rows)}\n")
     stem = "full" if run.full else "offline"
     files = {folder / f"{stem}.json": json.dumps(clean(detail), ensure_ascii=False, indent=1) + "\n", folder / f"{stem}.md": clean(text)}
     leaks = [w for w in (str(Path.home()), os.environ.get("USER"), platform.node()) if w and any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", body) for body in files.values())]

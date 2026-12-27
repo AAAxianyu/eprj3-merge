@@ -328,12 +328,23 @@ class Walkthrough(CommandCase):
         self.assertEqual((code, out), (1, start.split("```text\n")[1].split("```")[0]), self.said)
         code, out = self.shell(out.rstrip().splitlines()[-1].strip())
         file = self.root / "resolve.json"
-        file.write_text(file.read_text(encoding="utf-8").replace('""', '"base"'), encoding="utf-8")
+        file.write_text(file.read_text(encoding="utf-8").replace('""', '"ours"'), encoding="utf-8")
         self.assertEqual(self.shell(out.rstrip().splitlines()[-1].strip() + " --no-verify")[0], 0, self.said)
-        second = "\n".join(commands).replace("same-field demo", "both-add demo2").replace("demo/", "demo2/")
+        second = "\n".join(commands).replace("renamed-label demo", "both-add demo2").replace("demo/", "demo2/")
         self.assertEqual(self.shell(second)[0], 4, self.said)               # 没有冲突，要复验，没有客户端
         self.assertIn("doctor", self.said)
         self.assertEqual(self.shell(second + " --no-verify")[0], 0, self.said)
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("git"), "要 cp 和 git")
+    def test_readme_git_merge(self):
+        """README 上手那一段里 git merge 的输出：照折叠的命令跑，合并成功，输出和抄的一样。"""
+        text = (ROOT / "README.md").read_text(encoding="utf-8").split("**三条命令上手**")[1]
+        commands = text.split("```bash\n")[1].split("```")[0].splitlines()[1]
+        self.shell(commands)
+        who = {f"GIT_{r}_{w}": v for r in ("AUTHOR", "COMMITTER") for w, v in (("NAME", "t"), ("EMAIL", "t@example.invalid"))}
+        with mock.patch.dict(os.environ, {**who, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}):
+            code, out = self.shell(text.split("```bash\n")[2].split("```")[0])
+        self.assertEqual((code, out), (0, text.split("```console\n")[1].split("```")[0]), self.said)
 
     def test_resolving(self):
         text = (ROOT / "docs" / "resolving.md").read_text(encoding="utf-8")
