@@ -533,7 +533,7 @@ class Publishing(unittest.TestCase):
                                                                                          {"type": "tool_use", "name": "t", "input": {"uuid": "u1", "at": home + "/a b"}}]}},
                       {"type": "user", "message": {"content": [{"type": "tool_result", "content": json.dumps(result)}, {"type": "text", "text": home + "/.claude/projects/-tmp-w-runs/a.txt"}]}},
                       {"type": "error", "message": "hit your limit. Upgrade to Big (https://x.y) or try again at 11 PM."}]
-            (note / "host.timed.jsonl").write_text("".join(json.dumps({"time": 1, "line": json.dumps(e)}) + "\n" for e in events) + json.dumps({"time": 2, "line": "someone@corp.com 登录了"}) + "\n", encoding="utf-8")
+            (note / "host.timed.jsonl").write_text("".join(json.dumps({"time": 1, "line": json.dumps(e)}) + "\n" for e in events) + json.dumps({"time": 2, "line": "someone@corp.com 登录了，someone@mail.corp.cn 也是；Cellar/python@3.14/3.14.6 不是邮箱"}) + "\n", encoding="utf-8")
             (note / "host.jsonl").write_text("不该出现", encoding="utf-8"), (note / "host.stderr.txt").write_text("", encoding="utf-8")
             (note / "record.json").write_text(json.dumps({"calls": [{"result": result}], "command": [home + "/bin/claude", "mcp_servers.my-own.enabled=false", "mcp_servers.eprj3-merge.required=true"],
                                                           "note": "/private/tmp/lceda-check.Ab1/x", "diff": '+      "uuid": "0123456789abcdef0123456789abcdef"'}), encoding="utf-8")
@@ -544,12 +544,14 @@ class Publishing(unittest.TestCase):
         self.assertEqual(sorted(files), ["host.jsonl", "record.json"])
         everything = "".join(files.values())
         self.assertIn("<编辑器写进工程的 owner>", files["record.json"])
-        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade", "my-own", "/private/tmp/lceda", "0123456789abcdef"):
+        for secret in (home, str(work), "S-1", "秘密", "corp.com", "corp.cn", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade", "my-own", "/private/tmp/lceda", "0123456789abcdef"):
             self.assertNotIn(secret, everything)
         self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": f"<工作区>{os.sep}{Path('runs/x/ours')}"}}])
         self.assertIn('"input": {"uuid": "u1", "at": "~/a b"}', files["host.jsonl"])
         self.assertIn('"model": "m"', files["host.jsonl"])
         self.assertIn("mcp_servers.eprj3-merge.required=true", files["record.json"])
+        self.assertIn("Cellar/python@3.14/3.14.6", files["host.jsonl"])
+        self.assertEqual(files["host.jsonl"].count("<邮箱>"), 2)
 
     # 宿主哪天多写一个账号字段，不用先知道它叫什么；token 的计数是用量，要留着
     MIXED = {"type": "result", "credential_expires_at": "2027-01-01T00:00:00Z", "usage": {"input_tokens": 3, "output_tokens_details": {"thinking_tokens": 1}},

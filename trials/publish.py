@@ -63,7 +63,8 @@ def cleaner(work: Path):
         value = re.sub(r"(/private)?/var/folders/[\w+-]+/[\w+-]+/T/?", "<临时目录>/", value)
         value = re.sub(r"(/private)?/tmp/(?=lceda-)", "<临时目录>/", value)
         value = re.sub(rf"\bmcp_servers\.(?!(?:{'|'.join(SERVERS)})\.)[\w-]+\.", "mcp_servers.<别的服务>.", value)
-        value = re.sub(r"[\w.+-]+@(?!example\.invalid)[\w-]+\.[\w.]+", "<邮箱>", value)
+        # 域名的最后一段要是字母：Homebrew 的路径里有 python@3.14 这样的写法，不是邮箱
+        value = re.sub(r"[\w.+-]+@(?!example\.invalid)(?:[\w-]+\.)+[A-Za-z]{2,}\b", "<邮箱>", value)
         return re.sub(rf"\b{re.escape(os.environ.get('USER') or '无此用户')}\b", "<用户>", value)
 
     def clean(value):
