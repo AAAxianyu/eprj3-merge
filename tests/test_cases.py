@@ -721,6 +721,12 @@ class CrashedSession(CommandCase):
         self.assertEqual(code, 0)
         self.assertIn("客户端的脚本环境没有准备好，已重试一次", text)
 
+    def test_empty_reads_are_retried_like_a_crash(self):
+        """机器很忙时，同时开着的几个会话有时一起读不到工程里的文档（EMPTY_READ），也从头再来一次。"""
+        code, text = self.run_with(1, eda.EMPTY_READ)
+        self.assertEqual(code, 0)
+        self.assertIn("客户端读回来一直是空的，已重试一次", text)
+
     def test_progress_goes_to_stderr_only(self):
         said = io.StringIO()
         with contextlib.redirect_stderr(said):

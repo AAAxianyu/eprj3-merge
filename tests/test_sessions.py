@@ -131,6 +131,14 @@ class LargeResults(unittest.TestCase):
                 eda.Session("s").run("return 1;")
         self.assertEqual(call.call_count, 1)
 
+    def test_reads_that_stay_empty_say_so_with_their_own_code(self):
+        """读取类调用一直为空时带上 EMPTY_READ，复验靠它换新会话重做一次。"""
+        with mock.patch.object(eda, "call", return_value="null") as call, mock.patch.object(eda.time, "sleep"):
+            with self.assertRaises(eda.EdaError) as caught:
+                eda.Session("s").retry("return null;", tries=3)
+        self.assertEqual((caught.exception.code, str(caught.exception), call.call_count), (eda.EMPTY_READ, "读取一直为空", 3))
+        self.assertIn(eda.EMPTY_READ, eda.RETRY)
+
 
 class Sessions(FakeEditor, unittest.TestCase):
     def setUp(self):

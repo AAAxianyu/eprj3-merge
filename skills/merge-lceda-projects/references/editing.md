@@ -14,7 +14,9 @@
 
 会话标识是 `open` 返回的 `data.sessionId`。脚本直接写在 `code` 里。
 
-## 经 shell（没有接官方 MCP 服务时）
+## 经 shell（没有接官方 MCP 服务，并且用户同意时）
+
+先问用户允不允许用 shell 运行客户端，同意了才用这条路。宿主拒绝了、或者没有人能回答时，不要用，停下来，见 SKILL.md 第 2 步。
 
 macOS 上客户端在 `/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro`；别处看环境变量 `LCEDA_CLI`，或者 `PATH` 里的 `lceda-pro`。路径里有括号，要加引号。
 

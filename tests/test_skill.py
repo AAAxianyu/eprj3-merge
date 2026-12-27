@@ -53,8 +53,13 @@ class Skill(unittest.TestCase):
         """接了官方 MCP 服务就走它；shell 只在没有接的时候用。改阻值不用会重写整个器件的那个接口。"""
         steps = self.text.split("### 2.")[1].split("### 3.")[0]
         self.assertLess(steps.index("`call`"), steps.index("用 shell 运行官方 CLI"))
+        # 没有接 MCP 时不自己用 shell：先问用户，同意了才用；拒绝或者没人能回答就停下，说明缺什么、列出已经发现的问题
+        self.assertLess(steps.index("不要自己用 shell 运行客户端"), steps.index("先问用户"))
+        self.assertLess(steps.index("先问用户"), steps.index("同意了才用 shell 运行官方 CLI"))
+        self.assertIn("没有人能回答", steps), self.assertIn("说明缺的是什么", steps), self.assertIn("列出已经发现的问题", steps)
         editing = (SKILL / "references" / "editing.md").read_text(encoding="utf-8")
         self.assertLess(editing.index("## 经官方 MCP 服务"), editing.index("## 经 shell"))
+        self.assertIn("先问用户", editing.split("## 经 shell")[1].split("##")[0])
         self.assertNotIn("sch_PrimitiveComponent.modify", scripts()["改一个器件的值"])
 
     def test_scripts_are_found(self):

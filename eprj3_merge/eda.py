@@ -19,8 +19,8 @@ from pathlib import Path
 MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 
-# 这几个代码是我们自己定的：找不到客户端；输出不是完整的 JSON
-NOT_FOUND, BROKEN_REPLY = "NOT_FOUND", "BROKEN_REPLY"
+# 这几个代码是我们自己定的：找不到客户端；输出不是完整的 JSON；读取类调用重试了几次还是空的
+NOT_FOUND, BROKEN_REPLY, EMPTY_READ = "NOT_FOUND", "BROKEN_REPLY", "EMPTY_READ"
 TIMEOUT_VARIABLE = "EPRJ3_MERGE_TIMEOUT"
 SCRATCH_VARIABLE = "EPRJ3_MERGE_SCRATCH"     # 工程副本建在这个目录下；MCP 服务和验收脚本靠它认出一次运行开的会话
 DEFAULT_TIMEOUT = 120.0
@@ -38,8 +38,10 @@ def _timeout_from_environment() -> float:
 timeout = _timeout_from_environment()   # 客户端执行一步最多等多少秒；命令行的 --timeout 会改它
 QUIET = 15.0                        # 等客户端时这么久没有新的进度，就说一声还在等
 # 一个会话崩溃时，同时开着的另一个会话有时会卡住不回应，直到超时
+# 读回来一直是空的：机器很忙时，同时开着的几个会话有时一起读不到工程里的文档，换新会话重做时实测都读到了（4.1.128）
 RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整",
-         "BRIDGE_NOT_READY": "客户端的脚本环境没有准备好"}       # 最后这种是会话里的页面 20 秒内没有就绪
+         "BRIDGE_NOT_READY": "客户端的脚本环境没有准备好",        # 会话里的页面 20 秒内没有就绪
+         EMPTY_READ: "客户端读回来一直是空的"}
 
 
 class EdaError(RuntimeError):
@@ -157,7 +159,7 @@ class Session:
             if value:
                 return value
             time.sleep(wait)
-        raise EdaError("读取一直为空")
+        raise EdaError("读取一直为空", EMPTY_READ)
 
 
 _lock = threading.Lock()
