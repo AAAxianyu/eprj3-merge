@@ -197,7 +197,8 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
         "verification": None if verification is None else {
             "ok": verification.ok, "seconds": verification.seconds, "retries": verification.retries,
             "checks": [{"name": c.name, "ok": c.ok, "summary": c.summary, "problems": c.problems, "notes": c.notes,
-                        **{k: getattr(c, k) for k in ("violations", "footprints", "mismatches") if getattr(c, k)}} for c in verification.checks]},
+                        **{k: getattr(c, k) for k in ("violations", "footprints", "mismatches") if getattr(c, k)}} for c in verification.checks],
+            "not_verified": verification.unseen},
         "resolved": [_plain(r) for r in result.resolved],
         "renames": result.renames,
         "confirm": [_conflict(c) for c in result.confirm],
@@ -324,6 +325,9 @@ def as_text(report: dict) -> str:
             if len(c["problems"]) > 20:
                 lines.append(f"      - 其余 {len(c['problems']) - 20} 条见 JSON 报告")
             lines += [f"      提示：{say(p)}" for p in c["notes"]]
+        if check.get("not_verified"):
+            lines.append("  [没有复验到] 合并改过这些文档，编辑器却不列出、打不开，网表和 DRC 都读不到：")
+            lines += [f"      - {'PCB' if d['type'] == 'PCB' else '图页'}「{d['title']}」（{d['file']}）" for d in check["not_verified"]]
         if others := [d["file"] for d in report["drawings"] if d["id"] is None]:
             lines.append(f"  新增违例的图：{'、'.join(others)}")
         lines += [f"  注意：{r}" for r in check["retries"]]

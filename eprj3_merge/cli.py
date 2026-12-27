@@ -17,7 +17,7 @@ from .output import reason
 from .project import Project
 from .records import FormatError, text_of
 from .semantics import footprints_in_one_place, same_new_net
-from .verify import Verification, verify
+from .verify import Verification, unseen_names, verify
 
 # merge 的退出码；2 与 argparse 的用法错误一致
 OK, CONFLICT, BAD_INPUT, NOT_VERIFIED, NO_CLIENT = range(5)
@@ -182,6 +182,10 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
         check_decisions(result, True, args)
         code, status = ((NOT_VERIFIED, "复验不通过") if not verification.ok
                         else (CONFLICT, f"有 {len(result.conflicts)} 处冲突") if result.conflicts else (OK, "复验通过"))
+        if code == OK and verification.unseen:      # 没复验到的部分不能混在「通过」里；没有证据说明它错，默认不拦
+            missed = f"有 {len(verification.unseen)} 份文档编辑器不列出，没有复验到：{unseen_names(verification.unseen)}"
+            code, status = ((NOT_VERIFIED, f"复验不通过：{missed}（加了 --strict）") if load_policy(result.project, args)["strict"]
+                            else (OK, f"复验通过；{missed}"))
         return code, status, result, verification
     except (eda.EdaError, OSError) as exc:
         if getattr(exc, "code", None) == eda.NOT_FOUND:
@@ -435,7 +439,8 @@ def add_timeout(cmd: argparse.ArgumentParser) -> None:
 
 def add_merge_options(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--renumber", action=argparse.BooleanOptionalAction, help="两边新器件位号相撞时，把 theirs 的改成下一个空号")
-    cmd.add_argument("--strict", action=argparse.BooleanOptionalAction, help="两边各自新建了同名网络时按冲突处理；默认放行，报告里列为需要确认")
+    cmd.add_argument("--strict", action=argparse.BooleanOptionalAction,
+                     help="两边各自新建了同名网络时按冲突处理；合并改过的文档编辑器不列出、没有复验到时不写出，退出码 3。默认都放行，报告里列出")
     cmd.add_argument("--resolve", metavar="文件", help="冲突裁决文件：{冲突标识: ours / theirs / base / accept / stay / follow}，空着的等于没有决定")
     cmd.add_argument("--resolve-template", metavar="文件", help="有冲突时写出待填的裁决文件，每处一行；已经用 --resolve 决定过的会带上")
     cmd.add_argument("--draw", metavar="目录", help="把 PCB 上有坐标的冲突各画一张 SVG，写进这个目录：走线相碰、器件叠放、复验里新增的 DRC 违例")

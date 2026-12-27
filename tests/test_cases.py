@@ -790,23 +790,52 @@ class WholeBoardErrors(unittest.TestCase):
 
 
 class NotListed(unittest.TestCase):
-    def test_a_changed_board_the_editor_does_not_list_is_named(self):
-        """真实工程里见过有源文件、编辑器却不列出的 PCB：复验打不开它，合并又改过它时要说出来。"""
+    def test_changed_documents_the_editor_does_not_list_are_named(self):
+        """真实工程里见过有源文件、编辑器却不列出的 PCB：复验打不开它，合并又改过它时要列出来。"""
         result = merge("separate")          # ours 改了一张图页，theirs 改了 PCB
         profile = result.project.index.data["profile"]
         (pcb,), (page,) = profile["pcbs"], {key[1] for _, key, _ in result.origin if key[0] == "SCH_PAGE"}
-        board = f"合并改过的 PCB「{profile['pcbs'][pcb]['title']}」编辑器没有列出，没有打开过，它的网表和 DRC 没有复验"
-        sheet = f"合并改过的图页「{profile['sheets'][page]['title']}」编辑器没有列出，没有打开过，它的网表没有复验"
+        board = {"type": "PCB", "uuid": pcb, "file": cases.PCB, "title": profile["pcbs"][pcb]["title"]}
+        names = lambda listed: [(d["type"], d["uuid"]) for d in not_opened(Observation(listed=listed), result)]
         self.assertEqual(not_opened(Observation(listed={page}), result), [board])
-        self.assertEqual(not_opened(Observation(listed={pcb}), result), [sheet])
-        self.assertEqual(not_opened(Observation(listed={pcb, page}), result), [])
+        self.assertEqual(names({pcb}), [("SCH_PAGE", page)])
+        self.assertEqual(names(set()), [("PCB", pcb), ("SCH_PAGE", page)])
+        self.assertEqual(names({pcb, page}), [])
         self.assertEqual(not_opened(Observation(), result), [])       # 没有读过列表（替身、旧的缓存）不说
 
-    def test_the_note_is_under_the_netlist_check(self):
-        observer = lambda project, pages: Observation(listed=set())
-        found, = (c for c in verify(*cases.CASES["separate"].build(), merge("separate"), observer=observer).checks if c.name == "逐网络引脚比较")
-        self.assertIn("没有打开过", found.notes[-1])
-        self.assertTrue(found.ok)
+
+class NotListedCommand(CommandCase):
+    """总状态不能只写「复验通过」；--strict 时不写出，退出码 3。"""
+
+    def run_listing(self, listed, *options):
+        def observer(project, pages):
+            return Observation(listed={d.uuid for s in project.sources.values() for d in s.documents if d.doc_type == "SCH_PAGE"} if listed else set())
+        fake = lambda *copies, **more: verify(*copies, observer=observer, **more)
+        with mock.patch.object(cli, "verify", fake):
+            code, text = self.run_case("separate", *options)
+        return code, text, json.loads(self.report.read_text(encoding="utf-8"))
+
+    def test_written_but_the_status_says_what_was_not_verified(self):
+        code, text, report = self.run_listing(True)
+        self.assertEqual(code, 0)
+        self.assertTrue((self.root / "out").exists())
+        self.assertIn("，复验通过；有 1 份文档编辑器不列出，没有复验到：PCB「", report["status"])
+        self.assertEqual([d["type"] for d in report["verification"]["not_verified"]], ["PCB"])
+        self.assertIn("[没有复验到]", text)
+
+    def test_strict_does_not_write(self):
+        code, text, report = self.run_listing(False, "--strict")
+        self.assertEqual(code, 3)
+        self.assertFalse((self.root / "out").exists())
+        self.assertTrue(report["status"].startswith("复验不通过：有 2 份文档编辑器不列出"), report["status"])
+
+    def test_listed_documents_say_nothing(self):
+        def observer(project, pages):
+            return Observation(listed={d.uuid for s in project.sources.values() for d in s.documents})
+        with mock.patch.object(cli, "verify", lambda *copies, **more: verify(*copies, observer=observer, **more)):
+            code, _ = self.run_case("separate")
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertEqual((code, report["status"][-6:], report["verification"]["not_verified"]), (0, "，复验通过。", []))
 
 
 class AutomaticNames(unittest.TestCase):

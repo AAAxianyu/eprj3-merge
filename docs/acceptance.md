@@ -32,7 +32,7 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 
 | 编号 | 怎样算达到 | 档 | 命令或测试 |
 |---|---|---|---|
-| G1.1 | 不少于 3 个公开工程读入再写出，每个文件逐字节相同 | 离线档 | `python3 -m eprj3_merge roundtrip 工程目录`，工程见 [tests/projects.json](../tests/projects.json) |
+| G1.1 | 拉取到的公开工程读入再写出，每个文件逐字节相同，不少于 3 个；没拉到的列出名字 | 离线档 | `python3 -m eprj3_merge roundtrip 工程目录`，工程见 [tests/projects.json](../tests/projects.json) |
 | G1.2 | 解析和写回的测试通过，含换行、转义、坏行、重复记录 | 离线档 | `test_records`、`test_project` |
 
 ### G2 记录级三方合并，原理图与 PCB（20%）

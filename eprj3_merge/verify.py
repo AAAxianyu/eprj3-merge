@@ -48,6 +48,7 @@ class Verification:
     checks: list[Check]
     seconds: float
     retries: list[str] = field(default_factory=list)
+    unseen: list[dict] = field(default_factory=list)       # 合并改过、编辑器却不列出的 PCB 和图页：没有复验到
 
     @property
     def ok(self) -> bool:
@@ -98,21 +99,24 @@ def verify(base: Project, ours: Project, theirs: Project, result: Result, observ
             _apply_renames(group, result, merged)
         checks = [formats.result(), check_untouched(seen)]
     checks += [check_connections(expected, result), check_sync(seen, merged), check_footprints(seen, merged), check_drc(seen, result)]
-    checks[2].notes += not_opened(seen[3], result)
     for c in checks:
         say(f"{c.name}：" + ("通过" if c.ok else f"不通过，{len(c.problems)} 处"))
-    return Verification(checks, round(time.time() - start, 1), retries)
+    return Verification(checks, round(time.time() - start, 1), retries, not_opened(seen[3], result))
 
 
-def not_opened(merged: Observation, result: Result) -> list[str]:
-    """合并改过、编辑器却没有列出的 PCB 和图页：没有打开过，复验没有覆盖到，要说出来。"""
+def not_opened(merged: Observation, result: Result) -> list[dict]:
+    """合并改过、编辑器却没有列出的 PCB 和图页。编辑器不打开它们，网表和 DRC 都读不到，复验没有覆盖。"""
     if merged.listed is None:
         return []
     profile = result.project.index.data.get("profile") or {}
-    title = lambda kind, uuid: (profile.get(kind) or {}).get(uuid, {}).get("title") or uuid
-    keys = sorted({key for _, key, _ in result.origin if key[0] in ("PCB", "SCH_PAGE") and key[1] not in merged.listed})
-    return [f"合并改过的 PCB「{title('pcbs', uuid)}」编辑器没有列出，没有打开过，它的网表和 DRC 没有复验" if kind == "PCB" else
-            f"合并改过的图页「{title('sheets', uuid)}」编辑器没有列出，没有打开过，它的网表没有复验" for kind, uuid in keys]
+    found = sorted({(rel, *key) for rel, key, _ in result.origin if key[0] in ("PCB", "SCH_PAGE") and key[1] not in merged.listed},
+                   key=lambda x: (x[1], x[0], x[2]))
+    return [{"type": kind, "uuid": uuid, "file": rel,
+             "title": (profile.get("pcbs" if kind == "PCB" else "sheets") or {}).get(uuid, {}).get("title") or uuid} for rel, kind, uuid in found]
+
+
+def unseen_names(items: list[dict]) -> str:
+    return "、".join(f"{'PCB' if d['type'] == 'PCB' else '图页'}「{d['title']}」" for d in items)
 
 
 def _boards(project: Project) -> dict[str, str]:

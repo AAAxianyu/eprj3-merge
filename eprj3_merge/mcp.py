@@ -54,7 +54,7 @@ MERGING = {
     "theirs_as": _text("theirs 是认领范围里的谁"),
     "claims": _path("认领范围文件，默认用基线工程里的 eprj3-claims.json"),
     "renumber": _flag("两边新器件位号相撞时，保留 ours 的，把 theirs 的改成下一个空号。默认报冲突"),
-    "strict": _flag("两边各自新建了同名网络时按冲突处理。默认放行，列在 confirm 里"),
+    "strict": _flag("两边各自新建了同名网络时按冲突处理，默认放行，列在 confirm 里；合并改过的文档里有编辑器不列出、没有复验到的，按复验不通过处理，默认照常写出，列在 verification.not_verified 里"),
     "verify": _flag("用编辑器复验，默认 true。写 false 时不需要客户端，但查不出要靠复验才能发现的冲突，合并成功也会写出"),
     "timeout": {"type": "number", "minimum": 1, "maximum": 86400, "description": "复验时客户端每一步最多等多少秒，默认 120"},
     "report": _path("另外把报告存成这个 JSON 文件，报告很长时用。只写到新文件或以前的报告上，已有别的内容的文件不覆盖"),

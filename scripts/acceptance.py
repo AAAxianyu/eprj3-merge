@@ -269,17 +269,29 @@ def editor(*names: str) -> Tests:
     return Tests(names, "tests/editor")
 
 
+LISTING = ROOT / "tests" / "projects.json"
+PROJECTS = ROOT / "third_party" / "projects"
+
+
 def roundtrip(run: Run) -> tuple[str, str]:
-    listed = json.loads((ROOT / "tests" / "projects.json").read_text(encoding="utf-8"))
+    """拉取到的工程每个文件都逐字节相同、而且不少于 3 个才通过。上游删了仓库、没拉到的列出名字，不算不一致。"""
+    listed = json.loads(LISTING.read_text(encoding="utf-8"))
     files = records = bad = done = 0
+    missing, wrong = [], []
     for item in listed:
-        folder = ROOT / "third_party" / "projects" / item["name"] / item["path"]
-        if folder.is_dir():
-            said = run.python("-m", "eprj3_merge", "roundtrip", str(folder))
-            numbers = re.search(r"(\d+) 个文件、(\d+) 条记录，不一致 (\d+) 个", said.stdout)
-            f, r, b = map(int, numbers.groups()) if numbers else (0, 0, 1)
-            files, records, bad, done = files + f, records + r, bad + b + (said.returncode != 0 and not b), done + 1
-    said = f"{done} 个工程，{files} 个文件、{records} 条记录，不一致 {bad} 个文件"
+        folder = PROJECTS / item["name"] / item["path"]
+        if not folder.is_dir():
+            missing.append(item["name"])
+            continue
+        said = run.python("-m", "eprj3_merge", "roundtrip", str(folder))
+        numbers = re.search(r"(\d+) 个文件、(\d+) 条记录，不一致 (\d+) 个", said.stdout)
+        f, r, b = map(int, numbers.groups()) if numbers else (0, 0, 1)
+        b += said.returncode != 0 and not b
+        files, records, bad, done = files + f, records + r, bad + b, done + 1
+        wrong += [item["name"]] * bool(b)
+    said = f"{done} 个工程，{files} 个文件、{records} 条记录，不一致 {bad} 个文件" + (f"（{'、'.join(wrong)}）" if wrong else "")
+    if missing:
+        said += f"；没拉到 {len(missing)} 个：{'、'.join(missing[:5])}" + (" 等" if len(missing) > 5 else "")
     if bad:
         return FAIL, said
     return (PASS, said) if done >= 3 else (NOT_RUN, said + "；先运行 scripts/fetch_projects.py")
@@ -426,7 +438,7 @@ class Row:
 
 
 ROWS = [
-    Row("G1.1", "不少于 3 个公开工程读入再写出，每个文件逐字节相同", roundtrip),
+    Row("G1.1", "拉取到的公开工程读入再写出，每个文件逐字节相同，不少于 3 个；没拉到的列出名字", roundtrip),
     Row("G1.2", "解析和写回的测试通过，含换行、转义、坏行、重复记录", tests("test_records", "test_project")),
     Row("G2.1", "三方合并的规则测试通过，同样的输入得到逐字节相同的输出", tests("test_merge", "test_cases.Offline", "test_cases.NewPages", "test_history.Reproducible")),
     Row("G2.2", "49 次真实提交，只有一边改、两边改得一样时，合并结果逐字节等于那次提交",

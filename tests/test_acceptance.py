@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -154,6 +155,27 @@ class Judging(unittest.TestCase):
                 self.addCleanup(done.tmp.cleanup)
                 done.cases = {(n, v): r for n in names for v, r in ((True, late), (False, early))} | changed
                 self.assertEqual(acceptance.outcomes("rejected", True)(done)[0], state)
+
+    def test_projects_not_fetched_are_named_not_failed(self):
+        """G1.1：拉到的都一致且不少于 3 个就通过，没拉到的列出名字；拉到的有一个不一致就不过。工程用自带的案例代替。"""
+        listing, store = self.root / "projects.json", self.root / "projects"
+        for name in ("a", "b", "c", "d"):
+            shutil.copytree(ROOT / "examples" / "sensor-node" / "base", store / name / "p")
+        def judge(names):
+            listing.write_text(json.dumps([{"name": n, "path": "p"} for n in names]), encoding="utf-8")
+            done = acceptance.Run(False, ["G1.1"])
+            self.addCleanup(done.tmp.cleanup)
+            with mock.patch.object(acceptance, "LISTING", listing), mock.patch.object(acceptance, "PROJECTS", store):
+                return acceptance.roundtrip(done)
+        state, said = judge(["a", "b", "c", "gone"])
+        self.assertEqual(state, PASS)
+        self.assertIn("没拉到 1 个：gone", said)
+        self.assertEqual(judge(["a", "b", "gone"])[0], NOT_RUN)
+        board = next((store / "d" / "p" / "pcb").glob("*.epcb2"))
+        board.write_bytes(board.read_bytes() + b"not a record\n")      # 读不进来，和不一致一样算没过
+        state, said = judge(["a", "b", "c", "d"])
+        self.assertEqual(state, FAIL)
+        self.assertIn("（d）", said)
 
     def test_a_retry_is_not_hidden(self):
         """客户端没有响应、重做一次才成的，表里写出个数，明细里写出是哪个用例的哪一步。"""

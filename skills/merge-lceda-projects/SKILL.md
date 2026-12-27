@@ -62,7 +62,7 @@ description: 几个人或几个 Agent 并行修改同一份嘉立创EDA .eprj3 �
 
 | 值 | 意思 | 接下来 |
 |---|---|---|
-| 0 | 复验通过，已写出 | 看 `confirm` 和 `notes`，到第 6 步 |
+| 0 | 复验通过，已写出 | 看 `confirm`、`notes` 和 `verification.not_verified`，到第 6 步 |
 | 1 | 有冲突，没有写出 | 第 5 步 |
 | 2 | 参数、输入或裁决文件有误 | 按 `status` 里说的改，再调用 |
 | 3 | 复验不通过，没有写出 | 看 `verification.checks` 里 `ok` 为 false 的几项。`conflicts` 不空时先按第 5 步处理；是空的，就回编辑器改其中一份输入 |
@@ -89,7 +89,7 @@ description: 几个人或几个 Agent 并行修改同一份嘉立创EDA .eprj3 �
 
 合并成功的标志是 `exit_code` 为 0，并且 `verification.ok` 为 true。`verification` 是 `null` 说明没有复验，不能当成合并好了。
 
-告诉人：写到了哪里；按裁决处理了哪几处，每处取了什么、放弃了什么、理由；`confirm` 里需要确认的（例如两边各自新建了同名网络）；`notes` 里的提示，例如走线可能有一端悬空；`stale_pours` 不空时，列出的 PCB 铺铜已经过期、还没有重铺，打开以后要重铺（`repoured` 里的已经重铺过，不用管）；复验各项里的 `notes`，例如某个器件的封装在原理图和 PCB 上不一致。
+告诉人：写到了哪里；按裁决处理了哪几处，每处取了什么、放弃了什么、理由；`confirm` 里需要确认的（例如两边各自新建了同名网络）；`notes` 里的提示，例如走线可能有一端悬空；`stale_pours` 不空时，列出的 PCB 铺铜已经过期、还没有重铺，打开以后要重铺（`repoured` 里的已经重铺过，不用管）；复验各项里的 `notes`，例如某个器件的封装在原理图和 PCB 上不一致；`verification.not_verified` 不空时，说明这几份文档编辑器不列出，没有复验到。
 
 ## 交给人决定
 
