@@ -226,6 +226,32 @@ class Judging(unittest.TestCase):
             (self.root / "results" / "codex-case5" / "host.jsonl").unlink()
             self.assertIn("没有记录：Codex 用例 5", acceptance.judge(done)[0]["seen"])
 
+    def test_the_newest_set_of_trials_is_read(self):
+        """results 下按版本命名的子目录是后来整组重跑的，读版本最高的那组；重跑过的用例按最后一次算，并写明。"""
+        done = acceptance.Run(False, ["G8.2"])
+        self.addCleanup(done.tmp.cleanup)
+
+        def put(name, case, passed, version):
+            folder = self.root / "results" / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "host.jsonl").write_text("", encoding="utf-8")
+            record = {"case": case, "passed": passed, "host_exit_code": 0, "calls": [{"reply": f'{{"tool_version": "{version}"}}'}]}
+            (folder / "record.json").write_text(json.dumps(record), encoding="utf-8")
+        for host in ("claude", "codex"):
+            for n in range(1, 8):
+                put(f"{host}-case{n}", n, False, "0.6.0")
+                for version in ("0.9.2", "0.10.0"):
+                    put(f"{version}/{host}-case{n}", n, n != 6, version)
+            put(f"0.10.0/{host}-case6r", "6r", True, "0.10.0")
+        put("0.10.0/codex-case1", 1, False, "0.10.0")
+        put("0.10.0/codex-case1-第2次", 1, True, "0.10.0")
+        (self.root / "results" / "0.10.0" / "说明").mkdir()
+        with mock.patch.object(acceptance, "TRIALS", self.root / "results"):
+            (row,) = acceptance.judge(done)
+        self.assertEqual(row["state"], PASS)
+        self.assertIn("已实测，各 6/7。Claude Code 7 个用例过 6，没过的是用例 6；Codex 7 个用例过 6，没过的是用例 6；工具版本 0.10.0", row["seen"])
+        self.assertIn("（记录在 trials/results/0.10.0）。Codex 用例 1 跑了 2 次，按最后一次算。同一组里另外跑的：Claude Code 用例 6r（0.10.0）过、Codex 用例 6r（0.10.0）过", row["seen"])
+
     def test_a_missing_client_is_not_a_pass(self):
         done = acceptance.Run(True, ["T1", "G4.2"])
         self.addCleanup(done.tmp.cleanup)

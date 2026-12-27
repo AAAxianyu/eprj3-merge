@@ -403,26 +403,42 @@ def drc(run: Run) -> tuple[str, str]:
     return {0: PASS, 1: FAIL if rows else NOT_RUN}.get(said.returncode, NOT_RUN), text
 
 
+def trial_folder() -> Path:
+    """最新的一组实测：results 下按工具版本命名的子目录里版本最高的那个；没有就是 results 本身（最早的那一组）。"""
+    named = [d for d in TRIALS.iterdir() if d.is_dir() and re.fullmatch(r"\d+(\.\d+)+", d.name)] if TRIALS.is_dir() else []
+    return max(named, key=lambda d: tuple(map(int, d.name.split(".")))) if named else TRIALS
+
+
+def attempt(file: Path) -> tuple[str, int]:
+    """同一个用例重跑过的，目录名后面带「-第 N 次」；按次序排，后一次排在后面。"""
+    found = re.search(r"-第(\d+)次$", file.parent.name)
+    return (file.parent.name[:found.start()], int(found.group(1))) if found else (file.parent.name, 1)
+
+
 def trials(run: Run) -> tuple[str, str]:
-    """核对两个宿主的实测记录：同一组 7 个用例都有日志和判定，调用的是同一个工具版本。没过的照实列出，不影响这一条。
-    后来单独重跑的用例（编号后面带字母）另外列出，不拿来替换原来的结果。"""
-    versions, said, lost, scores, again = set(), [], [], [], []
+    """核对两个宿主的实测记录：最新一组里同一组 7 个用例都有日志和判定，调用的是同一个工具版本。没过的照实列出，不影响这一条。
+    编号后面带字母的用例（例如 6r）另外列出，不拿来替换 1 到 7 的结果。同一个用例重跑过的（只有客户端、网络或账号中断才重跑），按最后一次算，并写明。"""
+    folder = trial_folder()
+    versions, said, lost, scores, again, redone = set(), [], [], [], [], []
     for host, title in (("claude", "Claude Code"), ("codex", "Codex")):
-        best = {}
-        for file in sorted(TRIALS.glob(f"{host}-case*/record.json")):
+        best, tries = {}, Counter()
+        for file in sorted(folder.glob(f"{host}-case*/record.json"), key=attempt):
             record = json.loads(file.read_text(encoding="utf-8"))
             if record["calls"] and (file.parent / "host.jsonl").exists():       # 刚启动就中断、没有调用过工具的不算
                 used = set(re.findall(r'"tool_version\W+([\d.]+)', json.dumps(record["calls"], ensure_ascii=False).replace("\\", "")))
                 if record["case"] in range(1, 8):
-                    best[record["case"]] = record
+                    best[record["case"]], tries[record["case"]] = record, tries[record["case"]] + 1
                     versions |= used
                 else:
                     again.append(f"{title} 用例 {record['case']}（{'、'.join(sorted(used))}）{'过' if record['passed'] else '没过'}")
+        redone += [f"{title} 用例 {n} 跑了 {k} 次，按最后一次算" for n, k in sorted(tries.items()) if k > 1]
         lost += [f"{title} 用例 {n}" for n in range(1, 8) if n not in best]
         failed = [f"{n}{'' if best[n]['host_exit_code'] == 0 else '（中途停掉）'}" for n in range(1, 8) if n in best and not best[n]["passed"]]
         scores.append(f"{7 - len(failed)}/7")
         said.append(f"{title} 7 个用例过 {7 - len(failed)}" + (f"，没过的是用例 {'、'.join(failed)}" if failed else ""))
-    text = "；".join(said) + f"；工具版本 {'、'.join(sorted(versions))}（现在是 {__version__}）" + (f"。单独重跑的：{'、'.join(again)}" if again else "")
+    where = "" if folder == TRIALS else f"（记录在 trials/results/{folder.name}）"
+    text = ("；".join(said) + f"；工具版本 {'、'.join(sorted(versions))}（现在是 {__version__}）{where}" + (f"。{'；'.join(redone)}" if redone else "")
+            + (f"。{'单独重跑的' if folder == TRIALS else '同一组里另外跑的'}：{'、'.join(again)}" if again else ""))
     if lost:
         return FAIL, "没有记录：" + "、".join(lost)
     done = f"已实测，各 {scores[0]}" if len(set(scores)) == 1 else f"已实测，Claude Code {scores[0]}、Codex {scores[1]}"

@@ -1,0 +1,92 @@
+{
+ "tool_version": "0.9.2",
+ "status": "已合并到 <工作区>/runs/codex-case1-第2次/work/out，复验通过。",
+ "exit_code": 0,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case1-第2次/work/base",
+  "ours": "<工作区>/runs/codex-case1-第2次/work/ours",
+  "theirs": "<工作区>/runs/codex-case1-第2次/work/theirs",
+  "out": "<工作区>/runs/codex-case1-第2次/work/out",
+  "resolve": null,
+  "ours_as": null,
+  "theirs_as": null,
+  "resolve_template": null
+ },
+ "conflicts": [],
+ "resolve_template": null,
+ "renumber_command": null,
+ "next_command": null,
+ "drawings": [],
+ "verification": {
+  "ok": true,
+  "seconds": 60.6,
+  "retries": [],
+  "checks": [
+   {
+    "name": "格式校验",
+    "ok": true,
+    "summary": "1 个合并过的文件，新增错误 0 条",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "打开时的改写只看新增",
+    "ok": true,
+    "summary": "打开后文件与写出的完全一致",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "逐网络引脚比较",
+    "ok": true,
+    "summary": "核对 36 个引脚，不符 0 处",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "原理图与 PCB 同步",
+    "ok": true,
+    "summary": "新增不一致 0 处",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "原理图与 PCB 封装",
+    "ok": true,
+    "summary": "核对 9 个位号，合并新增的不一致 0 个",
+    "problems": [],
+    "notes": []
+   },
+   {
+    "name": "DRC 只看新增",
+    "ok": true,
+    "summary": "合并后共 0 条违例，新增 0 条",
+    "problems": [],
+    "notes": []
+   }
+  ],
+  "not_verified": []
+ },
+ "resolved": [],
+ "renames": [],
+ "confirm": [],
+ "notes": [
+  "两边都动过铜，已用编辑器重铺：pcb/PCB1.epcb2"
+ ],
+ "part_changes": [],
+ "repoured": [
+  "pcb/PCB1.epcb2"
+ ],
+ "sessions_left_open": [],
+ "stale_pours": [],
+ "changes": {
+  "pcb/PCB1.epcb2": {
+   "ours": 3,
+   "theirs": 3,
+   "both": 0,
+   "字段级合并": 0
+  }
+ },
+ "normalized": {},
+ "swept": {}
+}

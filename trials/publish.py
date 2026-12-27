@@ -33,12 +33,26 @@ def without_private(value):
     return [without_private(v) for v in value] if isinstance(value, list) else value
 
 
+def owners(runs: Path) -> set[str]:
+    """运行目录里各份工程索引的 profile.owner.uuid。编辑器保存旧工程时会把空的补成本机客户端的一个值，它是什么意思不清楚，按本机信息处理。"""
+    found = set()
+    for index in sorted(runs.rglob("*.eprj3")) if runs.is_dir() else ():
+        try:
+            owner = (json.loads(index.read_text(encoding="utf-8")).get("profile") or {}).get("owner")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(owner, dict) and isinstance(owner.get("uuid"), str) and len(owner["uuid"]) >= 16:
+            found.add(owner["uuid"])
+    return found
+
+
 def cleaner(work: Path):
     """长的先换：运行目录、工作区、主目录、用户名。"""
     pairs = [(str(p), name) for p, name in ((work, "<工作区>"), (Path(__file__).resolve().parents[1], "<仓库>"), (Path.home(), "~"))]
     pairs += [("/private" + a, b) for a, b in pairs if not a.startswith("/private")] + [(a.removeprefix("/private"), b) for a, b in pairs if a.startswith("/private/")]
     if who := subprocess.run(["git", "config", "--global", "user.name"], capture_output=True, encoding="utf-8").stdout.strip():
         pairs.append((who, "<提交人>"))
+    pairs += [(owner, "<编辑器写进工程的 owner>") for owner in owners(work / "runs")]
     pairs.sort(key=lambda p: -len(p[0]))
 
     def text(value: str) -> str:

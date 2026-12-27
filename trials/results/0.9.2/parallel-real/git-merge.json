@@ -1,0 +1,10 @@
+{
+ "command": "git merge --no-edit 乙（在分支 甲 上，没有配置合并驱动）",
+ "exit_code": 1,
+ "output": "Auto-merging board/esp32-weather-station.eprj3\nCONFLICT (content): Merge conflict in board/esp32-weather-station.eprj3\nAuto-merging board/pcb/PCB1.epcb2\nCONFLICT (content): Merge conflict in board/pcb/PCB1.epcb2\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+ "conflicted_files": [
+  "board/esp32-weather-station.eprj3",
+  "board/pcb/PCB1.epcb2"
+ ],
+ "verdict": "报冲突，停下"
+}

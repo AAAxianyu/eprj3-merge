@@ -41,7 +41,7 @@ eprj3-merge mcp                  # 装成命令以后；没有装时在仓库目
 
 | 宿主 | 实测到哪一步 | MCP 配置放在 | Skill 放在 |
 |---|---|---|---|
-| Claude Code | 已实测（2.1.355） | 工程仓库根目录的 `.mcp.json` | `.claude/skills/merge-lceda-projects/` |
+| Claude Code | 已实测（2.1.355、2.1.358） | 工程仓库根目录的 `.mcp.json` | `.claude/skills/merge-lceda-projects/` |
 | Codex | 已实测（0.180.0-alpha.5.1） | `~/.codex/config.toml`，或者工程仓库的 `.codex/config.toml`（只对标记为信任的目录生效） | `.agents/skills/merge-lceda-projects/` |
 | Claude Desktop | 只校验了格式，未在该宿主实测 | `claude_desktop_config.json`：macOS 在 `~/Library/Application Support/Claude/`，Windows 在 `%APPDATA%\Claude\`，也可以从应用的设置 → Developer → Edit Config 打开 | 不按目录放：把 `merge-lceda-projects` 整个目录打成 zip，压缩包最外层就是这个目录，在应用里上传 |
 | Cursor | 只校验了格式，未在该宿主实测 | 工程里的 `.cursor/mcp.json`，或者 `~/.cursor/mcp.json` | `.cursor/skills/merge-lceda-projects/`；它也读 `.claude/skills/` 和 `.agents/skills/` |
@@ -126,7 +126,7 @@ tool_timeout_sec = 1800
 | | `-c 'approval_policy="never"'` | 模型申请脱离沙箱时一律拒绝。**不写的话，由宿主的自动审批决定**，实测里 10 次申请都放行了 |
 | | `-c features.plugins=false -c features.apps=false` | 去掉自带的、能操作本机应用和浏览器的工具 |
 
-Codex 加上 `approval_policy="never"` 以后，MCP 工具照常能用；实测时给每个 MCP 服务都写了 `default_tools_approval_mode = "approve"`，不用逐条批准。以上是 Claude Code 2.1.355 和 Codex 0.180.0-alpha.5.1 的行为，换了版本要重新确认。
+Codex 加上 `approval_policy="never"` 以后，MCP 工具照常能用；实测时给每个 MCP 服务都写了 `default_tools_approval_mode = "approve"`，不用逐条批准。以上是 Claude Code 2.1.355 和 Codex 0.180.0-alpha.5.1 的行为；2026-12-27 用 Claude Code 2.1.358 重跑时也是这样：没有列出的 shell 命令被拒绝，Codex 在只读沙箱里直接启动客户端，两次都崩溃，没能打开工程。换了版本要重新确认。
 
 ## Skill
 

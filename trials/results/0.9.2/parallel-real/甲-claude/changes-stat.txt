@@ -1,0 +1,4 @@
+board/esp32-weather-station.eprj3 |  19 +-
+ board/pcb/PCB1.epcb2              | 416 +++++++++++++++++++-------------------
+ board/sch/Schematic1/P1.esch2     |   4 +-
+ 3 files changed, 220 insertions(+), 219 deletions(-)

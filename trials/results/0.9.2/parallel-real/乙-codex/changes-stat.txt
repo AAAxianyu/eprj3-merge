@@ -1,0 +1,3 @@
+board/esp32-weather-station.eprj3 | 15 ++++++++-------
+ board/pcb/PCB1.epcb2              | 28 ++++++++++++++++------------
+ 2 files changed, 24 insertions(+), 19 deletions(-)

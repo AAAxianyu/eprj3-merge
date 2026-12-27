@@ -1,0 +1,17 @@
+{
+ "source": {
+  "name": "esp32-weather-station",
+  "url": "https://github.com/FlipFlopszzz/esp32-weather-station.git",
+  "commit": "8b122f9518d173171b0f599e234f325c8a0abcff",
+  "path": "esp32-weather-station",
+  "license": "MIT"
+ },
+ "drc": {
+  "('Netlist Error', 'Import Changes', (), ('', 'PCB Netlist'), ('', 'Schematic Netlist'))": 1
+ },
+ "ratlines": {},
+ "listed": [
+  "9ae0713cb1a76b85",
+  "b55356acc843df3a"
+ ]
+}

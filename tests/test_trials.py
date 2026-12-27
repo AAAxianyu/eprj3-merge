@@ -536,12 +536,15 @@ class Publishing(unittest.TestCase):
             (note / "host.timed.jsonl").write_text("".join(json.dumps({"time": 1, "line": json.dumps(e)}) + "\n" for e in events) + json.dumps({"time": 2, "line": "someone@corp.com 登录了"}) + "\n", encoding="utf-8")
             (note / "host.jsonl").write_text("不该出现", encoding="utf-8"), (note / "host.stderr.txt").write_text("", encoding="utf-8")
             (note / "record.json").write_text(json.dumps({"calls": [{"result": result}], "command": [home + "/bin/claude", "mcp_servers.my-own.enabled=false", "mcp_servers.eprj3-merge.required=true"],
-                                                          "note": "/private/tmp/lceda-check.Ab1/x"}), encoding="utf-8")
+                                                          "note": "/private/tmp/lceda-check.Ab1/x", "diff": '+      "uuid": "0123456789abcdef0123456789abcdef"'}), encoding="utf-8")
+            (work / "runs" / "x" / "p").mkdir(parents=True)
+            (work / "runs" / "x" / "p" / "p.eprj3").write_text(json.dumps({"profile": {"owner": {"uuid": "0123456789abcdef0123456789abcdef"}}}), encoding="utf-8")
             publish.main(work / "records", work / "out")
             files = {p.name: p.read_text(encoding="utf-8") for p in (work / "out").rglob("*") if p.is_file()}
         self.assertEqual(sorted(files), ["host.jsonl", "record.json"])
         everything = "".join(files.values())
-        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade", "my-own", "/private/tmp/lceda"):
+        self.assertIn("<编辑器写进工程的 owner>", files["record.json"])
+        for secret in (home, str(work), "S-1", "秘密", "corp.com", "memory_paths", "不该出现", "-tmp-w-runs", "Upgrade", "my-own", "/private/tmp/lceda", "0123456789abcdef"):
             self.assertNotIn(secret, everything)
         self.assertEqual(json.loads(files["record.json"])["calls"], [{"result": {"uuid": "u1", "copy": f"<工作区>{os.sep}{Path('runs/x/ours')}"}}])
         self.assertIn('"input": {"uuid": "u1", "at": "~/a b"}', files["host.jsonl"])
