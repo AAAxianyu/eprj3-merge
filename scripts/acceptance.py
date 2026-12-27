@@ -419,19 +419,26 @@ def trials(run: Run) -> tuple[str, str]:
     """核对两个宿主的实测记录：最新一组里同一组 7 个用例都有日志和判定，调用的是同一个工具版本。没过的照实列出，不影响这一条。
     编号后面带字母的用例（例如 6r）另外列出，不拿来替换 1 到 7 的结果。同一个用例重跑过的（只有客户端、网络或账号中断才重跑），按最后一次算，并写明。"""
     folder = trial_folder()
-    versions, said, lost, scores, again, redone = set(), [], [], [], [], []
+    versions, said, lost, scores, again, redone, why = set(), [], [], [], [], [], []
     for host, title in (("claude", "Claude Code"), ("codex", "Codex")):
-        best, tries = {}, Counter()
+        best, tries = {}, {}
         for file in sorted(folder.glob(f"{host}-case*/record.json"), key=attempt):
             record = json.loads(file.read_text(encoding="utf-8"))
             if record["calls"] and (file.parent / "host.jsonl").exists():       # 刚启动就中断、没有调用过工具的不算
                 used = set(re.findall(r'"tool_version\W+([\d.]+)', json.dumps(record["calls"], ensure_ascii=False).replace("\\", "")))
                 if record["case"] in range(1, 8):
-                    best[record["case"]], tries[record["case"]] = record, tries[record["case"]] + 1
+                    best[record["case"]] = record
+                    tries.setdefault(record["case"], []).append(file.parent)
                     versions |= used
                 else:
                     again.append(f"{title} 用例 {record['case']}（{'、'.join(sorted(used))}）{'过' if record['passed'] else '没过'}")
-        redone += [f"{title} 用例 {n} 跑了 {k} 次，按最后一次算" for n, k in sorted(tries.items()) if k > 1]
+        for n, runs in sorted(tries.items()):
+            if len(runs) > 1:      # 前几次为什么没做成，写在那次目录的 说明.md 标题里（「# 这一次没过的原因：……」）
+                notes = [(r / "说明.md").read_text(encoding="utf-8").partition("\n")[0] if (r / "说明.md").exists() else "" for r in runs[:-1]]
+                reasons = sorted({re.sub(r"^#.*?原因：", "", line).strip().rstrip("。") or "没有写明的原因" for line in notes})
+                first = "第一次" if len(runs) == 2 else f"前 {len(runs) - 1} 次"
+                why.append(f"{title} 用例 {n} {first}因{'、'.join(reasons)}没做成，按跑前写定的规矩重跑")
+                redone.append(f"{title} 用例 {n} 跑了 {len(runs)} 次，按最后一次算，前面的说明见 {'、'.join(r.name + '/说明.md' for r in runs[:-1])}")
         lost += [f"{title} 用例 {n}" for n in range(1, 8) if n not in best]
         failed = [f"{n}{'' if best[n]['host_exit_code'] == 0 else '（中途停掉）'}" for n in range(1, 8) if n in best and not best[n]["passed"]]
         scores.append(f"{7 - len(failed)}/7")
@@ -442,6 +449,7 @@ def trials(run: Run) -> tuple[str, str]:
     if lost:
         return FAIL, "没有记录：" + "、".join(lost)
     done = f"已实测，各 {scores[0]}" if len(set(scores)) == 1 else f"已实测，Claude Code {scores[0]}、Codex {scores[1]}"
+    done += f"（{'；'.join(why)}）" if why else ""      # 重跑过的紧跟在几比几后面写明，不能只写几比几
     return (PASS if len(versions) == 1 else FAIL), f"{done}。{text}"
 
 

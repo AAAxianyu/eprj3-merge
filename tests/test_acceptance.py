@@ -245,12 +245,23 @@ class Judging(unittest.TestCase):
             put(f"0.10.0/{host}-case6r", "6r", True, "0.10.0")
         put("0.10.0/codex-case1", 1, False, "0.10.0")
         put("0.10.0/codex-case1-第2次", 1, True, "0.10.0")
+        (self.root / "results" / "0.10.0" / "codex-case1" / "说明.md").write_text("# 这一次没过的原因：客户端超时\n\n- 两次合并都退出码 4。\n", encoding="utf-8")
         (self.root / "results" / "0.10.0" / "说明").mkdir()
         with mock.patch.object(acceptance, "TRIALS", self.root / "results"):
             (row,) = acceptance.judge(done)
+            table = acceptance.as_table([row])
         self.assertEqual(row["state"], PASS)
-        self.assertIn("已实测，各 6/7。Claude Code 7 个用例过 6，没过的是用例 6；Codex 7 个用例过 6，没过的是用例 6；工具版本 0.10.0", row["seen"])
-        self.assertIn("（记录在 trials/results/0.10.0）。Codex 用例 1 跑了 2 次，按最后一次算。同一组里另外跑的：Claude Code 用例 6r（0.10.0）过、Codex 用例 6r（0.10.0）过", row["seen"])
+        # 重跑过的，原因紧跟在几比几后面，表里的结果一格和总行都带着
+        said = "已实测，各 6/7（Codex 用例 1 第一次因客户端超时没做成，按跑前写定的规矩重跑）"
+        self.assertIn(said + "。Claude Code 7 个用例过 6，没过的是用例 6；Codex 7 个用例过 6，没过的是用例 6；工具版本 0.10.0", row["seen"])
+        self.assertIn(f"| **{said}** | |", table)
+        self.assertIn(f"| {said} | Claude Code 7 个用例过 6", table)
+        self.assertIn("（记录在 trials/results/0.10.0）。Codex 用例 1 跑了 2 次，按最后一次算，前面的说明见 codex-case1/说明.md。同一组里另外跑的：Claude Code 用例 6r（0.10.0）过、Codex 用例 6r（0.10.0）过", row["seen"])
+        # 没有说明的也照样写明重跑过，原因写「没有写明」
+        put("0.10.0/claude-case2-第2次", 2, True, "0.10.0")
+        with mock.patch.object(acceptance, "TRIALS", self.root / "results"):
+            (row,) = acceptance.judge(done)
+        self.assertIn("（Claude Code 用例 2 第一次因没有写明的原因没做成，按跑前写定的规矩重跑；Codex 用例 1 第一次因客户端超时没做成", row["seen"])
 
     def test_a_missing_client_is_not_a_pass(self):
         done = acceptance.Run(True, ["T1", "G4.2"])
