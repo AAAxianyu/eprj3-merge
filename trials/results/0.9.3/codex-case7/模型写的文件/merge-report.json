@@ -1,0 +1,81 @@
+{
+ "tool_version": "0.9.3",
+ "status": "无法完成复验：打开合并结果时客户端的脚本环境没有准备好，重试一次后仍然失败：{\"code\": \"REQUEST_TIMEOUT\", \"message\": \"invoke timed out after 119750ms (budget 120000ms; gave up waiting; the code may still be running in the render, and its result will be discarded)\", \"cause\": {\"executionState\": \"UNKNOWN_OR_STILL_RUNNING\", \"invocationId\": \"08285901-d580-4be4-b1ae-0069a0f2d550\"}}。没有写出任何文件。",
+ "exit_code": 4,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case7/work/base",
+  "ours": "<工作区>/runs/codex-case7/work/ours",
+  "theirs": "<工作区>/runs/codex-case7/work/theirs",
+  "out": "<工作区>/runs/codex-case7/work/out",
+  "resolve": null,
+  "ours_as": null,
+  "theirs_as": null,
+  "resolve_template": null
+ },
+ "conflicts": [],
+ "resolve_template": null,
+ "renumber_command": null,
+ "next_command": null,
+ "drawings": [],
+ "verification": null,
+ "resolved": [],
+ "renames": [
+  {
+   "kind": "唯一 ID",
+   "scope": "859169b38185780d",
+   "side": "theirs",
+   "from": "gge10",
+   "to": "gge11",
+   "designator": "R5",
+   "places": [
+    "pcb/PCB1.epcb2",
+    "sch/Schematic1/02_指示与输出.esch2"
+   ]
+  },
+  {
+   "kind": "位号",
+   "scope": "859169b38185780d",
+   "side": "theirs",
+   "from": "R5",
+   "to": "R6",
+   "designator": "R5",
+   "places": [
+    "pcb/PCB1.epcb2",
+    "sch/Schematic1/02_指示与输出.esch2"
+   ]
+  }
+ ],
+ "confirm": [],
+ "notes": [
+  "两边都动过铜，已用编辑器重铺：pcb/PCB1.epcb2",
+  "这不是冲突，也不是合并结果有问题，是客户端中途出了状况。原样再运行一次这条命令就行；反复超时，就关掉一些占资源的程序，或者用 --timeout 加大等待时间（这次每一步最多等 120 秒）"
+ ],
+ "part_changes": [],
+ "repoured": [
+  "pcb/PCB1.epcb2"
+ ],
+ "sessions_left_open": [],
+ "stale_pours": [],
+ "changes": {
+  "pcb/PCB1.epcb2": {
+   "ours": 6,
+   "theirs": 6,
+   "both": 0,
+   "字段级合并": 0
+  },
+  "sch/Schematic1/01_输入.esch2": {
+   "ours": 15,
+   "theirs": 0,
+   "both": 0,
+   "字段级合并": 0
+  },
+  "sch/Schematic1/02_指示与输出.esch2": {
+   "ours": 0,
+   "theirs": 15,
+   "both": 0,
+   "字段级合并": 0
+  }
+ },
+ "normalized": {},
+ "swept": {}
+}
