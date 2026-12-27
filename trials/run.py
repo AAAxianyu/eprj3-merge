@@ -29,7 +29,7 @@ TASKS = json.loads((HERE / "tasks" / "cases.json").read_text(encoding="utf-8"))
 
 def frozen() -> dict[str, str]:
     """跑之前要定下来、之后不能改的文件。"""
-    files = [HERE / n for n in ("gate.py", "hosts.py", "judge.py", "run.py", "parallel.py")] + sorted((HERE / "tasks").iterdir())
+    files = [HERE / n for n in ("gate.py", "hosts.py", "judge.py", "run.py", "parallel.py", "parallel_real.py")] + sorted((HERE / "tasks").iterdir())
     files += [ROOT / "examples" / "cases.py", *sorted((ROOT / "skills").rglob("*.md")), *sorted((ROOT / "eprj3_merge").glob("*.py"))]
     return {f.relative_to(ROOT).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in files if f.exists()}
 

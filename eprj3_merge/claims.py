@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Callable
 
-from .merge import MAIN_DOCS, OURS, STAMP_FIELDS, THEIRS, VIEW_FIELDS, VIEW_TYPES, Conflict, attributes, change, close, label, owner_id, plain
+from .merge import FILLED_EMPTY, MAIN_DOCS, OURS, OWNER, STAMP_FIELDS, THEIRS, VIEW_FIELDS, VIEW_TYPES, Conflict, attributes, change, close, label, owner_id, plain
 from .project import Project
 from .records import Document, FormatError, Record, dumps, text_of
 from .semantics import LIBRARY_KEYS, Part, pads, parts, pins
@@ -457,6 +457,8 @@ def _project_settings(base: View, side: View) -> tuple[list[Touched], dict[tuple
             return
         if path[:1] == ("profile",) and (a is None or b is None) and len(path) == 3:
             return              # 图页、PCB 的条目跟着文件增减
+        if path[:2] == OWNER and not a or path in FILLED_EMPTY and not a and not b:
+            return              # 编辑器保存旧工程时补的
         doc = next((k for k in {**base.docs, **side.docs} if k[1] in path), None)
         if doc:
             titles[doc] += (("index", path),)

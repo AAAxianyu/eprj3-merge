@@ -134,6 +134,23 @@ class Divisions(unittest.TestCase):
                 e.set(PCB, poured, pourFill=[])
         self.assertEqual(found("甲", edit(quiet), BY_AREA), [])
 
+    def test_what_the_editor_fills_into_an_old_index_is_not_a_violation(self):
+        """编辑器保存旧版客户端的工程时，会补上 owner、两张空表，有时把空的 owner.uuid 补成自己的值；原来有值的被改了仍然算。"""
+        def index(project, **profile):
+            data = json.loads(json.dumps(project.index.data))
+            for key, value in profile.items():
+                data["profile"].pop(key, None) if value is None else data["profile"].__setitem__(key, value)
+            project.index = project.index.with_data(data)
+            return project
+        filled = {"simSchematics": {}, "simulations": {}}
+        for old, new in ((None, ""), ("", "99a5"), (None, "99a5")):
+            base = index(cases.Edit("base").project, owner=old if old is None else {"uuid": old}, simSchematics=None, simulations=None)
+            self.assertEqual(found("甲", index(edit(), owner={"uuid": new}, **filled), BY_AREA, base), [])
+        base = index(cases.Edit("base").project, owner={"uuid": "99a5"})
+        self.assertEqual(names(found("甲", index(edit(), owner={"uuid": "别人"}), BY_AREA, base)), ["工程索引 profile.owner.uuid"])
+        base = index(cases.Edit("base").project, simSchematics=None, simulations=None)
+        self.assertEqual(names(found("甲", index(edit(), simulations={"s1": {"title": "仿真"}}), BY_AREA, base)), ["工程索引 profile.simulations"])
+
     def test_a_value_changed_and_changed_back(self):
         """编辑器改到一条属性时会去掉空的 groupId、补上 strikeout，值改回去就不算改过；值不一样仍然算。"""
         def back(value):

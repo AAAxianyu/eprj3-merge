@@ -355,6 +355,19 @@ class IndexAndFiles(unittest.TestCase):
         c, = merge_projects(make(), make(title="电源"), make(title="MCU")).conflicts
         self.assertEqual((c.kind, c.ours, c.theirs), ("field", "电源", "MCU"))
 
+    def test_owners_filled_in_by_two_editors(self):
+        """起点的 owner 没有或者是空的，两边的编辑器各补了一个：不是设计改动，不报冲突，取我方。起点有值时两边改得不一样仍然报。"""
+        def make(uuid):
+            data = self.index()
+            if uuid is not None:
+                data["profile"]["owner"] = {"uuid": uuid}
+            return pcb(track(), index=data)
+        for base in (None, ""):
+            r = merge_projects(make(base), make("A"), make("B"))
+            self.assertEqual((r.conflicts, r.project.index.data["profile"]["owner"]), ([], {"uuid": "A"}))
+        c, = merge_projects(make("X"), make("A"), make("B")).conflicts
+        self.assertEqual((c.kind, c.ours, c.theirs), ("field", "A", "B"))
+
     def test_other_files_are_taken_whole(self):
         make = lambda data: pcb(track(), others={"logo.png": data})
         r = merge_projects(make(b"1"), make(b"1"), make(b"2"))

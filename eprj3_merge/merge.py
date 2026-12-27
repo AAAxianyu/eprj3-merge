@@ -46,6 +46,10 @@ RULE_RANGES = [
 VIEW_FIELDS = {"zIndex"}
 VIEW_TYPES = {"ACTIVE_LAYER", "PREFERENCE", "PRIMITIVE"}
 STAMP_FIELDS = {"client", "version", "updateTime", "updated_at", "modifier_uuid", "ticket", "g_ticket"}
+# 编辑器保存旧版客户端生成的工程时补进索引的项：没有 owner 就补上，owner.uuid 是空的有时会补成当前客户端的值，
+# 不同工程里能看到不同的值；另外两项补的是空表。原来有值的不会改。它们不是用户的改动，证据见 docs/format-notes.md
+OWNER = ("profile", "owner")
+FILLED_EMPTY = {("profile", "simSchematics"), ("profile", "simulations")}
 # 编辑器改到一条记录时会去掉或补上的空字段：写着这个值和没有这个字段是一个意思。
 # 只列实测见过的，按记录类型分开，证据见 docs/format-notes.md
 EMPTY_FIELDS = {
@@ -446,6 +450,10 @@ class Merger:
                 continue
             if isinstance(o, dict) and isinstance(t, dict):
                 out[key] = self._merge_tree(path + (key,), b, o, t)
+                continue
+            # 起点没有 owner，两边的编辑器各补了一个：不是设计改动，取我方
+            if path == OWNER and b in (MISSING, None, "") and o and t and isinstance(o, str) and isinstance(t, str):
+                out[key] = o
                 continue
             # 一边删掉条目、另一边只刷新了时间戳：按没有改动处理
             if isinstance(b, dict):

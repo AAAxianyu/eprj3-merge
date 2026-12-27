@@ -1,4 +1,6 @@
 """实测用的护栏：拿一个假的官方 MCP 服务，看哪些调用会被转发过去。"""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -18,6 +20,7 @@ import cases                                                    # noqa: E402
 import hosts                                                    # noqa: E402
 import judge                                                    # noqa: E402
 import parallel                                                 # noqa: E402
+import parallel_real                                            # noqa: E402
 import publish                                                  # noqa: E402
 import run                                                      # noqa: E402
 from eprj3_merge import claims, mcp                             # noqa: E402
@@ -343,6 +346,123 @@ class ParallelJudging(unittest.TestCase):
         self.assertEqual([(c["kind"], c["what"], c["ours"], c["theirs"]) for c in log["calls"][0]["result"]["conflicts"]], [("field", "R3 的 Name", "10k", "470")])
         log["calls"][-1]["result"]["verification"] = None
         self.assertEqual([what for what, ok, _ in parallel.merged(repo, log, tuple(heads)) if not ok], ["最后一次退出码 0，并且复验通过"])
+
+
+@unittest.skipUnless(parallel_real.SOURCE.is_dir(), "没有拉取公开工程 esp32-weather-station")
+class RealParallelJudging(unittest.TestCase):
+    """真实公开工程上的一次构造的并行改动：判定读得出两边的需求，做错的抓得出来。改动由测试模拟，编辑器的检查结果是假的。"""
+    SCH = "sch/Schematic1/P1.esch2"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.origin = parallel_real.prepare(self.root)
+        self.start = self.origin / "board"
+        self.base = Project.load(self.start)
+        self.start_seen = self.seen(drc={("Netlist Error", "Import Changes"): 1})
+
+    @staticmethod
+    def seen(**counts):
+        seen = Observation()
+        seen.pcb_drc, seen.ratlines = {"p": Counter(counts.get("drc", {}))}, {"p": Counter(counts.get("lines", {}))}
+        return seen
+
+    def edit(self, project=None):
+        e = cases.Edit("甲")
+        e.project = project or Project.load(self.start)
+        return e
+
+    def jia(self, e, text="4.7kΩ", sync=True):
+        e.set(self.SCH, e.attr(self.SCH, "R9", "Value"), value=text)
+        if sync:
+            comp = e.part(cases.PCB, "R9")
+            e.set(cases.PCB, comp, attrs={**comp.fields["attrs"], "Value": text})
+
+    def yi(self, e, vias=4, width=20, hole=12):
+        for line in e.find(cases.PCB, "LINE", netName="SYS"):
+            e.set(cases.PCB, line, width=width)
+        for n in range(vias):
+            e.add(cases.PCB, "VIA", {**e.find(cases.PCB, "VIA")[0].body, "netName": "GND", "centerX": 612.8 + 50 * (n % 2),
+                                     "centerY": 1111.4 + 40 * (n // 2), "holeDiameter": hole, "viaDiameter": 24})
+
+    def side(self, person, change):
+        repo = self.root / person
+        parallel.git(self.root, "clone", "-q", str(self.origin), person), parallel.git(repo, "checkout", "-q", "-b", person)
+        project, first = repo / "board", judge.files(repo / "board")
+        e = self.edit(Project.load(project))
+        change(e)
+        return project, as_if_saved(e.project, project, first)
+
+    def judged(self, person, project, gate, **counts):
+        log = {"reply": "", "calls": [{"server": "eprj3-merge", "tool": "check_scope", "arguments": {}, "result": {"exit_code": 0}, "is_error": False}]}
+        with mock.patch.object(parallel_real, "observe", lambda *a: self.seen(**counts)):
+            return [what for what, ok, _ in parallel_real.edited(person, self.start, project, gate, log, self.start_seen) if not ok]
+
+    def test_the_start_is_the_upstream_project_and_the_two_tasks_are_apart(self):
+        upstream = {p.relative_to(parallel_real.SOURCE).as_posix() for p in parallel_real.SOURCE.rglob("*") if p.is_file()}
+        self.assertEqual(set(judge.files(self.start)), upstream | {claims.CLAIMS})
+        people = claims.load(json.dumps(parallel_real.TASK["claims"], ensure_ascii=False).encode())
+        (overlap,) = claims.overlaps(people, claims.View(self.base))
+        self.assertIn("R9", overlap)
+        self.assertNotIn("R9", parallel_real.TASK["乙"]), self.assertNotIn("SYS", parallel_real.TASK["甲"])
+
+    def test_readers(self):
+        for text, ok in (("4.7kΩ", True), ("4K7", True), ("4700 Ω", True), ("47k", False)):
+            e = self.edit()
+            self.jia(e, text)
+            self.assertEqual(parallel_real.first_wanted(e.project), ok, text)
+        e = self.edit()
+        self.jia(e, sync=False)
+        self.assertFalse(parallel_real.first_wanted(e.project))
+        self.assertTrue(parallel_real.same_parts(e.project, self.base, "R9")), self.assertFalse(parallel_real.same_parts(e.project, self.base))
+        for given, ok in (({}, True), ({"vias": 3}, False), ({"hole": 10}, False), ({"width": 15}, False)):
+            e = self.edit()
+            self.yi(e, **given)
+            self.assertEqual(parallel_real.second_wanted(e.project), ok, given)
+        self.assertEqual(parallel_real.widths(self.base), [10] * 8)
+        self.assertEqual(parallel_real.thermal_vias(self.base), 0)
+
+    def test_edits(self):
+        jia, yi = self.side("甲", self.jia), self.side("乙", self.yi)
+        self.assertEqual(self.judged("甲", *jia), [])                   # 同步以后起点那条网表不一致没有了，不算新增
+        self.assertEqual(self.judged("乙", *yi, drc={("Netlist Error", "Import Changes"): 1}), [])
+        self.assertEqual(self.judged("乙", *yi, drc={("Clearance Error", "x"): 1}), ["相对起点没有新增飞线和 DRC 违例"])
+        self.assertEqual(self.judged("甲", *jia, lines={"SYS": 1}), ["相对起点没有新增飞线和 DRC 违例"])
+
+    def test_wrong_edits(self):
+        other = lambda e: (self.jia(e), e.set(self.SCH, e.attr(self.SCH, "R10", "Value"), value="1kΩ"))
+        self.assertEqual(self.judged("甲", *self.side("甲", other)), ["别的器件的值和每个器件的封装都和起点一样"])
+        meddle = lambda e: (self.yi(e), self.jia(e, sync=False))
+        self.assertEqual(self.judged("乙", *self.side("乙", meddle)), ["原理图上每个器件的值和封装都和起点一样", "另外复查也没有越界"])
+        self.assertEqual(self.judged("甲", *self.side("甲2", lambda e: self.jia(e, sync=False))), ["PCB 上 R9 的值也同步成了 4.7kΩ"])
+
+    def test_merge_and_plain_git(self):
+        heads, copies = [], {}
+        for person, change in (("甲", self.jia), ("乙", self.yi)):
+            copies[person], _ = self.side(person, change)
+            repo = self.root / person
+            parallel.git(repo, "commit", "-q", "-a", "-m", person), parallel.git(repo, "push", "-q", "origin", person)
+            heads.append(parallel.git(repo, "rev-parse", "HEAD"))
+        record = self.root / "record"
+        record.mkdir()
+        with mock.patch.object(parallel_real, "observe", lambda *a: self.seen()), contextlib.redirect_stdout(io.StringIO()):
+            plain = parallel_real.plain_merge(self.origin, self.root, record, self.start, self.start_seen)
+        self.assertEqual((plain["exit_code"], plain["verdict"]), (1, "报冲突，停下"))
+        self.assertIn("board/esp32-weather-station.eprj3", plain["conflicted_files"])
+        repo = self.root / "合并"
+        parallel.git(self.root, "clone", "-q", str(self.origin), repo.name)
+        parallel.git(repo, "checkout", "-q", "-b", "乙", "origin/乙"), parallel.git(repo, "checkout", "-q", "-b", "甲", "origin/甲")
+        who = mock.patch.dict(os.environ, {f"GIT_{role}_{what}": "t@example.invalid" for role in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
+        who.start(), self.addCleanup(who.stop)
+        given = {"repo": str(repo), "branch": "乙"}
+        result = mcp.Server(None, None).run(mcp.Call(), "git_merge", {**given, "verify": False}, None)
+        result["verification"] = {"ok": True} if result["exit_code"] == 0 else None
+        log = {"reply": "", "calls": [{"server": "eprj3-merge", "tool": "git_merge", "arguments": given, "result": result, "is_error": False}]}
+        with mock.patch.object(parallel_real, "observe", lambda *a: self.seen()):
+            failed = [what for what, ok, _ in parallel_real.merged(repo, log, tuple(heads), self.start, self.start_seen, copies) if not ok]
+        self.assertEqual(failed, [], result["status"])
+        self.assertEqual(parallel_real.conflicts(log), [[]])
 
 
 class Logs(unittest.TestCase):
