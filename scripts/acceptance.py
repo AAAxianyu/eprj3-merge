@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """一键验收：照 docs/acceptance.md 逐条检查，打印一张表。
 
-    python3 scripts/fetch_projects.py --history     先拉取公开工程和提交历史，约 100 MB
+    python3 scripts/fetch_projects.py --history     先拉取公开工程和提交历史，约 340 MB
     python3 scripts/acceptance.py                   离线档，不需要客户端，几分钟
     python3 scripts/acceptance.py --full            完整档，再加上要客户端的，第一次要一个多小时
     python3 scripts/acceptance.py --only G3         只查这个目标，可以重复

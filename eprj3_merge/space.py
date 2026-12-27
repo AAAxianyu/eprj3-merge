@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from .merge import OURS, SIDES, THEIRS, Conflict, Result, label
 from .project import Project
 from .records import Record
-from .shapes import arc_points
+from .shapes import arc_geometry, arc_points
 
 COPPER = {"TOP", "BOTTOM", "SIGNAL", "PLANE"}
 LAYER_NAMES = {1: "顶层", 2: "底层"}
@@ -21,9 +21,10 @@ TOUCH = 1e-6        # 刚好挨着也算碰到，DRC 对这种情况报的间距
 @dataclass
 class Copper:
     rec: Record
-    points: list[tuple]         # 中心线的顶点；过孔只有一个点
+    points: list[tuple]         # 中心线的顶点；过孔只有一个点；圆弧是折成的折线，画图用
     radius: dict[int, float]    # 层 -> 半宽或半径
     box: tuple                  # (xmin, ymin, xmax, ymax)
+    arc: tuple | None = None    # 圆弧的 (圆心 x, 圆心 y, 半径, 起点方向的角, 圆心角)；碰没碰到按它精确算
 
 
 def copper(rec: Record | None, layers: set[int]) -> Copper | None:
@@ -32,18 +33,20 @@ def copper(rec: Record | None, layers: set[int]) -> Copper | None:
     try:
         if rec and rec.type in ("LINE", "ARC") and f.get("layerId") in layers:
             ends = [float(f[k]) for k in ("startX", "startY", "endX", "endY")]
-            points = arc_points(*ends, float(f["angle"])) if rec.type == "ARC" else [tuple(ends[:2]), tuple(ends[2:])]
+            arc = arc_geometry(*ends, float(f["angle"])) if rec.type == "ARC" else None
+            points = arc_points(*ends, float(f["angle"])) if arc else [tuple(ends[:2]), tuple(ends[2:])]
             radius = {f["layerId"]: float(f["width"]) / 2}
         elif rec and rec.type == "VIA" and f.get("viaType") != "BLIND":     # 盲埋孔的起止层由规则决定，留给 DRC
-            points = [(float(f["centerX"]), float(f["centerY"]))]
+            points, arc = [(float(f["centerX"]), float(f["centerY"]))], None
             hidden = f.get("unusedInnerLayers") or ()
             radius = {n: float(f["holeDiameter" if n in hidden else "viaDiameter"]) / 2 for n in layers}
         else:
             return None
     except (KeyError, TypeError, ValueError):
         return None
-    xs, ys, wide = [p[0] for p in points], [p[1] for p in points], max(radius.values(), default=0)
-    return Copper(rec, points, radius, (min(xs) - wide, min(ys) - wide, max(xs) + wide, max(ys) + wide))
+    extremes = [_on_circle(arc, k * math.pi / 2) for k in range(4) if _within(arc, k * math.pi / 2)] if arc else []
+    xs, ys, wide = [p[0] for p in points + extremes], [p[1] for p in points + extremes], max(radius.values(), default=0)
+    return Copper(rec, points, radius, (min(xs) - wide, min(ys) - wide, max(xs) + wide, max(ys) + wide), arc)
 
 
 def _foot(p: tuple, a: tuple, b: tuple) -> tuple:
@@ -68,13 +71,104 @@ def _closest(a: tuple, b: tuple, c: tuple, d: tuple) -> tuple[float, tuple, tupl
     return min(((math.dist(p, q), p, q) for p, q in pairs), key=lambda x: x[0])
 
 
+def _within(arc: tuple, angle: float) -> bool:
+    """这个方向在不在圆弧上。"""
+    _, _, _, start, sweep = arc
+    turn = ((angle - start) if sweep > 0 else (start - angle)) % math.tau
+    return turn <= abs(sweep) + 1e-12 or turn >= math.tau - 1e-12
+
+
+def _on_circle(arc: tuple, angle: float) -> tuple:
+    return arc[0] + arc[2] * math.cos(angle), arc[1] + arc[2] * math.sin(angle)
+
+
+def _along(arc: tuple, p: tuple) -> float:
+    """圆弧上的点离起点转过的角，用来按圆弧的走向挑交点。"""
+    turn = math.atan2(p[1] - arc[1], p[0] - arc[0]) - arc[3]
+    return (turn if arc[4] > 0 else -turn) % math.tau
+
+
+def _point_arc(p: tuple, arc: tuple, ends: tuple) -> tuple[float, tuple]:
+    """点到圆弧的 (距离, 圆弧上最近的点)。"""
+    best = min(((math.dist(p, e), e) for e in ends), key=lambda x: x[0])
+    d = math.dist(p, arc[:2])
+    if d and _within(arc, math.atan2(p[1] - arc[1], p[0] - arc[0])):
+        q = (arc[0] + arc[2] * (p[0] - arc[0]) / d, arc[1] + arc[2] * (p[1] - arc[1]) / d)
+        best = min(best, (abs(d - arc[2]), q), key=lambda x: x[0])
+    return best
+
+
+def _segment_arc(a: tuple, b: tuple, arc: tuple, ends: tuple) -> tuple[float, tuple, tuple]:
+    """线段 ab 到圆弧的 (距离, 线段上的点, 圆弧上的点)。最近处只可能是交点、四个端点，
+    或者圆心到线段的垂足（线段在圆外时）；逐个算，取最近的。"""
+    (cx, cy, r, *_), (ux, uy) = arc, (b[0] - a[0], b[1] - a[1])
+    size, fx, fy = ux * ux + uy * uy, a[0] - cx, a[1] - cy
+    if size:
+        half, rest = fx * ux + fy * uy, fx * fx + fy * fy - r * r
+        disc = half * half - size * rest
+        if disc >= 0:
+            meet = [(a[0] + t * ux, a[1] + t * uy) for t in ((-half - math.sqrt(disc)) / size, (-half + math.sqrt(disc)) / size) if 0 <= t <= 1]
+            meet = [m for m in meet if _within(arc, math.atan2(m[1] - cy, m[0] - cx))]
+            if meet:
+                first = min(meet, key=lambda m: _along(arc, m))
+                return 0.0, first, first
+    found = [(g, p, q) for p in (a, b) for g, q in [_point_arc(p, arc, ends)]]
+    found += [(math.dist(e, f), f, e) for e in ends for f in [_foot(e, a, b)]]
+    foot = _foot(arc[:2], a, b)
+    d = math.dist(foot, arc[:2])
+    if d > r and _within(arc, math.atan2(foot[1] - cy, foot[0] - cx)):
+        found.append((d - r, foot, (cx + r * (foot[0] - cx) / d, cy + r * (foot[1] - cy) / d)))
+    return min(found, key=lambda x: x[0])
+
+
+def _arc_arc(one: tuple, ends1: tuple, two: tuple, ends2: tuple) -> tuple[float, tuple, tuple]:
+    """两段圆弧的 (距离, 第一段上的点, 第二段上的点)。最近处只可能是交点、四个端点，
+    或者两个圆心连线上的点；逐个算，取最近的。"""
+    (x1, y1, r1, *_), (x2, y2, r2, *_) = one, two
+    d = math.dist((x1, y1), (x2, y2))
+    if d and abs(r1 - r2) <= d <= r1 + r2:
+        along = (d * d + r1 * r1 - r2 * r2) / (2 * d)
+        h = math.sqrt(max(0.0, r1 * r1 - along * along))
+        mx, my = x1 + along * (x2 - x1) / d, y1 + along * (y2 - y1) / d
+        meet = [(mx + k * h * (y2 - y1) / d, my - k * h * (x2 - x1) / d) for k in (1, -1)]
+        meet = [m for m in meet if _within(one, math.atan2(m[1] - y1, m[0] - x1)) and _within(two, math.atan2(m[1] - y2, m[0] - x2))]
+        if meet:
+            first = min(meet, key=lambda m: _along(one, m))
+            return 0.0, first, first
+    found = [(g, e, q) for e in ends1 for g, q in [_point_arc(e, two, ends2)]]
+    found += [(g, p, e) for e in ends2 for g, p in [_point_arc(e, one, ends1)]]
+    if d:
+        ux, uy = (x2 - x1) / d, (y2 - y1) / d
+        found += [(math.dist(p, q), p, q) for s in (1, -1) for p in [(x1 + s * r1 * ux, y1 + s * r1 * uy)]
+                  if _within(one, math.atan2(s * uy, s * ux)) for t in (1, -1) for q in [(x2 + t * r2 * ux, y2 + t * r2 * uy)]
+                  if _within(two, math.atan2(t * uy, t * ux))]
+    return min(found, key=lambda x: x[0])
+
+
+def _gap(a: Copper, b: Copper) -> tuple[float, tuple, tuple]:
+    """两条中心线（过孔是一个点）的 (距离, a 上的点, b 上的点)。圆弧按真实的圆算，不用折线。"""
+    if b.arc and not a.arc:
+        gap, q, p = _gap(b, a)
+        return gap, p, q
+    if a.arc:
+        ends = (a.points[0], a.points[-1])
+        if b.arc:
+            return _arc_arc(a.arc, ends, b.arc, (b.points[0], b.points[-1]))
+        if len(b.points) == 1:
+            gap, p = _point_arc(b.points[0], a.arc, ends)
+            return gap, p, b.points[0]
+        gap, q, p = _segment_arc(b.points[0], b.points[-1], a.arc, ends)
+        return gap, p, q
+    segments = lambda c: list(zip(c.points, c.points[1:])) or [(c.points[0], c.points[0])]
+    return min((_closest(*s, *t) for s in segments(a) for t in segments(b)), key=lambda x: x[0])
+
+
 def touching(a: Copper, b: Copper) -> tuple[list[int], tuple, bool] | None:
     """两块铜碰在一起时返回 (在哪些层, 位置, 中心线是否相交)。位置的取法与原生 DRC 一致：
     中心线相交时取交点，过孔压着走线时取走线上最近的点，否则取两条中心线最近处的中点。"""
     if a.box[0] > b.box[2] or b.box[0] > a.box[2] or a.box[1] > b.box[3] or b.box[1] > a.box[3]:
         return None
-    segments = lambda c: list(zip(c.points, c.points[1:])) or [(c.points[0], c.points[0])]
-    gap, p, q = min((_closest(*s, *t) for s in segments(a) for t in segments(b)), key=lambda x: x[0])
+    gap, p, q = _gap(a, b)
     layers = sorted(n for n in a.radius.keys() & b.radius.keys() if gap <= a.radius[n] + b.radius[n] + TOUCH)
     if not layers:
         return None

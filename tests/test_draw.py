@@ -16,6 +16,7 @@ from support import CommandCase, cases, snapshot                 # noqa: E402
 from eprj3_merge import draw                                     # noqa: E402
 from eprj3_merge.merge import attributes                         # noqa: E402
 from eprj3_merge.placement import placed                         # noqa: E402
+from eprj3_merge.records import Document, Record                 # noqa: E402
 from eprj3_merge.resolve import settle                           # noqa: E402
 from eprj3_merge.verify import _fill_owner, _locate              # noqa: E402
 from test_git import GitCase                                     # noqa: E402
@@ -129,7 +130,7 @@ class Violations(unittest.TestCase):
         pick = lambda find: next(r.id for r in doc.live().values() if r.type in ("LINE", "VIA") and find(r.fields)) if callable(find) else find(doc)
         item = {"errorType": "Clearance Error", "position": {"x": at[0], "y": at[1]}, "layerIds": [1], "minDistance": 0.3, "clearance": 0.6,
                 "obj1": pick(first), "obj1Type": "Track", "obj2": pick(second), "obj2Type": "Track", **more}
-        violation = _locate(item, doc.uuid, result, _fill_owner(result.project))
+        violation = _locate(item, doc.uuid, result, _fill_owner(result.project)[doc.uuid])
         return result, SimpleNamespace(checks=[SimpleNamespace(violations=[violation])])
 
     def test_two_tracks_too_close(self):
@@ -177,7 +178,7 @@ class Violations(unittest.TestCase):
         first = lambda name: found[name][0] + next(r.id for d in src.documents if d.uuid == found[name][1] for r in d.live().values() if r.type == "PAD")
         item = {"errorType": "Safe Spacing", "position": {"x": cx, "y": cy}, "layerIds": [1], "minDistance": 0, "clearance": 0.6,
                 "obj1": first("R3"), "obj1Type": "Hole", "obj2": first("R4"), "obj2Type": "SMD Pad"}
-        violation = _locate(item, doc.uuid, result, _fill_owner(result.project))
+        violation = _locate(item, doc.uuid, result, _fill_owner(result.project)[doc.uuid])
         shot, = [s for s in draw.shots(result, SimpleNamespace(checks=[SimpleNamespace(violations=[violation])])) if s.id is None]
         return shot, Picture(draw.picture(result, shot))
 
@@ -205,6 +206,17 @@ class Violations(unittest.TestCase):
         self.assertEqual(draw.save(result, verification, Path("不会建的目录"), "x", str, said.append), [])
         self.assertIn("没有画图：画不出", said[0])
         self.assertFalse(Path("不会建的目录").exists())
+
+    def test_fills_belong_to_their_own_board(self):
+        """几块 PCB 可以用同样的填充块 id（真实工程里见过）；违例里的填充块归到本板的铺铜上。"""
+        project = cases.Edit("base").project
+        src = project.sources[cases.PCB]
+        doc = next(d for d in src.documents if d.doc_type == "PCB")
+        poured = next(r for r in doc.live().values() if r.type == "POURED")
+        copy = [Record({**r.head, "id": '["POURED","0000000000000001"]'}, r.payload) if r.id == poured.id else r for r in doc.records]
+        src.documents.append(Document(doc.head.replace(body={**doc.head.body, "uuid": "0000000000000002"}), copy))
+        fills, part = _fill_owner(project), poured.fields["pourFill"][0]["id"]
+        self.assertEqual((fills[doc.uuid][part], fills["0000000000000002"][part]), ("铺铜:" + json.loads(poured.id)[1], "铺铜:0000000000000001"))
 
 
 class Stacked(unittest.TestCase):

@@ -1,4 +1,6 @@
 """走线和过孔碰撞的几何计算。期望的位置来自原生 DRC 对同样图形的实测，见 docs/format-notes.md。"""
+import math
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -7,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import cases                                       # noqa: E402
 from eprj3_merge.records import Record                          # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
-from eprj3_merge.space import copper, touching                  # noqa: E402
+from eprj3_merge.space import _foot, _gap, _point_arc, copper, touching     # noqa: E402
 
 LAYERS = {1, 2, 15}
 
@@ -60,6 +62,53 @@ class Geometry(unittest.TestCase):
         near = line(58, -50, 58, 50, width=2, layer=15)
         self.assertEqual(hit(via(50, 0), near)[0], [15])
         self.assertIsNone(hit(via(50, 0, unusedInnerLayers=[15]), near))
+
+    def test_arcs_are_exact(self):
+        """圆弧按真实的圆算。取自真实工程：这段圆弧和过孔差 0.0034 mil，原生 DRC 报的间距也是这么多；折成折线会算成碰上。"""
+        bend = lambda width: Record.new("ARC", "a", 1, {**line(4267.288, -2575.0021, 4293.083, -2600.7971, width=width).body, "angle": 90})
+        self.assertIsNone(hit(bend(8), via(4282.1167, -2579.336, size=20)))
+        self.assertIsNotNone(hit(bend(8.01), via(4282.1167, -2579.336, size=20)))
+
+    def test_distances_to_arcs_agree_with_dense_points(self):
+        """随机的圆弧、线段、过孔两两比。沿一边按弧长密集取点，量每个点到另一边的距离：算出的距离不大于其中最小的，
+        也最多小半个取点间隔（这个距离沿弧长每走一步最多变一步那么多）。点到圆弧的距离先单独和密集取点比过。"""
+        rng = random.Random(7)
+        def shape(kind):
+            x, y = rng.uniform(-30, 30), rng.uniform(-30, 30)
+            if kind == "via":
+                return copper(via(x, y), LAYERS)
+            ends = (x, y, x + rng.uniform(-40, 40), y + rng.uniform(-40, 40))
+            turn = rng.choice((rng.uniform(10, 350) * rng.choice((1, -1)), 90, -90, 180))
+            return copper(arc(*ends, turn) if kind == "arc" else line(*ends), LAYERS)
+        def dots(c, n):
+            """(点, 间隔)"""
+            if c.arc:
+                x, y, r, start, sweep = c.arc
+                return [(x + r * math.cos(start + sweep * k / n), y + r * math.sin(start + sweep * k / n)) for k in range(n + 1)], r * abs(sweep) / n
+            (x1, y1), (x2, y2) = c.points[0], c.points[-1]
+            return [(x1 + (x2 - x1) * k / n, y1 + (y2 - y1) * k / n) for k in range(n + 1)], math.dist(c.points[0], c.points[-1]) / n
+        def to(c, u):
+            if c.arc:
+                return _point_arc(u, c.arc, (c.points[0], c.points[-1]))[0]
+            return math.dist(u, c.points[0]) if len(c.points) == 1 else math.dist(u, _foot(u, c.points[0], c.points[-1]))
+        for _ in range(40):
+            bend = shape("arc")
+            u = (rng.uniform(-60, 60), rng.uniform(-60, 60))
+            points, step = dots(bend, 20000)
+            near = min(math.dist(u, v) for v in points)
+            self.assertLessEqual(to(bend, u), near + 1e-9)
+            self.assertGreaterEqual(to(bend, u), near - step / 2 - 1e-9)
+        for kinds in [("arc", "via"), ("via", "arc"), ("arc", "line"), ("line", "arc"), ("arc", "arc")] * 12:
+            a, b = shape(kinds[0]), shape(kinds[1])
+            gap, p, q = _gap(a, b)
+            self.assertAlmostEqual(math.dist(p, q), gap, 9)
+            self.assertAlmostEqual(to(a, p), 0, 9)
+            self.assertAlmostEqual(to(b, q), 0, 9)
+            walk, other = (b, a) if len(a.points) == 1 else (a, b)
+            points, step = dots(walk, 5000)
+            near = min(to(other, v) for v in points)
+            self.assertLessEqual(gap, near + 1e-9, kinds)
+            self.assertGreaterEqual(gap, near - step / 2 - 1e-9, kinds)
 
     def test_unreadable_shapes_are_skipped(self):
         self.assertIsNone(copper(line(None, 0, 1, 1), LAYERS))

@@ -3,7 +3,7 @@
 立项文字里的九个目标，每一个怎样算达到、用什么命令查、证据在哪里。表里的每一行都由脚本当场跑出来：
 
 ```bash
-python3 scripts/fetch_projects.py --history     # 先拉取公开工程和提交历史，约 100 MB
+python3 scripts/fetch_projects.py --history     # 先拉取公开工程和提交历史，约 340 MB
 python3 scripts/acceptance.py                   # 离线档，不需要客户端，macOS 上约 10 分钟
 python3 scripts/acceptance.py --full            # 完整档，再加上要客户端的，第一次约 3 小时
 python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以写到某一行，例如 G3.1
@@ -75,7 +75,7 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 | G5.1 | 走线相交、器件叠放：报告写明坐标和两边的来源 | 离线档 | 用例 `crossing`、`stacked-parts` |
 | G5.2 | 几何计算和器件叠放的测试通过 | 离线档 | `test_space`、`test_placement` |
 | G5.3 | 交点和形状与编辑器一致；间距不足的由 DRC 发现，写明来源 | 完整档 | `tests/editor` 里的 3 项 |
-| G5.4 | 公开工程的板子上随机造出的碰撞，离线检查和原生 DRC 逐对相同 | 完整档 | `python3 scripts/compare_drc.py` |
+| G5.4 | 公开工程的板子上随机造出的碰撞，离线检查和原生 DRC 逐对相同 | 完整档 | `python3 scripts/compare_drc.py`，清单里标了 `drc` 的 4 个工程；全部 25 个的一次结果见 [verification.md](verification.md#离线的碰撞检查和原生-drc-是否一致) |
 
 ### G6 Git 集成，一条命令合并两个分支上的工程（5%）
 

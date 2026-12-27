@@ -1,6 +1,7 @@
 """认领范围：三种划分方式各有越界和不越界的用例，另有裁决、提交前自查和 Git 里按分支名对应。"""
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from test_git import GitCase                                    # noqa: E402
 from eprj3_merge import claims                                  # noqa: E402
 from eprj3_merge.claims import CLAIMS, outside, shape           # noqa: E402
 from eprj3_merge.merge import BadDecision                       # noqa: E402
+from eprj3_merge.project import Project                         # noqa: E402
 from eprj3_merge.records import FormatError, Record             # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
 
@@ -269,6 +271,18 @@ class Outline(unittest.TestCase):
             self.assertEqual(claims.outline(project, name)["documents"], [whole["PCB1"]])
         with self.assertRaisesRegex(FormatError, "没有 PCB9.*01_输入"):
             claims.outline(project, "PCB9")
+
+    def test_a_project_without_pages_says_so(self):
+        """有人只提交了工程索引和打包的 .epro2：没有图页和 PCB 可列，照实说出目录里有什么，不报「没有 None」。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "p"
+            edit(lambda e: None).save(root)
+            for path in [p for p in root.rglob("*") if p.is_file() and p.suffix != ".eprj3"]:
+                path.unlink()
+            (root / "打包的.epro2").write_bytes(b"PK")
+            seen = claims.outline(Project.load(root))
+        self.assertEqual(seen["documents"], [])
+        self.assertEqual(seen["notes"], ["工程里没有图页和 PCB 的源文件（.esch2、.epcb2）；索引以外只有 打包的.epro2"])
 
     def test_large_projects_list_parts_only_on_request(self):
         project, limit = edit(lambda e: None), claims.MANY

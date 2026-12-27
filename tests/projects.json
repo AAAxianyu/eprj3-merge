@@ -6,7 +6,8 @@
     "path": "hardware/pcb/nrf52840 gps tracker",
     "bad_payloads": 1,
     "license": "CERN-OHL-S-2.0（硬件部分）",
-    "history": true
+    "history": true,
+    "drc": true
   },
   {
     "name": "Ruri-Passport",
@@ -14,7 +15,8 @@
     "commit": "597a2dae0b01b576fe478048f82239007c5ff1f2",
     "path": "hardware/eda/Ruri-Passport-RevA",
     "license": "CERN-OHL-S-2.0（硬件部分）",
-    "history": true
+    "history": true,
+    "drc": true
   },
   {
     "name": "optochess-v2",
@@ -22,13 +24,162 @@
     "commit": "0b7201566e17079657862ab1f96077132516a645",
     "path": "hardware/optochess-v2-r12",
     "license": "MIT",
-    "history": true
+    "history": true,
+    "drc": true
   },
   {
     "name": "Ucb102",
     "url": "https://github.com/wangjiarui007/Ucb102.git",
     "commit": "b897f47bf21eb3add71b6e485570f9b0ff86bdda",
     "path": "hardware/Ucb102_RevA",
+    "license": "MIT",
+    "drc": true
+  },
+  {
+    "name": "github-history-3d",
+    "url": "https://github.com/Aye10032/github-history-3d.git",
+    "commit": "826759103c1a607c82307c167ed92c7dbb8f31aa",
+    "path": "hardware/LED-Board",
     "license": "MIT"
+  },
+  {
+    "name": "esp32-weather-station",
+    "url": "https://github.com/FlipFlopszzz/esp32-weather-station.git",
+    "commit": "8b122f9518d173171b0f599e234f325c8a0abcff",
+    "path": "esp32-weather-station",
+    "license": "MIT"
+  },
+  {
+    "name": "yuj",
+    "url": "https://github.com/KongGeJian/yuj.git",
+    "commit": "0f33da6b492806a198407e868b73377fb7ad59b9",
+    "path": "hw/yuj-core",
+    "license": "GPL-3.0"
+  },
+  {
+    "name": "30MHz-FM-Transmitter",
+    "url": "https://github.com/LuyangLyu/30MHz-FM-Transmitter.git",
+    "commit": "03d6e1dac299333ae3d5a967e90dc232d8639abf",
+    "path": "hardware/30MHz_FM_Transmitter_4Layer",
+    "license": "MIT"
+  },
+  {
+    "name": "PlayStepMini",
+    "url": "https://github.com/SethRobinson/PlayStepMini.git",
+    "commit": "5b13a1442321877cc3d3dc458a4c6ef890e8c168",
+    "path": "hardware/PlayStepMini4k_v1/easyeda/PlayStepMini4k_v1",
+    "license": "GPL-3.0"
+  },
+  {
+    "name": "CH32-Data-Collector",
+    "url": "https://github.com/TH-Tang/CH32-Data-Collector.git",
+    "commit": "c8b9d649a22a320fd48e01b605e9943ea1458b52",
+    "path": "Hardware",
+    "license": "Unlicense"
+  },
+  {
+    "name": "envmon",
+    "url": "https://github.com/WXFffff666/envmon.git",
+    "commit": "ccb7ccaa8c1e30a428f1ec6712163128324ae328",
+    "path": "eda/EnvMon-v3",
+    "license": "CERN-OHL-P-2.0（硬件部分）"
+  },
+  {
+    "name": "pcie-to-m2",
+    "url": "https://github.com/anonsaber/pcie-to-m2.git",
+    "commit": "67c92414fa0fe23b43aa01ef16e1edac76ecbde0",
+    "path": "PCIe_to_M2_native",
+    "license": "CERN-OHL-P-2.0"
+  },
+  {
+    "name": "drdro-mainboard",
+    "url": "https://github.com/bartei/drdro-mainboard.git",
+    "commit": "7964740548170a34e48c7a15ae66b2e9567d94d6",
+    "path": "pcb/DRDRO Mainboard V1.5",
+    "license": "GPL-3.0-or-later"
+  },
+  {
+    "name": "kaleidoscope",
+    "url": "https://github.com/benpeart/kaleidoscope.git",
+    "commit": "3d41990461e124fa14ba6d9bf5d7a78aa03cd68a",
+    "path": "EasyEDA/Kaleidoscope_V3",
+    "license": "MIT"
+  },
+  {
+    "name": "easyeda-viewer-RA6E2",
+    "url": "https://github.com/easyeda/easyeda-viewer.git",
+    "commit": "6afb7258e8e46bd636240e8113a48a883f9488f8",
+    "path": "samples/RA6E2-eprj3",
+    "license": "Apache-2.0"
+  },
+  {
+    "name": "easyeda-viewer-H610",
+    "url": "https://github.com/easyeda/easyeda-viewer.git",
+    "commit": "6afb7258e8e46bd636240e8113a48a883f9488f8",
+    "path": "samples/H610-eprj3",
+    "license": "Apache-2.0"
+  },
+  {
+    "name": "Existime-Moonlight",
+    "url": "https://github.com/flitfancy/Existime.git",
+    "commit": "bf9f32f0f8235617d4ca270f778e2e49adbfe6b1",
+    "path": "projects/Moonlight/01-完整工程/Moonlight",
+    "license": "CERN-OHL-S-2.0（硬件部分）"
+  },
+  {
+    "name": "3s-lipo-monitor",
+    "url": "https://github.com/herewegao/3s-lipo-monitor.git",
+    "commit": "ec3162db3994e76cdccbcc8aac26cde156943f0b",
+    "path": "hardware/easyeda",
+    "license": "MIT"
+  },
+  {
+    "name": "RoboLink",
+    "url": "https://github.com/jiesou/RoboLink.git",
+    "commit": "93a50d0228ea459254b6785bd82212dce3309554",
+    "path": "hardware",
+    "license": "CERN-OHL-P-2.0（硬件部分）"
+  },
+  {
+    "name": "TSX-Link",
+    "url": "https://github.com/kevin03L/TSX-Link.git",
+    "commit": "a75fc6daf8035dadfa7640f49d9aa622d96a0215",
+    "path": "hardware/easyeda/TSX-Link",
+    "license": "MIT"
+  },
+  {
+    "name": "OpenEMG",
+    "url": "https://github.com/makoshan/OpenEMG.git",
+    "commit": "ac3a4a088102b794021170175038ea88257a282c",
+    "path": "hardware/main-v1.0b/OpenEMG-MAIN-V1.0B",
+    "license": "CERN-OHL-S-2.0（硬件部分）"
+  },
+  {
+    "name": "cybertrack-A4",
+    "url": "https://github.com/miclle/cybertrack.git",
+    "commit": "14d9c64030d17bf0f9ac444ff97b3eb5c7103e9f",
+    "path": "hardware/pcb/CyberTrack-A4",
+    "license": "Apache-2.0"
+  },
+  {
+    "name": "legged-robot-RL",
+    "url": "https://github.com/shockley6668/legged-robot-RL.git",
+    "commit": "ed765898675e92d8eaf895f2c6d24c31f200457c",
+    "path": "humanoid/electronics/leg_power_board",
+    "license": "MIT"
+  },
+  {
+    "name": "KEY_N_DOCK",
+    "url": "https://github.com/spinnyballs/KEY_N_DOCK.git",
+    "commit": "790d0cf2b33b3f068a541736412c989c2b09bf4a",
+    "path": "hardware/dev_board_mod/jlceda/project",
+    "license": "MIT"
+  },
+  {
+    "name": "ti-link",
+    "url": "https://github.com/zyf722/ti-link.git",
+    "commit": "fcf133a206cedfd934aceab2d856acacb7e1d9a2",
+    "path": "hardware/easyeda/TILink",
+    "license": "GPL-3.0"
   }
 ]

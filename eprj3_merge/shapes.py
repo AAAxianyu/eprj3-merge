@@ -15,18 +15,27 @@ BODY_LAYER = 48     # 元件外形层
 Polygon = list[tuple[float, float]]
 
 
-def arc_points(x1, y1, x2, y2, degrees, chord_error=0.05) -> Polygon:
-    """圆弧折成的顶点。degrees 是圆心角，逆时针为正（黑盒实测，见 docs/format-notes.md）。"""
+def arc_geometry(x1, y1, x2, y2, degrees) -> tuple[float, float, float, float, float] | None:
+    """圆弧的 (圆心 x, 圆心 y, 半径, 起点方向的角, 圆心角)，角用弧度。degrees 是圆心角，逆时针为正
+    （黑盒实测，见 docs/format-notes.md）。两端重合或圆心角为 0 时没有圆，返回 None。"""
     chord, half = math.hypot(x2 - x1, y2 - y1), math.radians(degrees) / 2
     if not chord or not math.sin(half):
-        return [(x1, y1), (x2, y2)]
+        return None
     r = chord / 2 / abs(math.sin(half))
     away = chord / 2 / math.tan(half)       # 圆心到弦的距离，正的在前进方向左侧
     cx = (x1 + x2) / 2 - (y2 - y1) / chord * away
     cy = (y1 + y2) / 2 + (x2 - x1) / chord * away
-    n = max(2, math.ceil(abs(half) / math.acos(max(0.0, 1 - chord_error / r))))
-    start = math.atan2(y1 - cy, x1 - cx)
-    inner = [(cx + r * math.cos(start + 2 * half * k / n), cy + r * math.sin(start + 2 * half * k / n)) for k in range(1, n)]
+    return cx, cy, r, math.atan2(y1 - cy, x1 - cx), 2 * half
+
+
+def arc_points(x1, y1, x2, y2, degrees, chord_error=0.05) -> Polygon:
+    """圆弧折成的顶点，折线离圆弧最远 chord_error。"""
+    arc = arc_geometry(x1, y1, x2, y2, degrees)
+    if arc is None:
+        return [(x1, y1), (x2, y2)]
+    cx, cy, r, start, sweep = arc
+    n = max(2, math.ceil(abs(sweep / 2) / math.acos(max(0.0, 1 - chord_error / r))))
+    inner = [(cx + r * math.cos(start + sweep * k / n), cy + r * math.sin(start + sweep * k / n)) for k in range(1, n)]
     return [(x1, y1), *inner, (x2, y2)]
 
 

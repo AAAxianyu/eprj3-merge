@@ -57,7 +57,7 @@ PCB 上有坐标的冲突，加 `--draw 目录` 会各画一张示意图。下�
 python3 -m eprj3_merge doctor
 ```
 
-**已经做到的**：原理图和 PCB 都能合并；冲突可以用裁决文件逐条处理；能在 Git 仓库里一条命令合并两个分支；能按认领范围查越界；带 MCP 服务和 Agent Skill，在 Claude Code 和 Codex 里实测过；在三个公开工程的提交历史上重放过。九个目标逐条怎么验收、跑出来是什么，见[验收表](docs/acceptance.md)。本文件只写已经做到并验证过的内容，做不到的在[已知限制](#已知限制)。
+**已经做到的**：原理图和 PCB 都能合并；冲突可以用裁决文件逐条处理；能在 Git 仓库里一条命令合并两个分支；能按认领范围查越界；带 MCP 服务和 Agent Skill，在 Claude Code 和 Codex 里实测过；在三个公开工程的提交历史上重放过；25 个公开工程读入再写出逐字节相同。九个目标逐条怎么验收、跑出来是什么，见[验收表](docs/acceptance.md)。本文件只写已经做到并验证过的内容，做不到的在[已知限制](#已知限制)。
 
 ## 用你自己的工程
 
@@ -246,6 +246,12 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 
 用例里两边都没有动时间戳，这对 Git 有利。经编辑器保存过的两份副本，时间戳一定不同，只要改了同一个文件，Git 就会冲突。
 
+### 公开工程读入再写出
+
+25 个公开的嘉立创EDA专业版工程，来自 24 个仓库，读入再写出：303 个文件、96 万条记录，逐字节相同；逐条解析记录的内容，只有 gps_tracker 上游本来就有的 1 行坏行解析不了，原样写回。最大的是嘉立创官方查看器仓库里的 H610 电脑主板示例，34 张图页、2154 个器件、31 万条记录。清单、固定的提交号和许可证在 [tests/projects.json](tests/projects.json)，`scripts/fetch_projects.py` 按提交号只检出工程所在目录；这些工程不随本仓库分发。
+
+在这 25 个工程的板子上随机挪动走线和过孔造出碰撞（**改动是随机造的，不是真实的设计**），离线检查和原生 DRC 逐对比较：两者都报出的 2248 对相同，只有 DRC 报出的 0 对；只有离线报出的 1 对是一段 0.02 mil 长的走线，原生 DRC 不查这么短的走线。另有 2 对在编辑器不列出的一块 PCB 上，读不到 DRC，没有算进去。见 [docs/verification.md](docs/verification.md#离线的碰撞检查和原生-drc-是否一致)。
+
 ### 真实提交历史重放
 
 上面的改动都是构造的。另外拿三个公开工程（gps_tracker、Ruri-Passport、optochess-v2）的 49 次相邻提交检验：把一次真实提交的改动拆成两半，当作两份并行改动合并，再和这次提交比较。**两边是从一次真实提交拆出来的，不是真实的分叉。**
@@ -281,7 +287,7 @@ python3 -m eprj3_merge scope 我的副本 --base 起点副本 --as 甲
 ## 测试
 
 ```bash
-python3 scripts/fetch_projects.py --history        # 拉取 4 个公开工程（约 41 MB）和其中 3 个的提交历史（约 58 MB）
+python3 scripts/fetch_projects.py --history        # 拉取 25 个公开工程（检出后约 280 MB）和其中 3 个的提交历史（约 58 MB）
 python3 scripts/acceptance.py                      # 一键验收，离线档，不需要客户端，macOS 上约 10 分钟，Windows 上实测约 67 分钟
 python3 scripts/acceptance.py --full               # 完整档，再加上要客户端的，第一次约 3 小时
 ```
@@ -291,7 +297,8 @@ python3 scripts/acceptance.py --full               # 完整档，再加上要客
 ```bash
 python3 -m unittest discover -s tests              # 离线测试；没有拉取公开工程时用到它们的几项会跳过，这时 macOS 上实测 2 到 7 分钟（机器空闲时约 2 分钟，忙时更长），Windows 上实测约 19 分钟
 python3 -m unittest discover -s tests/editor -v    # 需要客户端，约 30 分钟；客户端不在时跳过并说明
-python3 scripts/compare_drc.py                     # 离线的碰撞检查与原生 DRC 逐对比较，需要客户端和公开工程，约 3 分钟
+python3 scripts/compare_drc.py                     # 离线的碰撞检查与原生 DRC 逐对比较，需要客户端和公开工程；原来的 4 个工程，约 3 分钟
+python3 scripts/compare_drc.py --all               # 同上，清单里的全部 25 个工程，约 40 分钟
 ```
 
 案例工程 [examples/sensor-node](examples/sensor-node) 由 [scripts/make_example.py](scripts/make_example.py) 生成，符号和封装都是脚本画的，不是真实产品。

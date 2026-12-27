@@ -21,7 +21,7 @@ from eprj3_merge.observe import STAMPS, Observation, _name_by_record, _rewrites,
 from eprj3_merge.project import Project                         # noqa: E402
 from eprj3_merge.resolve import settle                          # noqa: E402
 from eprj3_merge.semantics import channels, check, footprints_in_one_place, parts        # noqa: E402
-from eprj3_merge.verify import _designators, _locate, check_drc, check_footprints, check_sync, check_untouched, verify     # noqa: E402
+from eprj3_merge.verify import _designators, _locate, check_drc, check_footprints, check_sync, check_untouched, not_opened, verify     # noqa: E402
 
 
 def merge(name, **options):
@@ -787,6 +787,26 @@ class WholeBoardErrors(unittest.TestCase):
         spacing = _locate({"ruleName": "copperThickness1oz", "errorType": "Safe Spacing", "explanation": "copperThickness1oz", "layerIds": [1],
                            "position": {"x": 0, "y": 0}}, pcb, result, {})
         self.assertEqual((spacing["x"], "explanation" in spacing), (0, False))        # 有层的 (0, 0) 是真的坐标；说明只是规则名的不写
+
+
+class NotListed(unittest.TestCase):
+    def test_a_changed_board_the_editor_does_not_list_is_named(self):
+        """真实工程里见过有源文件、编辑器却不列出的 PCB：复验打不开它，合并又改过它时要说出来。"""
+        result = merge("separate")          # ours 改了一张图页，theirs 改了 PCB
+        profile = result.project.index.data["profile"]
+        (pcb,), (page,) = profile["pcbs"], {key[1] for _, key, _ in result.origin if key[0] == "SCH_PAGE"}
+        board = f"合并改过的 PCB「{profile['pcbs'][pcb]['title']}」编辑器没有列出，没有打开过，它的网表和 DRC 没有复验"
+        sheet = f"合并改过的图页「{profile['sheets'][page]['title']}」编辑器没有列出，没有打开过，它的网表没有复验"
+        self.assertEqual(not_opened(Observation(listed={page}), result), [board])
+        self.assertEqual(not_opened(Observation(listed={pcb}), result), [sheet])
+        self.assertEqual(not_opened(Observation(listed={pcb, page}), result), [])
+        self.assertEqual(not_opened(Observation(), result), [])       # 没有读过列表（替身、旧的缓存）不说
+
+    def test_the_note_is_under_the_netlist_check(self):
+        observer = lambda project, pages: Observation(listed=set())
+        found, = (c for c in verify(*cases.CASES["separate"].build(), merge("separate"), observer=observer).checks if c.name == "逐网络引脚比较")
+        self.assertIn("没有打开过", found.notes[-1])
+        self.assertTrue(found.ok)
 
 
 class AutomaticNames(unittest.TestCase):

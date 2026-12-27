@@ -65,6 +65,7 @@ class Observation:
     ratlines: dict[str, Counter] = field(default_factory=dict)      # PCB uuid -> {网络: 飞线数}
     changed_on_open: list[str] = field(default_factory=list)        # 打开时被编辑器改写的文件
     rewrites: Counter = field(default_factory=Counter)              # {(文件, 记录种类): 被改写的条数}
+    listed: set[str] | None = None      # 编辑器列出的 PCB 和图页的 uuid；真实工程里见过有源文件、编辑器却不列出的 PCB
 
 
 def _netlist(text: str, props: dict) -> Netlist:
@@ -101,16 +102,18 @@ def _name_by_record(out: Observation, missing: dict, after: dict[str, bytes], ow
                     table[f"记录:{comp}"] = table.pop(given.fields["value"])
 
 
-def _fill_owner(project: Project) -> dict[str, str]:
-    """铺铜填充块 id -> 所属铺铜 id。填充块每次重铺都换 id，违例要归到铺铜上才能比较。"""
-    out = {}
+def _fill_owner(project: Project) -> dict[str, dict[str, str]]:
+    """PCB uuid -> {铺铜填充块 id: 所属铺铜 id}。填充块每次重铺都换 id，违例要归到铺铜上才能比较。
+    id 只在一块 PCB 里唯一，真实工程里见过几块 PCB 用同样的填充块 id，所以按 PCB 分开。"""
+    out: dict[str, dict[str, str]] = {}
     for src in project.sources.values():
         for doc in src.documents:
             if doc.doc_type == "PCB":
+                table = out.setdefault(doc.uuid, {})
                 for rec in doc.live().values():
                     if rec.type == "POURED":
                         for part in rec.fields.get("pourFill") or []:
-                            out[part.get("id")] = "铺铜:" + str(json.loads(rec.id)[1])
+                            table[part.get("id")] = "铺铜:" + str(json.loads(rec.id)[1])
     return out
 
 
@@ -130,6 +133,7 @@ def observe(project: Project, pages: set[str] = frozenset()) -> Observation:
         project.save(root)
         with eda.session(root / project.index_name) as session:
             listing = session.retry(LIST)
+            out.listed = {*listing["pcbs"], *(page for sch in listing["schs"] for page in sch["pages"])}
             # 先读 PCB：有的工程先把图页全打开之后，PCB 的 getNetlist 会一直不返回（4.1.128 实测）
             for uuid in listing["pcbs"]:
                 tab = session.retry(OPEN, {"uuid": uuid})
@@ -140,7 +144,7 @@ def observe(project: Project, pages: set[str] = frozenset()) -> Observation:
                 out.pcbs[uuid] = _netlist(got["netlist"], out.props.setdefault(uuid, {}))
                 # 每条飞线的两端都会再报一次「未连接」，由谁代表一片铜并不固定；这类只按飞线数比较
                 ends = {end for _, *pair in got["ratlines"] for end in pair}
-                keys = [(violation_key(v, fills), v) for v in got["violations"]
+                keys = [(violation_key(v, fills.get(uuid, {})), v) for v in got["violations"]
                         if not (v.get("errorType") == "No Connection" and v.get("obj1") in ends)]
                 out.pcb_drc[uuid] = Counter(k for k, _ in keys)
                 out.pcb_drc_items[uuid] = dict(keys)

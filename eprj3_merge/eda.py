@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -108,16 +109,46 @@ return JSON.stringify(__value === undefined ? null : __value)
 """
 
 
+# CLI 一次最多返回 8 MB，超过时报 RESULT_TOO_LARGE（4.1.128 实测，大板子随机改动后的 DRC 明细）。
+# 这时把同样的结果先存在会话页面的一个全局变量里，再分段取回；两次调用之间这个变量留得住（实测）。
+KEEP = """
+const __value = await (async () => {
+%s
+})();
+globalThis[__CLI__.args.__keep] = JSON.stringify(__value === undefined ? null : __value)
+  .replace(/[\\u007f-\\uffff]/g, c => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+return globalThis[__CLI__.args.__keep].length;
+"""
+PART = "return globalThis[__CLI__.args.__keep].slice(__CLI__.args.at, __CLI__.args.at + __CLI__.args.size);"
+DROP = "delete globalThis[__CLI__.args.__keep]; return true;"
+PART_SIZE = 3_000_000       # 字符；转成 JSON 时反斜杠要再转义一次，最多翻倍，仍在 8 MB 以内
+
+
 class Session:
     def __init__(self, sid: str):
         self.sid = sid
 
     def run(self, code: str, args: dict | None = None):
-        """在会话里执行一段异步函数体，返回它的返回值。"""
+        """在会话里执行一段异步函数体，返回它的返回值。结果太大时再执行一次，分段取回；
+        只有读取类的脚本结果会这么大，再执行一次没有副作用。"""
+        try:
+            return json.loads(self._invoke(ASCII_RESULT % code, args))
+        except EdaError as exc:
+            if exc.code != "RESULT_TOO_LARGE":
+                raise
+        name = f"__eprj3_merge_{uuid.uuid4().hex}"
+        size = self._invoke(KEEP % code, {**(args or {}), "__keep": name})
+        try:
+            return json.loads("".join(self._invoke(PART, {"__keep": name, "at": at, "size": PART_SIZE}) for at in range(0, size, PART_SIZE)))
+        finally:
+            with suppress(EdaError):
+                self._invoke(DROP, {"__keep": name})
+
+    def _invoke(self, script: str, args: dict | None):
         cmd = ["invoke", "--session", self.sid, "--timeout", str(round(timeout * 1000)), "--code-file", "-"]
         if args is not None:
             cmd += ["--args", json.dumps(args, ensure_ascii=False)]
-        return json.loads(call(*cmd, stdin=ASCII_RESULT % code))
+        return call(*cmd, stdin=script)
 
     def retry(self, code: str, args: dict | None = None, tries: int = 10, wait: float = 1.0):
         """读取类调用：结果为空就重试（打开工程后的第一次读取可能返回空）。"""

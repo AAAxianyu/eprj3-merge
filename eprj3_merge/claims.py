@@ -298,8 +298,10 @@ def outline(project: Project, only: str | None = None) -> dict:
     """工程里有哪些图页和 PCB、上面有哪些器件，写认领范围之前先看它。only 是标题、文件路径或 uuid，只列这一份。"""
     view, out, notes = View(project), [], []
     chosen = view.find(only) if only else {k for k in view.docs if k[0] != "SCH"}
-    if not chosen:
+    if only and not chosen:
         raise FormatError(f"工程里没有 {only} 这份图页或 PCB；有的是：" + "、".join(view.titles[k] for k in view.docs if k[0] != "SCH"))
+    if not chosen:
+        notes.append("工程里没有图页和 PCB 的源文件（.esch2、.epcb2）" + (f"；索引以外只有 {'、'.join(sorted(project.others))}" if project.others else ""))
     for key, (rel, doc) in view.docs.items():
         if key not in chosen:
             continue

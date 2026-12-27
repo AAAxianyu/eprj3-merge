@@ -98,6 +98,40 @@ class FakeEditor:
             f.write(json.dumps({"do": "open", "sid": sid, "path": path, **more}, ensure_ascii=False) + "\n")
 
 
+class LargeResults(unittest.TestCase):
+    """CLI 一次最多返回 8 MB，超过时报 RESULT_TOO_LARGE。这时结果先存在会话里，再分段取回，取完删掉。"""
+
+    def client(self, value):
+        self.kept, self.parts, self.given = {}, 0, []
+        def call(*args, stdin=None):
+            given = json.loads(dict(zip(args[1::2], args[2::2])).get("--args", "null")) or {}
+            self.given.append(given)
+            if "__keep] = JSON.stringify" in stdin:
+                self.kept[given["__keep"]] = json.dumps(value)        # 和脚本一样转成纯 ASCII
+                return len(self.kept[given["__keep"]])
+            if ".slice(" in stdin:
+                self.parts += 1
+                return self.kept[given["__keep"]][given["at"]:given["at"] + given["size"]]
+            if "delete globalThis" in stdin:
+                return self.kept.pop(given["__keep"]) and True
+            raise eda.EdaError('{"code": "RESULT_TOO_LARGE"}', "RESULT_TOO_LARGE")
+        return mock.patch.object(eda, "call", side_effect=call)
+
+    def test_a_large_result_comes_in_parts(self):
+        value = {"netlist": "网表" * 30, "violations": list(range(25))}
+        with self.client(value), mock.patch.object(eda, "PART_SIZE", 17):
+            self.assertEqual(eda.Session("s").run("return big;", {"uuid": "p"}), value)
+        self.assertEqual(self.kept, {})
+        self.assertEqual(self.parts, -(-len(json.dumps(value)) // 17))
+        self.assertEqual(self.given[1]["uuid"], "p")            # 脚本自己的参数照样带上
+
+    def test_other_errors_are_not_retried(self):
+        with mock.patch.object(eda, "call", side_effect=eda.EdaError("x", "SESSION_DEAD")) as call:
+            with self.assertRaises(eda.EdaError):
+                eda.Session("s").run("return 1;")
+        self.assertEqual(call.call_count, 1)
+
+
 class Sessions(FakeEditor, unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
