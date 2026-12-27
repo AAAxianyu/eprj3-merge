@@ -165,7 +165,9 @@ class Judging(unittest.TestCase):
             listing.write_text(json.dumps([{"name": n, "path": "p"} for n in names]), encoding="utf-8")
             done = acceptance.Run(False, ["G1.1"])
             self.addCleanup(done.tmp.cleanup)
-            with mock.patch.object(acceptance, "LISTING", listing), mock.patch.object(acceptance, "PROJECTS", store):
+            # 真跑时 main 开头的 fix_console 保证标准错误写得出中文；这里没有经过 main，英文 Windows 上会是 cp1252
+            with mock.patch.object(acceptance, "LISTING", listing), mock.patch.object(acceptance, "PROJECTS", store), \
+                    mock.patch.object(acceptance, "child_encoding", lambda: "utf-8"):
                 return acceptance.roundtrip(done)
         state, said = judge(["a", "b", "c", "gone"])
         self.assertEqual(state, PASS)
