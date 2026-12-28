@@ -1,0 +1,8 @@
+{
+ "说明": "构造的用例：案例板 sensor-node 上，甲、乙在不同的图页上各放一个电阻，由编辑器编号并存盘，再交给普通 git merge。案例板是自己画的，不是真实产品。",
+ "schematic": "Schematic1",
+ "device": "RES",
+ "甲": {"page": "01_输入", "file": "sch/Schematic1/01_输入.esch2", "x": 600, "y": 450},
+ "乙": {"page": "02_指示与输出", "file": "sch/Schematic1/02_指示与输出.esch2", "x": 600, "y": 450},
+ "resolve": ["ours", "theirs"]
+}

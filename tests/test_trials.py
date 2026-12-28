@@ -20,6 +20,7 @@ import cases                                                    # noqa: E402
 import hosts                                                    # noqa: E402
 import judge                                                    # noqa: E402
 import parallel                                                 # noqa: E402
+import git_merge_editor                                            # noqa: E402
 import parallel_real                                            # noqa: E402
 import publish                                                  # noqa: E402
 import run                                                      # noqa: E402
@@ -463,6 +464,72 @@ class RealParallelJudging(unittest.TestCase):
             failed = [what for what, ok, _ in parallel_real.merged(repo, log, tuple(heads), self.start, self.start_seen, copies) if not ok]
         self.assertEqual(failed, [], result["status"])
         self.assertEqual(parallel_real.conflicts(log), [[]])
+
+
+class EditorGitJudging(unittest.TestCase):
+    """经编辑器保存后普通 git merge 的那次实测：合并结果怎样判。用脚本写进文件的同一种改动（两边在不同图页各放一个 R5）检验判定。"""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        base, ours, theirs = cases.CASES["same-designator"].build()
+        for name, project in (("base", base), ("ours", ours), ("theirs", theirs)):
+            project.save(self.root / name)
+        self.base, self.ours, self.theirs = (Project.load(self.root / n) for n in ("base", "ours", "theirs"))
+        self.mine = {"new_parts": git_merge_editor.new_parts(self.ours, self.base)}
+        self.other = {"new_parts": git_merge_editor.new_parts(self.theirs, self.base)}
+
+    def merged(self, rename: bool = False) -> Project:
+        """git 在文件层面能合出来的样子：甲的工程，加上乙改过的那张图页。"""
+        out = self.root / ("merged-r6" if rename else "merged")
+        shutil.copytree(self.root / "ours", out)
+        page = self.root / "theirs" / cases.P2
+        text = page.read_text(encoding="utf-8")
+        (out / cases.P2).write_text(text.replace('"value":"R5"', '"value":"R6"') if rename else text, encoding="utf-8")
+        return Project.load(out)
+
+    def judge(self, merged: Project, conflicted=()) -> str:
+        return git_merge_editor.verdict(merged, self.base, self.mine, self.other, list(conflicted))[0]
+
+    def test_each_side_added_one_part(self):
+        self.assertEqual([p["designator"] for p in self.mine["new_parts"] + self.other["new_parts"]], ["R5", "R5"])
+
+    def test_two_parts_with_one_designator_are_a_silent_wrong_merge(self):
+        self.assertEqual(self.judge(self.merged(), [git_merge_editor.INDEX]), "静默合错：两个新电阻都叫 R5")
+
+    def test_a_lost_part_is_a_silent_wrong_merge(self):
+        self.assertEqual(self.judge(self.ours, [git_merge_editor.INDEX]), "静默合错：乙的新电阻不在合并结果里")
+
+    def test_distinct_designators_are_right(self):
+        self.assertEqual(self.judge(self.merged(rename=True)), "合并结果对")
+
+    def test_the_git_steps_run_through(self):
+        """git 和判定那几步的代码走一遍：两边像编辑器那样都改了索引里的时间戳。只核对代码，不是实测的结果。"""
+        origin, folder = self.root / "origin", self.root / "runs"
+        folder.mkdir()
+        shutil.copytree(self.root / "base", origin / "board")
+        parallel.git(origin, "init", "-q", "-b", "main"), parallel.git(origin, "add", "-A"), parallel.git(origin, "commit", "-q", "-m", "起点")
+        for person, side, page in (("甲", "ours", "01_输入"), ("乙", "theirs", "02_指示与输出")):
+            parallel.git(origin, "checkout", "-q", "-b", person, "main")
+            shutil.rmtree(origin / "board"), shutil.copytree(self.root / side, origin / "board")
+            index = origin / git_merge_editor.INDEX
+            data = json.loads(index.read_text(encoding="utf-8"))
+            stamp = {"甲": 1798000000001, "乙": 1798000000002}[person]
+            for item in [*data["profile"]["schematics"].values(), *(v for v in data["profile"]["sheets"].values() if v["title"] == page)]:
+                item.update(version=str(stamp), updateTime=stamp)
+            index.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            parallel.git(origin, "add", "-A"), parallel.git(origin, "commit", "-q", "-m", person)
+        parallel.git(origin, "checkout", "-q", "main")
+        with mock.patch.object(git_merge_editor, "observe", lambda *a: Observation()):
+            first = git_merge_editor.plain_merge(origin, folder, self.base, self.mine, self.other, None)
+            taken = git_merge_editor.plain_merge(origin, folder, self.base, self.mine, self.other, "theirs")
+        self.assertEqual((first["exit_code"], first["conflicted_files"], first["verdict"]), (1, [git_merge_editor.INDEX], "只在工程索引上冲突"))
+        self.assertEqual([r["exit_code"] for r in taken["resolved"]], [0, 0, 0])
+        self.assertEqual(taken["verdict"], "静默合错：两个新电阻都叫 R5")
+        self.assertTrue(taken["editor_view"][0]["ok"], taken["editor_view"])
+
+    def test_a_conflict_on_a_page_is_not_silent(self):
+        self.assertEqual(self.judge(self.merged(), ["board/" + cases.P2]), "git 报了图页或 PCB 文件的冲突")
 
 
 class Logs(unittest.TestCase):
