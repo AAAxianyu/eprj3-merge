@@ -1,0 +1,11 @@
+{
+ "来源": "Codex 为这次运行存的会话记录里 type 为 turn_context 的行，只留 model 和 effort 两个字段",
+ "怎么对上的": "会话记录的开始时间和这次运行相差不到 3 秒，来源是 codex exec，提示词把工作区路径换成 <工作区> 以后逐字相同",
+ "turn_context": [
+  {
+   "model": "gpt-6.3-astra",
+   "effort": "xhigh"
+  }
+ ],
+ "会话号核对": "和宿主日志里 thread.started 的会话号相同"
+}

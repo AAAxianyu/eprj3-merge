@@ -1,0 +1,228 @@
+{
+ "task": {
+  "说明": "构造的用例：案例板 sensor-node 上，甲、乙在不同的图页上各放一个电阻，由编辑器编号并存盘，再交给普通 git merge。案例板是自己画的，不是真实产品。",
+  "schematic": "Schematic1",
+  "device": "RES",
+  "甲": {
+   "page": "01_输入",
+   "file": "sch/Schematic1/01_输入.esch2",
+   "x": 600,
+   "y": 450
+  },
+  "乙": {
+   "page": "02_指示与输出",
+   "file": "sch/Schematic1/02_指示与输出.esch2",
+   "x": 600,
+   "y": 450
+  },
+  "resolve": [
+   "ours",
+   "theirs"
+  ]
+ },
+ "started": "2026-12-27 16:27:42",
+ "甲": {
+  "person": "甲",
+  "todo": {
+   "page": "01_输入",
+   "file": "sch/Schematic1/01_输入.esch2",
+   "x": 600,
+   "y": 450
+  },
+  "started": "2026-12-27 16:27:43",
+  "editor": {
+   "added": {
+    "primitiveId": "25ebd67c21cada99",
+    "designator": "R5"
+   },
+   "persisted": {
+    "waitedMs": 4402,
+    "pendingDocs": []
+   }
+  },
+  "new_parts": [
+   {
+    "page": "sch/Schematic1/01_输入.esch2",
+    "id": "25ebd67c21cada99",
+    "designator": "R5",
+    "unique_id": "gge10"
+   }
+  ],
+  "files_changed": [
+   "board/sch/Schematic1/01_输入.esch2",
+   "board/sensor-node.eprj3"
+  ],
+  "checks": [
+   {
+    "check": "放上了一个新电阻，位号由编辑器给",
+    "ok": true,
+    "seen": "[{\"page\": \"sch/Schematic1/01_输入.esch2\", \"id\": \"25ebd67c21cada99\", \"designator\": \"R5\", \"unique_id\": \"gge10\"}]"
+   },
+   {
+    "check": "相对起点只改了这一张图页和工程索引",
+    "ok": true,
+    "seen": "board/sch/Schematic1/01_输入.esch2、board/sensor-node.eprj3"
+   }
+  ]
+ },
+ "乙": {
+  "person": "乙",
+  "todo": {
+   "page": "02_指示与输出",
+   "file": "sch/Schematic1/02_指示与输出.esch2",
+   "x": 600,
+   "y": 450
+  },
+  "started": "2026-12-27 16:28:35",
+  "editor": {
+   "added": {
+    "primitiveId": "2de6afcaa689815b",
+    "designator": "R5"
+   },
+   "persisted": {
+    "waitedMs": 664,
+    "pendingDocs": []
+   }
+  },
+  "new_parts": [
+   {
+    "page": "sch/Schematic1/02_指示与输出.esch2",
+    "id": "2de6afcaa689815b",
+    "designator": "R5",
+    "unique_id": "gge10"
+   }
+  ],
+  "files_changed": [
+   "board/sch/Schematic1/02_指示与输出.esch2",
+   "board/sensor-node.eprj3"
+  ],
+  "checks": [
+   {
+    "check": "放上了一个新电阻，位号由编辑器给",
+    "ok": true,
+    "seen": "[{\"page\": \"sch/Schematic1/02_指示与输出.esch2\", \"id\": \"2de6afcaa689815b\", \"designator\": \"R5\", \"unique_id\": \"gge10\"}]"
+   },
+   {
+    "check": "相对起点只改了这一张图页和工程索引",
+    "ok": true,
+    "seen": "board/sch/Schematic1/02_指示与输出.esch2、board/sensor-node.eprj3"
+   }
+  ]
+ },
+ "git_merge": [
+  {
+   "command": "git merge --no-edit 乙（在分支 甲 上，没有配置合并驱动）",
+   "exit_code": 1,
+   "output": "Auto-merging board/sensor-node.eprj3\nCONFLICT (content): Merge conflict in board/sensor-node.eprj3\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+   "conflicted_files": [
+    "board/sensor-node.eprj3"
+   ],
+   "verdict": "只在工程索引上冲突"
+  },
+  {
+   "command": "git merge --no-edit 乙（在分支 甲 上，没有配置合并驱动）",
+   "exit_code": 1,
+   "output": "Auto-merging board/sensor-node.eprj3\nCONFLICT (content): Merge conflict in board/sensor-node.eprj3\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+   "conflicted_files": [
+    "board/sensor-node.eprj3"
+   ],
+   "resolved": [
+    {
+     "command": "git checkout --ours -- board/sensor-node.eprj3",
+     "exit_code": 0,
+     "output": ""
+    },
+    {
+     "command": "git add board/sensor-node.eprj3",
+     "exit_code": 0,
+     "output": ""
+    },
+    {
+     "command": "git commit --no-edit",
+     "exit_code": 0,
+     "output": "[甲 43118d8] Merge branch '乙' into 甲\n"
+    }
+   ],
+   "verdict": "静默合错：两个新电阻都叫 R5",
+   "new_parts_after_merge": [
+    {
+     "page": "sch/Schematic1/01_输入.esch2",
+     "id": "25ebd67c21cada99",
+     "designator": "R5",
+     "unique_id": "gge10"
+    },
+    {
+     "page": "sch/Schematic1/02_指示与输出.esch2",
+     "id": "2de6afcaa689815b",
+     "designator": "R5",
+     "unique_id": "gge10"
+    }
+   ],
+   "editor_view": [
+    {
+     "check": "编辑器打开合并结果",
+     "ok": true,
+     "seen": "{\"designators\": [\"C1\", \"C2\", \"D1\", \"J1\", \"J2\", \"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"], \"sch_drc\": {\"6604afd98a39f581\": []}, \"changed_on_open\": [\"sch/Schematic1/01_输入.esch2\", \"sch/Schematic1/02_指示与输出.esch2\", \"sensor-node.eprj3\"], \"rewrites\": {\"sch/Schematic1/01_输入.esch2 Unique ID\": 1, \"sch/Schematic1/02_指示与输出.esch2 Designator\": 1, \"sensor-node.eprj3 时间戳\": 1}}"
+    }
+   ],
+   "tree": "*   43118d8 Merge branch '乙' into 甲\n|\\  \n| * 273f993 乙的改动\n* | 8329932 甲的改动\n|/  \n* aef7ce7 起点"
+  },
+  {
+   "command": "git merge --no-edit 乙（在分支 甲 上，没有配置合并驱动）",
+   "exit_code": 1,
+   "output": "Auto-merging board/sensor-node.eprj3\nCONFLICT (content): Merge conflict in board/sensor-node.eprj3\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+   "conflicted_files": [
+    "board/sensor-node.eprj3"
+   ],
+   "resolved": [
+    {
+     "command": "git checkout --theirs -- board/sensor-node.eprj3",
+     "exit_code": 0,
+     "output": ""
+    },
+    {
+     "command": "git add board/sensor-node.eprj3",
+     "exit_code": 0,
+     "output": ""
+    },
+    {
+     "command": "git commit --no-edit",
+     "exit_code": 0,
+     "output": "[甲 e10126b] Merge branch '乙' into 甲\n"
+    }
+   ],
+   "verdict": "静默合错：两个新电阻都叫 R5",
+   "new_parts_after_merge": [
+    {
+     "page": "sch/Schematic1/01_输入.esch2",
+     "id": "25ebd67c21cada99",
+     "designator": "R5",
+     "unique_id": "gge10"
+    },
+    {
+     "page": "sch/Schematic1/02_指示与输出.esch2",
+     "id": "2de6afcaa689815b",
+     "designator": "R5",
+     "unique_id": "gge10"
+    }
+   ],
+   "editor_view": [
+    {
+     "check": "编辑器打开合并结果",
+     "ok": true,
+     "seen": "{\"designators\": [\"C1\", \"C2\", \"D1\", \"J1\", \"J2\", \"R1\", \"R2\", \"R3\", \"R4\", \"R5\", \"R6\"], \"sch_drc\": {\"6604afd98a39f581\": []}, \"changed_on_open\": [\"sch/Schematic1/01_输入.esch2\", \"sch/Schematic1/02_指示与输出.esch2\", \"sensor-node.eprj3\"], \"rewrites\": {\"sch/Schematic1/01_输入.esch2 Unique ID\": 1, \"sch/Schematic1/02_指示与输出.esch2 Designator\": 1, \"sensor-node.eprj3 时间戳\": 1}}"
+    }
+   ],
+   "tree": "*   e10126b Merge branch '乙' into 甲\n|\\  \n| * 273f993 乙的改动\n* | 8329932 甲的改动\n|/  \n* aef7ce7 起点"
+  }
+ ],
+ "eprj3_merge": {
+  "exit_code": 1,
+  "conflicts": [
+   "designator"
+  ],
+  "wrote": false,
+  "stdout_head": "冲突 1 处（designator 1）：\n  1. 位号 R5\n     sch/Schematic1/02_指示与输出.esch2\n     两边各有一个 R5：ours 在 sch/Schematic1/01_输入.esch2，theirs 在 sch/Schematic1/02_指示与输出.esch2\n     建议：加 --renumber 后保留 ours 的 R5，把 theirs 的改成 R6，原理图和 PCB 同步\n     标识：designator-2fab27f558，可裁决为 ours\n\n要自动改号，运行：\n  eprj3-merge merge --base <工作区>/runs/git-merge-editor/base-export/board --ours <工作区>/runs/git-merge-editor/甲/board --theirs <工作区>/runs/git-merge-editor/乙/board --out <工作区>/runs/git-merge-editor/tool-out --json <工作区>/runs/git-merge-editor/tool-report.json --renumber\n\n自动改过的编号：\n  唯一 ID：theirs 的 R5 由 gge10 改为 gge11（sch/Schematic1/02_指示与输出.esch2）\n\n改动的记录数（both 为两边都改过）：\n  sch/Schematic1/01_输入.esch2：ours 11\n  sch/Schematic1/02_指示与输出.esch2：theirs 11\n客户端规范化（客户端保存时的改写，不是用户改动，按普通改动合并）：\n  sch/Schematic1/01_输入.esch2：ours 37 处\n  sch/Schematic1/02_指示与输出.esch2：theirs 49 处\n\n有 1 处冲突。没有写出任何文件。\n\n下一步：先写出一份待填的裁决文件，运行：\n  eprj3-merge merge --base <工作区>/runs/git-merge-editor/base-export/board --ours <工作区>/runs/git-merge-editor/甲/board --theirs <工作区>/runs/git-merge-editor/乙/board --out <工作区>/runs/git-merge-editor/tool-out --json <工作区>/runs/git-merge-editor/tool-report.json --resolve-template resolve.json\n"
+ },
+ "ended": "2026-12-27 16:30:28"
+}

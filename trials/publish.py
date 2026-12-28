@@ -2,6 +2,7 @@
 
     python3 trials/publish.py 工作区/records trials/results
     python3 trials/publish.py --again trials/results        # 已经公开的记录，按现在的规则补删账号一类的字段
+    python3 trials/publish.py --codex-settings trials/results [版本=原始记录目录…]   # Codex 每次运行的模型和推理强度，另存 turn_context.json
 """
 from __future__ import annotations
 
@@ -127,8 +128,75 @@ def again(folder: Path) -> list[Path]:
     return changed
 
 
+def _events(file: Path):
+    for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            yield json.loads(line)
+        except ValueError:
+            pass
+
+
+def _session(file: Path) -> dict:
+    """Codex 为一次会话存的记录：开始时间、来源、工作目录、第一条提示词、每个 turn_context 的模型和强度。"""
+    out = {"id": None, "ts": None, "source": None, "cwd": None, "prompt": None, "settings": []}
+    for e in _events(file):
+        p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+        if e.get("type") == "session_meta":
+            out.update(id=p.get("id"), ts=p.get("timestamp"), source=p.get("source"), cwd=p.get("cwd"))
+        elif e.get("type") == "turn_context":
+            out["settings"].append({"model": p.get("model"), "effort": p.get("effort")})
+        elif e.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "user" and out["prompt"] is None:
+            text = "".join(c.get("text", "") for c in p.get("content") or [] if isinstance(c, dict))
+            if not text.lstrip().startswith("<"):          # 宿主自己加的环境说明、技能全文不算
+                out["prompt"] = text
+    return out
+
+
+def codex_settings(results: Path, raw: dict[str, Path] | None = None, sessions: Path | None = None) -> list[str]:
+    """公开的 Codex 记录里，模型名原来只在 record.json。从 Codex 自己存的会话记录里，把这次运行 turn_context 行的模型和推理强度
+    另存一份 turn_context.json，只这两个字段。对法：会话开始时间和这次运行相差不到 3 秒、来源是 codex exec、
+    提示词把工作区路径换成 <工作区> 以后逐字相同，而且只对上一份。原始记录还在的，再核对会话号是不是宿主日志里的那个。"""
+    from datetime import datetime, timedelta
+    found = [_session(f) for f in sorted((sessions or Path.home() / ".codex" / "sessions").rglob("rollout-*.jsonl"))]
+    threads = {}
+    for version, folder in (raw or {}).items():        # 原始记录按结果里的版本目录对应，同名的运行各版本都有
+        for log in folder.rglob("host.jsonl"):
+            for e in _events(log):
+                if e.get("type") == "thread.started":
+                    threads[f"{version}/{log.parent.relative_to(folder).as_posix()}"] = e.get("thread_id")
+    lines = []
+    for record in sorted(results.rglob("record.json")):
+        data = json.loads(record.read_text(encoding="utf-8"))
+        if data.get("host") != "codex":
+            continue
+        start = datetime.strptime(data["started"], "%Y-%m-%d %H:%M:%S").astimezone()
+        hits = []
+        for s in found:
+            work = re.match(r"(.*)/runs/", s["cwd"] or "")
+            if (s["source"] == "exec" and s["ts"] and s["prompt"] is not None and work
+                    and abs(datetime.fromisoformat(s["ts"].replace("Z", "+00:00")) - start) <= timedelta(seconds=3)
+                    and s["prompt"].replace(work.group(1), "<工作区>").strip() == data["prompt"].strip()):
+                hits.append(s)
+        rel = record.parent.relative_to(results).as_posix()
+        out = {"来源": "Codex 为这次运行存的会话记录里 type 为 turn_context 的行，只留 model 和 effort 两个字段",
+               "怎么对上的": "会话记录的开始时间和这次运行相差不到 3 秒，来源是 codex exec，提示词把工作区路径换成 <工作区> 以后逐字相同"}
+        if len(hits) != 1:
+            out["结果"] = f"对上了 {len(hits)} 份会话记录，没有写出模型名"
+        else:
+            out["turn_context"] = hits[0]["settings"]
+            if rel in threads:
+                out["会话号核对"] = "和宿主日志里 thread.started 的会话号相同" if threads[rel] == hits[0]["id"] else "和宿主日志里的会话号不同"
+            else:
+                out["会话号核对"] = "这次运行的原始宿主日志已经不在，没有核对"
+        (record.parent / "turn_context.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        lines.append(f"{rel}：{out.get('turn_context') or out.get('结果')}，{out.get('会话号核对', '')}")
+    return lines
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--again":
         print(*again(Path(sys.argv[2])), sep="\n")
+    elif sys.argv[1] == "--codex-settings":
+        print(*codex_settings(Path(sys.argv[2]), {k: Path(v) for k, v in (a.split("=", 1) for a in sys.argv[3:])}), sep="\n")
     else:
         main(Path(sys.argv[1]), Path(sys.argv[2]))

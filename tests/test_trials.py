@@ -589,6 +589,41 @@ class Launching(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
+    def test_codex_settings_come_from_its_own_session_record(self):
+        """Codex 的模型和强度：按开始时间、来源和提示词对上它自己存的会话记录，只抄 turn_context 的两个字段。"""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        work = root / "工作区"
+        prompt = "$merge-lceda-projects `{w}/runs/codex-case2/work/base` 是起点。"
+        def session(name, ts, source="exec", text=prompt):
+            lines = [{"type": "session_meta", "payload": {"id": name, "timestamp": ts, "source": source, "cwd": f"{work}/runs/codex-case2/work",
+                                                          "creator_account_id": "不该公开"}},
+                     {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"text": "<environment_context>x"}]}},
+                     {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"text": text.format(w=work)}]}},
+                     {"type": "turn_context", "payload": {"model": "m-1", "effort": "high", "cwd": str(work), "approval_policy": "never"}}]
+            folder = root / "sessions" / "2026" / "12" / "27"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"rollout-{name}.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+        started = "2026-12-27 12:57:35"
+        utc = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.mktime(time.strptime(started, "%Y-%m-%d %H:%M:%S"))))
+        session("t-1", utc)
+        session("t-2", utc, source={"subagent": {"other": "guardian"}})       # 自动审批的子会话不算
+        session("t-3", utc, text="别的提示词 {w}/runs/")                       # 同一时刻、提示词不同的不算
+        results = root / "results"
+        for rel, host, text in (("0.9.3/codex-case2", "codex", prompt), ("0.9.3/codex-case3", "codex", "对不上的提示词"), ("0.9.3/claude-case2", "claude", prompt)):
+            (results / rel).mkdir(parents=True)
+            (results / rel / "record.json").write_text(json.dumps({"host": host, "started": started, "prompt": text.format(w="<工作区>")}, ensure_ascii=False))
+        raw = root / "records" / "codex-case2"
+        raw.mkdir(parents=True)
+        (raw / "host.jsonl").write_text(json.dumps({"type": "thread.started", "thread_id": "t-1"}) + "\n")
+        publish.codex_settings(results, {"0.9.3": root / "records"}, root / "sessions")
+        got = json.loads((results / "0.9.3/codex-case2/turn_context.json").read_text(encoding="utf-8"))
+        self.assertEqual(got["turn_context"], [{"model": "m-1", "effort": "high"}])
+        self.assertEqual(got["会话号核对"], "和宿主日志里 thread.started 的会话号相同")
+        self.assertNotIn("不该公开", json.dumps(got, ensure_ascii=False)), self.assertNotIn(str(work), json.dumps(got, ensure_ascii=False))
+        self.assertEqual(json.loads((results / "0.9.3/codex-case3/turn_context.json").read_text(encoding="utf-8"))["结果"], "对上了 0 份会话记录，没有写出模型名")
+        self.assertFalse((results / "0.9.3/claude-case2/turn_context.json").exists())
+
     def test_nothing_personal_is_left_and_tool_results_stay(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve() / "w"

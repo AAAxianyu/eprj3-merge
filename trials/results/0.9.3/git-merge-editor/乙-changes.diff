@@ -1,0 +1,30 @@
+board/sch/Schematic1/02_指示与输出.esch2 | 125 +++++++++++++++++--------------
+ board/sensor-node.eprj3                  |   8 +-
+ 2 files changed, 72 insertions(+), 61 deletions(-)
+
+diff --git a/board/sensor-node.eprj3 b/board/sensor-node.eprj3
+index 9ec9471..2dcae2a 100644
+--- a/board/sensor-node.eprj3
++++ b/board/sensor-node.eprj3
+@@ -31,8 +31,8 @@
+         "name": "Schematic1",
+         "board": "859169b38185780d",
+         "source": "",
+-        "version": "1797840000000",
+-        "updateTime": 1797840000000
++        "version": "1798417759290",
++        "updateTime": 1798417759290
+       }
+     },
+     "sheets": {
+@@ -51,8 +51,8 @@
+         "schematic_uuid": "6604afd98a39f581",
+         "zIndex": 2,
+         "source": "",
+-        "version": "1797840000000",
+-        "updateTime": 1797840000000
++        "version": "1798417759290",
++        "updateTime": 1798417759290
+       }
+     },
+     "pcbs": {
