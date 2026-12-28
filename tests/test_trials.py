@@ -470,8 +470,9 @@ class EditorGitJudging(unittest.TestCase):
     """经编辑器保存后普通 git merge 的那次实测：合并结果怎样判。用脚本写进文件的同一种改动（两边在不同图页各放一个 R5）检验判定。"""
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
+        tmp = tempfile.TemporaryDirectory()       # 收尾时连 git 的只读对象一起删，Windows 上 shutil.rmtree 删不掉
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
         base, ours, theirs = cases.CASES["same-designator"].build()
         for name, project in (("base", base), ("ours", ours), ("theirs", theirs)):
             project.save(self.root / name)
@@ -591,8 +592,9 @@ class Launching(unittest.TestCase):
 class Publishing(unittest.TestCase):
     def test_codex_settings_come_from_its_own_session_record(self):
         """Codex 的模型和强度：按开始时间、来源和提示词对上它自己存的会话记录，只抄 turn_context 的两个字段。"""
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
         work = root / "工作区"
         prompt = "$merge-lceda-projects `{w}/runs/codex-case2/work/base` 是起点。"
         def session(name, ts, source="exec", text=prompt):
