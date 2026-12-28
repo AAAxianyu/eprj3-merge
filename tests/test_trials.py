@@ -614,10 +614,10 @@ class Publishing(unittest.TestCase):
         results = root / "results"
         for rel, host, text in (("0.9.3/codex-case2", "codex", prompt), ("0.9.3/codex-case3", "codex", "对不上的提示词"), ("0.9.3/claude-case2", "claude", prompt)):
             (results / rel).mkdir(parents=True)
-            (results / rel / "record.json").write_text(json.dumps({"host": host, "started": started, "prompt": text.format(w="<工作区>")}, ensure_ascii=False))
+            (results / rel / "record.json").write_text(json.dumps({"host": host, "started": started, "prompt": text.format(w="<工作区>")}, ensure_ascii=False), encoding="utf-8")
         raw = root / "records" / "codex-case2"
         raw.mkdir(parents=True)
-        (raw / "host.jsonl").write_text(json.dumps({"type": "thread.started", "thread_id": "t-1"}) + "\n")
+        (raw / "host.jsonl").write_text(json.dumps({"type": "thread.started", "thread_id": "t-1"}) + "\n", encoding="utf-8")
         publish.codex_settings(results, {"0.9.3": root / "records"}, root / "sessions")
         got = json.loads((results / "0.9.3/codex-case2/turn_context.json").read_text(encoding="utf-8"))
         self.assertEqual(got["turn_context"], [{"model": "m-1", "effort": "high"}])
