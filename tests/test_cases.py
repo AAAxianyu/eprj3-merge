@@ -529,6 +529,10 @@ class CommandLine(CommandCase):
         self.assertEqual(snapshot(self.root / "out"), {"笔记.txt": "别的内容".encode()})
 
 
+class Killed(BaseException):
+    """测试用：代替进程被强行结束。"""
+
+
 class OutputInUse(CommandCase):
     """输出目录里有文件换不掉时（Windows 上别的程序开着它），目录原样不动，不留临时文件，提示说的是那个文件。"""
 
@@ -572,6 +576,59 @@ class OutputInUse(CommandCase):
         self.assertEqual(snapshot(self.root / "work"), before)          # 新添的那一份也删掉了
         self.assertIn("放不进去", text)
         self.assertNotIn(".eprj3-merge.", text)
+
+    def stopping(self, at, how):
+        """第 at 次改名刚做完，就像收到中断信号那样停下（how 是 KeyboardInterrupt），或者像进程被强行结束那样，什么都不收拾（how 是 Killed）。"""
+        real, seen = os.replace, [0]
+
+        def replace(src, dst):
+            if how is Killed and seen[0] >= at:
+                raise how
+            real(src, dst)
+            seen[0] += 1
+            if seen[0] == at:
+                raise how
+        return mock.patch.object(cli.output.os, "replace", replace)
+
+    def test_interrupt_right_after_a_rename_is_undone(self):
+        """new-pages 就地合并要改 5 次名：挪开 2 个旧文件，放进 3 个新文件。停在哪一次之后，目录都要回到原样。"""
+        for at in range(1, 6):
+            with self.subTest(at=at):
+                shutil.rmtree(self.root / "work", ignore_errors=True)
+                before = self.in_place()
+                with self.stopping(at, KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self.run_case("new-pages", "--no-verify", out=self.root / "work")
+                self.assertEqual(snapshot(self.root / "work"), before)
+
+    def test_an_old_leftover_is_not_put_back(self):
+        """旁边有以前没删掉的旧文件，这次又挪不动：放回去的不能是以前那份。"""
+        before = self.in_place()
+        for rel in before:
+            (self.root / "work" / (rel + ".eprj3-merge.old")).write_bytes("很久以前的".encode())
+        patch, _ = self.failing("old", 1)
+        with patch:
+            code, text = self.run_case("new-pages", "--no-verify", out=self.root / "work")
+        self.assertEqual(code, 2, text)
+        self.assertEqual({k: v for k, v in snapshot(self.root / "work").items() if k in before}, before)
+
+    def test_a_half_written_folder_is_refused(self):
+        """写出到一半进程被强行结束：内容一份都不丢，但是这个目录不能再当输入，不然缺的图页会被当成删掉了。
+        新文件都放好以后才被结束的，照常能用，没删掉的旧文件不算在工程里。"""
+        for at in range(1, 6):
+            with self.subTest(at=at):
+                shutil.rmtree(self.root / "work", ignore_errors=True)
+                before = self.in_place()
+                undo = mock.patch.object(cli.output, "_quietly", lambda *a, **k: None)
+                with undo, self.stopping(at, Killed), self.assertRaises(Killed):
+                    self.run_case("new-pages", "--no-verify", out=self.root / "work")
+                left = snapshot(self.root / "work")
+                self.assertLessEqual(set(before.values()), set(left.values()))
+                if at < 5:
+                    with self.assertRaisesRegex(cli.FormatError, "写到一半留下的文件"):
+                        cli.Project.load(self.root / "work")
+                else:
+                    self.assertTrue([name for name in left if name.endswith(".eprj3-merge.old")])
+                    self.assertEqual(cli.Project.load(self.root / "work").files(), {k: v for k, v in left.items() if not k.endswith(".eprj3-merge.old")})
 
     def test_without_trouble_nothing_is_left_behind(self):
         self.in_place()

@@ -11,6 +11,7 @@ from .records import FormatError, SourceFile
 # 按记录流解析的后缀；其余文件按字节保留
 SOURCE_SUFFIXES = {".esch2", ".epcb2", ".epan2", ".ecfg"}
 IGNORED_DIRS = {".git"}
+STAGED, ASIDE = ".eprj3-merge.tmp", ".eprj3-merge.old"      # 写出时用的：还没放好的新文件，挪到一边的旧文件
 WINDOWS = os.name == "nt"
 # Windows：别的程序独占打开着这个文件；打开了，读的时候碰上别的程序锁住的那一段
 SHARING_VIOLATION, LOCK_VIOLATION = 32, 33
@@ -48,6 +49,16 @@ def _open_error(file: Path) -> int:
         return ctypes.get_last_error()
     kernel32.CloseHandle(handle)
     return 0
+
+
+def check_finished(files, root: Path) -> None:
+    """写出到一半被强行结束的目录，一半是新的一半是旧的，不能当成一份输入：缺的图页会被当成这一边删掉了。
+    新文件都放好了、只剩旧文件没删完的不算，旧文件不读就是。"""
+    left = sorted(rel for rel in files if rel.endswith(STAGED) or rel.endswith(ASIDE) and rel.removesuffix(ASIDE) not in files)
+    if left:
+        raise FormatError(f"{root} 里有写到一半留下的文件：{'、'.join(left[:5])}{f' 等 {len(left)} 个' if len(left) > 5 else ''}。上次往这里写出时，进程被强行结束了，"
+                          f"现在可能一半是新的一半是旧的。先用 Git 或备份恢复这个目录；没有的话，把 {ASIDE} 结尾的改回原来的名字（盖掉新的），再删掉 {STAGED} 结尾的")
+
 
 @dataclass
 class Index:
@@ -110,7 +121,8 @@ class Project:
                 raise FormatError(f"工程目录里有符号链接，不处理：{rel}")
             if file.is_file():
                 files[rel.as_posix()] = _read(file)
-        return cls.from_files(files, None if path.is_dir() else path.name, str(path))
+        check_finished(files, root)
+        return cls.from_files({rel: data for rel, data in files.items() if not rel.endswith(ASIDE)}, None if path.is_dir() else path.name, str(path))
 
     @classmethod
     def from_files(cls, files: dict[str, bytes], index_name: str | None = None, where: str = "工程") -> "Project":

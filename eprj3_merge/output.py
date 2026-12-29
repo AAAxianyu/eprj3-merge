@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, eda
 from .merge import Conflict, Result
-from .project import Project
+from .project import ASIDE, STAGED, Project
 from .records import FormatError
 from .verify import Verification
 
@@ -138,7 +138,7 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
             if current.get(rel) == data:
                 continue
             target = out / rel
-            tmp = target.with_name(target.name + ".eprj3-merge.tmp")
+            tmp = target.with_name(target.name + STAGED)
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 staged.append((tmp, target))
@@ -146,24 +146,26 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
             except OSError as exc:
                 raise NotWritten(f"没有写出：在 {target.parent} 里写不了文件（{exc.strerror or exc}）。输出目录里的文件都没有动过。") from exc
         for target in [t for _, t in staged if t.exists()] + [out / rel for rel in current.keys() - files.keys()]:
-            old = target.with_name(target.name + ".eprj3-merge.old")
+            old = target.with_name(target.name + ASIDE)
+            _quietly(old.unlink, missing_ok=True)       # 以前留下的；不删掉的话，挪不动时会把它当成这次挪开的放回去
+            moved.append((old, target))         # 先记下再动手：正好在两步之间被中断，也放得回去
             try:
                 os.replace(target, old)
             except OSError as exc:
                 hint = "多半是别的程序开着它，比如编辑器还开着这个工程；关掉以后再运行一次。" if getattr(exc, "winerror", None) in IN_USE else ""
                 raise NotWritten(f"没有写出：{target} 换不掉（{exc.strerror or exc}）。输出目录里的文件都没有动过。{hint}") from exc
-            moved.append((old, target))
         for tmp, target in staged:
+            placed.append(target)
             try:
                 os.replace(tmp, target)
             except OSError as exc:
                 raise NotWritten(f"没有写出：{target} 放不进去（{exc.strerror or exc}）。输出目录里的文件都没有动过。") from exc
-            placed.append(target)
     except BaseException:
         for target in placed:
             _quietly(target.unlink)
         for old, target in reversed(moved):
-            _quietly(os.replace, old, target)
+            if old.exists():
+                _quietly(os.replace, old, target)
         for tmp, _ in staged:
             _quietly(tmp.unlink, missing_ok=True)
         raise

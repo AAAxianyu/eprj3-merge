@@ -140,6 +140,10 @@ def command(name: str, given: dict) -> list[str]:
     return [*argv, *(str(given[key]) for key in first)]
 
 
+GRACE = 71.0        # 取消以后最多等做合并的进程多少秒，到时还没退就强行结束它。怎么定的见 docs/agents.md
+LAST_WORDS = 5.0    # 进程退出以后，再等它的输出读完多少秒
+
+
 class Call:
     """正在进行的一次工具调用。"""
 
@@ -150,7 +154,6 @@ class Call:
         self.cancelled = False
         self.lock = threading.Lock()
         self.copies: Path | None = None         # 要复验的调用把工程副本放在这里，收尾时按它找这次开的会话
-        self.limit = eda.timeout + 60           # 服务退出前最多等做合并的进程多久，和调用客户端时外层等的一样
         self.busy = False                       # 取消的时候副本目录里有没有东西，有就可能开着会话
         self.tidying = threading.Lock()
         self.tidied = False
@@ -162,12 +165,25 @@ class Call:
             return self.process
 
     def cancel(self) -> None:
-        """Windows 上直接结束做合并的进程，它来不及关会话；macOS 和 Linux 上发中断信号，它自己关。两种都要再由 tidy() 兜底。"""
+        """Windows 上直接结束做合并的进程，它来不及关会话；macOS 和 Linux 上发中断信号，它自己关。两种都要再由 tidy() 兜底。
+        中断信号可能正好落在 Python 标准库刚拿到锁的一瞬，那把锁就没有人放，进程永远退不出去，所以到时间还没退就强行结束它。
+        信号只发一次：再发一次，可能打断它正在做的恢复。"""
         with self.lock:
+            if self.cancelled:
+                return
             self.cancelled = True
-            self.busy = self.busy or self.has_copies()
+            self.busy = self.has_copies()
             if self.process and self.process.poll() is None:
                 self.process.terminate() if os.name == "nt" else self.process.send_signal(signal.SIGINT)
+                timer = threading.Timer(GRACE, self.kill)
+                timer.daemon = True
+                timer.start()
+
+    def kill(self) -> None:
+        with self.lock:
+            if self.process.poll() is None:
+                print(f"取消以后 {GRACE:g} 秒，做合并的进程还没有退出，强行结束了它", file=sys.stderr, flush=True)
+                self.process.kill()
 
     def has_copies(self) -> bool:
         try:
@@ -183,16 +199,11 @@ class Call:
                 self.tidied = True
                 tidy_up(self.copies)
 
-    def settle(self, deadline: float) -> None:
-        """服务退出前：等做合并的进程退出，到期限还没退就强行结束它，然后收尾。"""
-        if self.process is None:
-            return
-        try:
-            self.process.wait(timeout=max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            self.process.kill()
+    def settle(self) -> None:
+        """服务退出前，取消以后：等做合并的进程退出（到时间不退，cancel() 里的计时会强行结束它），然后收尾。"""
+        if self.process is not None:
             self.process.wait()
-        self.tidy()
+            self.tidy()
 
 
 class Server:
@@ -225,9 +236,8 @@ class Server:
             calls = list(self.calls.values())
             for call in calls:
                 call.cancel()
-            deadline = time.monotonic() + max((call.limit for call in calls), default=0)
             for call in calls:
-                call.settle(deadline)
+                call.settle()
                 call.thread.join(10)        # 等它把临时目录删完，不然服务一退出就停在半路，留下没删完的目录
 
     def receive(self, line: bytes) -> None:
@@ -310,7 +320,6 @@ class Server:
             copies.mkdir()
             env[eda.SCRATCH_VARIABLE] = str(copies)
             call.copies = copies if uses_editor else None
-            call.limit = float(given.get("timeout") or eda.timeout) + 60
             with self.editor if uses_editor else threading.Lock():
                 process = call.start([sys.executable, "-P", "-m", "eprj3_merge", argv[0], "--json", str(file), *argv[1:]], env=env,
                                      cwd=where if Path(where).is_dir() else Path(where).parent,
@@ -318,16 +327,24 @@ class Server:
                 if process is None:
                     return refused("已取消")
                 said, spoken = [], []
-                reader = threading.Thread(target=lambda: spoken.append(process.stdout.read()), daemon=True)
-                reader.start()
-                for count, line in enumerate(process.stderr, 1):
-                    said.append(line.rstrip("\n"))
-                    if token is not None and not call.cancelled:
-                        self.send({"method": "notifications/progress", "params": {
-                            "progressToken": token, "progress": count, "message": re.sub(r"^\[ *[\d.]+ 秒\] ", "", said[-1])}})
+
+                def listen() -> None:
+                    for count, line in enumerate(process.stderr, 1):
+                        said.append(line.rstrip("\n"))
+                        if token is not None and not call.cancelled:
+                            self.send({"method": "notifications/progress", "params": {
+                                "progressToken": token, "progress": count, "message": re.sub(r"^\[ *[\d.]+ 秒\] ", "", said[-1])}})
+
+                # 等的是进程退出，不是管道关闭：它起的程序要是还占着管道，它没了，管道也不会关
+                readers = [threading.Thread(target=work, daemon=True) for work in (listen, lambda: spoken.append(process.stdout.read()))]
+                for reader in readers:
+                    reader.start()
                 code = process.wait()
-                reader.join()
-                process.stdout.close(), process.stderr.close()
+                end = time.monotonic() + LAST_WORDS
+                for reader, pipe in zip(readers, (process.stderr, process.stdout)):
+                    reader.join(max(0.0, end - time.monotonic()))
+                    if not reader.is_alive():       # 还有线程在读的管道关不得，会一直等它
+                        pipe.close()
                 if call.cancelled or code not in range(5):
                     call.tidy()
             if not file.exists():           # 没有报告：输入有误，或者没有要合并的

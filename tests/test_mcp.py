@@ -53,6 +53,28 @@ def look(project, pages):
 cli.verify = functools.partial(verify.verify, observer=look)
 """
 
+# 同样放在 PYTHONPATH 里：服务把取消以后等多久改成 2 秒；输出目录名字里有 stuck 的那次合并收到中断信号也不退出，
+# 有 held 的还另起一个占着标准输出和标准错误的程序，它比做合并的进程活得久。其余的合并照 NO_EDITOR 做完。
+STUCK = """
+import os, signal, subprocess, sys, time
+given = sys.orig_argv
+if "mcp" in given:
+    from eprj3_merge import mcp
+    mcp.GRACE = 2.0
+elif any("stuck" in word for word in given):
+    from eprj3_merge import cli
+    def verify(*args, say, **more):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if any("held" in word for word in given):
+            holder = subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(90)"], stdin=subprocess.DEVNULL)
+            with open(os.environ["HOLDER"], "w") as f:
+                f.write(str(holder.pid))
+        say("停在这里")
+        time.sleep(600)
+    cli.verify = verify
+elif "merge" in given:
+""" + "".join("    " + line + "\n" for line in NO_EDITOR.strip().splitlines())
+
 
 class Client:
     """测试用的最小客户端。"""
@@ -342,6 +364,55 @@ class Tools(McpCase):
         self.assertNotIn("要取消的", [n.get("id") for n in client.notices])
         self.assertFalse(Path(sides["out"]).exists())
 
+    def cancel_a_stuck_merge(self, out):
+        """取消一次怎么都不退出的合并，返回客户端。"""
+        hook, valid = self.root / "hook", fake_client(self.root, "fine_client", "print('{\"ok\": true, \"value\": {\"problems\": []}}')\n")
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text(STUCK, encoding="utf-8")
+        holder = self.root / "holder"
+
+        def let_go():
+            with contextlib.suppress(OSError):      # 没有另起程序，或者已经结束了
+                os.kill(int(holder.read_text()), signal.SIGTERM)
+        self.addCleanup(let_go)
+        client = self.start(env={"PYTHONPATH": os.pathsep.join((str(hook), str(ROOT))), "LCEDA_CLI": str(valid), "HOLDER": str(holder)})
+        client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
+            "name": "merge_projects", "arguments": {**self.demo("separate"), "out": str(self.root / out)}, "_meta": {**MODERN, "progressToken": 1}}})
+        self.assertIn("停在这里", client.next()["params"]["message"])
+        client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "要取消的"}})
+        return client
+
+    def test_a_merge_that_will_not_stop_does_not_block_the_next_one(self):
+        """中断信号落在标准库刚拿到锁的一瞬时，做合并的进程永远不退出。到时间要强行结束它，下一次要复验的合并才轮得到。
+        它起的程序还占着管道时也一样：等的是它退出，不是管道关闭。"""
+        for out in ("stuck", "stuck-held"):
+            with self.subTest(out):
+                shutil.rmtree(self.root / "hook", ignore_errors=True)
+                client, start = self.cancel_a_stuck_merge(out), time.monotonic()
+                after = client.call("merge_projects", **self.demo("separate"))["structuredContent"]
+                self.assertLess(time.monotonic() - start, 40)
+                self.assertEqual((after["exit_code"], after["verification"]["ok"]), (0, True), after["status"])
+                code, said = client.close()
+                self.assertEqual(code, 0)
+                if os.name != "nt":                 # Windows 上取消就是直接结束，用不着等
+                    self.assertIn("取消以后 2 秒，做合并的进程还没有退出，强行结束了它", said)
+                self.assertFalse((self.root / out).exists())
+
+    def test_closing_the_input_does_not_wait_long_for_a_cancelled_merge(self):
+        """已经取消、又不退出的合并，关服务时也只等到同一个期限，不等每一步的时限。"""
+        client, start = self.cancel_a_stuck_merge("stuck"), time.monotonic()
+        self.assertEqual(client.close()[0], 0)
+        self.assertLess(time.monotonic() - start, 20)
+
+    def test_the_signal_is_sent_once(self):
+        """取消以后又关掉服务，会再取消一次。信号不能再发：第一次的恢复可能正做到一半。"""
+        call = mcp.Call()
+        call.process = mock.Mock(**{"poll.return_value": None})
+        with mock.patch.object(mcp.threading, "Timer") as timer:
+            call.cancel(), call.cancel()
+        sent = call.process.terminate if os.name == "nt" else call.process.send_signal
+        self.assertEqual((sent.call_count, timer.call_count), (1, 1))
+
     def merge_with_sessions_open(self, env=None):
         """用会记账的假客户端开始一次要复验的合并，等它在客户端里开出会话；客户端每次执行脚本都要等 3 秒，然后报超时。"""
         from test_sessions import FAKE
@@ -397,7 +468,7 @@ class Tools(McpCase):
 
     def test_closing_the_input_stops_the_work(self):
         """关掉标准输入，服务取消正在做的合并，等做合并的进程退出、查过一次客户端，然后退出，不写出结果。
-        假客户端每一步都要 2 秒，所以几秒内就该退出；真实的客户端最多等到每一步的时限再加 60 秒。"""
+        假客户端每一步都要 2 秒，所以几秒内就该退出；真实的客户端最多等 mcp.GRACE 秒。"""
         count = self.root / "次数"
         slow = fake_client(self.root, "slow_client", f"import time\ntime.sleep(2)\nopen({str(count)!r}, 'a').write('x\\n')\nprint('{{\"ok\": false}}')\n")
         client, sides = self.start(env={"LCEDA_CLI": str(slow)}), self.demo("separate")
