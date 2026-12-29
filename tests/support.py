@@ -1,6 +1,7 @@
 """离线测试和编辑器测试共用的部分。"""
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -39,6 +40,32 @@ def fake_client(folder: Path, name: str, body: str) -> Path:
     runnable.write_text(f"#!{sys.executable}\n" + script.read_text(encoding="utf-8"), encoding="utf-8")
     runnable.chmod(0o755)
     return runnable
+
+
+# 假客户端记事用：note() 记一件，events() 按先后读出全部。复验时几个假客户端同时在跑，共用一个文件会丢行（Windows 上追加不是一步做完的），
+# 也会读到别人写了一半的行（Linux 上遇到过），所以每件事各写一个文件，写完再改名。
+JOURNAL = r'''
+import json, os, time, uuid
+def note(**event):
+    os.makedirs(os.environ["FAKE_LOG"], exist_ok=True)
+    name = os.path.join(os.environ["FAKE_LOG"], f"{time.time_ns():020d}-{uuid.uuid4().hex}")
+    with open(name + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(event, f, ensure_ascii=False)
+    os.rename(name + ".tmp", name + ".json")
+
+def events():
+    folder, found = os.environ["FAKE_LOG"], []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.endswith(".json"):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                found.append(json.load(f))
+    return found
+'''
+
+
+def journal(folder: Path) -> list[dict]:
+    """假客户端记下的事，按先后。"""
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
 
 
 def snapshot(root: Path) -> dict[str, bytes]:

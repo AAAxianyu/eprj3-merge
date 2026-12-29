@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT, cases, fake_client, only_on           # noqa: E402
+from support import ROOT, cases, fake_client, journal, only_on  # noqa: E402
 from eprj3_merge import __version__, cli, eda, mcp, output      # noqa: E402
 from test_git import GitCase                                    # noqa: E402
 
@@ -58,7 +58,7 @@ class Client:
     """测试用的最小客户端。"""
 
     def __init__(self, env=None, cwd=ROOT, before=None, argv=("-m", "eprj3_merge")):
-        self.process = subprocess.Popen([sys.executable, *argv, "mcp"], cwd=cwd, env={**os.environ, **(env or {})},
+        self.process = subprocess.Popen([sys.executable, *argv, "mcp"], cwd=cwd, env={**os.environ, "PYTHONFAULTHANDLER": "1", **(env or {})},
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=before)
         self.lines, self.last, self.notices = queue.Queue(), 0, []
         threading.Thread(target=self._read, daemon=True).start()
@@ -92,11 +92,31 @@ class Client:
         if self.process.stdin.closed:
             return None
         self.process.stdin.close()
-        code = self.process.wait(wait)
+        try:
+            code = self.process.wait(wait)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"关掉标准输入 {wait} 秒以后服务还没有退出\n{self.stuck()}") from None
         said = self.process.stderr.read().decode("utf-8")
         for stream in (self.process.stdout, self.process.stderr):
             stream.close()
         return code, said
+
+    def stuck(self) -> str:
+        """服务该退出却没有退出时，它下面还有哪些进程、各停在哪一行。看完就结束它们。"""
+        if os.name == "nt":
+            self.process.kill()
+            return self.process.stderr.read().decode("utf-8", "replace")[-3000:]
+        listed = subprocess.run(["ps", "-axo", "pid,ppid,etime,command"], capture_output=True, encoding="utf-8", errors="replace").stdout
+        rows, mine = [line.split(None, 3) for line in listed.splitlines()[1:]], {str(self.process.pid)}
+        for _ in range(5):
+            mine |= {pid for pid, parent, *_ in rows if parent in mine}
+        rows = [row for row in rows if row[0] in mine]
+        for pid, _, _, command in rows:
+            if "eprj3_merge" in command:        # PYTHONFAULTHANDLER：收到这个信号时把各个线程停在哪里写到标准错误再退出
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(pid), signal.SIGABRT)
+        self.process.wait(10)
+        return "\n".join(" ".join(row)[:200] for row in rows) + "\n" + self.process.stderr.read().decode("utf-8", "replace")[-6000:]
 
 
 class McpCase(unittest.TestCase):
@@ -325,7 +345,7 @@ class Tools(McpCase):
     def merge_with_sessions_open(self, env=None):
         """用会记账的假客户端开始一次要复验的合并，等它在客户端里开出会话；客户端每次执行脚本都要等 3 秒，然后报超时。"""
         from test_sessions import FAKE
-        self.log = self.root / "sessions.jsonl"
+        self.log = self.root / "sessions"
         editor = fake_client(self.root, "fake_editor", FAKE)
         client = self.start(env={"LCEDA_CLI": str(editor), "FAKE_LOG": str(self.log), "FAKE_PLAN": json.dumps({"invoke": "slow", "seconds": 3}), **(env or {})})
         client.send({"jsonrpc": "2.0", "id": "要取消的", "method": "tools/call", "params": {
@@ -340,8 +360,7 @@ class Tools(McpCase):
     def sessions(self) -> tuple[dict, set]:
         """开过的会话（id -> 工程路径），和其中还没关的。"""
         opened, closed = {}, set()
-        for line in self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []:
-            event = json.loads(line)
+        for event in journal(self.log):
             if event["do"] == "open":
                 opened[event["sid"]] = event["path"]
             elif event["do"] == "close":
@@ -360,7 +379,7 @@ class Tools(McpCase):
         opened, alive = sessions()
         if alive:                           # 服务在取消以后出的错不回给客户端，只能看它的标准错误
             _, said = client.close()
-            self.fail(f"还开着 {sorted(alive)}\n服务的标准错误：\n{said[-3000:]}\n假客户端的日志：\n{log.read_text(encoding='utf-8')[-3000:]}")
+            self.fail(f"还开着 {sorted(alive)}\n服务的标准错误：\n{said[-3000:]}\n假客户端的日志：\n{str(journal(log))[-3000:]}")
         for path in opened.values():
             self.assertIn(os.sep + "copies" + os.sep, path)
             self.assertIn("eprj3-merge-mcp-", path)

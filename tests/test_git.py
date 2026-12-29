@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT, cases, fake_client, only_on, tags     # noqa: E402
+from support import JOURNAL, ROOT, cases, fake_client, journal, only_on, tags  # noqa: E402
 from eprj3_merge import doctor, eda                             # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 
@@ -504,17 +504,17 @@ class Programs(GitCase):
 
     def test_client_does_not_run_in_the_current_folder(self):
         """客户端会再按名字起别的程序，所以不在用户的仓库里起它；路径参数都要是绝对路径。"""
-        log = self.tmp / "记录.jsonl"
-        client = fake_client(self.tmp, "client", f"import json, os\nopen({str(log)!r}, 'a', encoding='utf-8').write(json.dumps([os.getcwd(), sys.argv[1:]]) + '\\n')\nprint('{{\"ok\": false}}')\n")
-        self.env["LCEDA_CLI"] = str(client)
+        log = self.tmp / "记录"
+        client = fake_client(self.tmp, "client", JOURNAL + "note(cwd=os.getcwd(), args=sys.argv[1:])\nprint('{\"ok\": false}')\n")
+        self.env |= {"LCEDA_CLI": str(client), "FAKE_LOG": str(log)}
         self.assertEqual(self.merge("other"), 4, self.said)
-        with contextlib.chdir(self.repo), mock.patch.dict(os.environ, {"LCEDA_CLI": str(client)}):
+        with contextlib.chdir(self.repo), mock.patch.dict(os.environ, {"LCEDA_CLI": str(client), "FAKE_LOG": str(log)}):
             doctor.check_version(), doctor.check_connection()
             for call in (lambda: eda.validate("板子.eprj3"), lambda: eda.session("板子.eprj3").__enter__()):
                 self.assertRaises(eda.EdaError, call)
-        seen = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual({Path(cwd).resolve() for cwd, _ in seen}, {ROOT})
-        paths = [args[args.index(flag) + 1] for _, args in seen for flag in ("--file", "--path") if flag in args]
+        seen = journal(log)
+        self.assertEqual({Path(e["cwd"]).resolve() for e in seen}, {ROOT})
+        paths = [args[args.index(flag) + 1] for args in (e["args"] for e in seen) for flag in ("--file", "--path") if flag in args]
         self.assertGreaterEqual(len(paths), 3)
         self.assertEqual([path for path in paths if not Path(path).is_absolute()], [])
 

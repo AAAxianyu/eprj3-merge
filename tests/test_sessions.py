@@ -8,30 +8,19 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import CommandCase, fake_client                    # noqa: E402
+from support import JOURNAL, CommandCase, fake_client, journal  # noqa: E402
 from eprj3_merge import eda                                     # noqa: E402
 
-FAKE = r'''
-import json, os, time, uuid
-log, plan = os.environ["FAKE_LOG"], json.loads(os.environ.get("FAKE_PLAN") or "{}")
+FAKE = JOURNAL + r'''
+plan = json.loads(os.environ.get("FAKE_PLAN") or "{}")
 args = sys.argv[1:]
 named = dict(zip(args[2::2], args[3::2])) if args[:1] == ["session"] else dict(zip(args[1::2], args[2::2]))
-
-def events():
-    try:
-        with open(log, encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except FileNotFoundError:
-        return []
-
-def note(**event):
-    with open(log, "a", encoding="utf-8") as f:
-        f.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 def answer(value=None, code=None):
     print(json.dumps({"ok": code is None, "value": value, **({"error": {"code": code, "message": code}} if code else {})}))
@@ -72,7 +61,7 @@ else:
 
 class FakeEditor:
     def start_editor(self, root: Path, plan: dict | None = None):
-        self.log = root / "sessions.jsonl"
+        self.log = root / "sessions"
         client = fake_client(root, "fake_editor", FAKE)
         for patch in (mock.patch.dict(os.environ, {"LCEDA_CLI": str(client), "FAKE_LOG": str(self.log), "FAKE_PLAN": json.dumps(plan or {})}),
                       mock.patch.object(eda, "_asked", set()), mock.patch.object(eda, "_open", {})):
@@ -85,8 +74,7 @@ class FakeEditor:
     def alive(self) -> dict[str, str]:
         """会话 id -> 工程路径，只算还活着的。"""
         seen = {}
-        for line in self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []:
-            event = json.loads(line)
+        for event in journal(self.log):
             if event["do"] == "open":
                 seen[event["sid"]] = event["path"]
             elif event["do"] == "close":
@@ -94,8 +82,19 @@ class FakeEditor:
         return seen
 
     def someone_else(self, sid: str, path: str, **more):
-        with self.log.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"do": "open", "sid": sid, "path": path, **more}, ensure_ascii=False) + "\n")
+        self.log.mkdir(exist_ok=True)
+        (self.log / f"{time.time_ns():020d}-{sid}.json").write_text(json.dumps({"do": "open", "sid": sid, "path": path, **more}), encoding="utf-8")
+
+
+class Journal(unittest.TestCase):
+    """假客户端记的事靠得住，下面的测试才说明得了问题：几个进程同时记、同时读，一件不丢，也读不到写了一半的。"""
+
+    def test_nothing_is_lost_when_several_clients_write_at_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code = JOURNAL + "import sys\nfor n in range(40):\n    note(who=sys.argv[1], n=n)\n    events()\n"
+            running = [subprocess.Popen([sys.executable, "-c", code, str(who)], env={**os.environ, "FAKE_LOG": tmp}, stderr=subprocess.PIPE) for who in range(6)]
+            self.assertEqual([(p.communicate()[1], p.returncode) for p in running], [(b"", 0)] * 6)
+            self.assertEqual({(e["who"], e["n"]) for e in journal(Path(tmp))}, {(str(who), n) for who in range(6) for n in range(40)})
 
 
 class LargeResults(unittest.TestCase):
@@ -281,22 +280,11 @@ class MergeExits(FakeEditor, CommandCase):
             self.assertIn(f"session close --session {sid} --destroy true", text)
 
 
-LOADING = r'''
-import json, os, re, time, uuid
-log, plan = os.environ["FAKE_LOG"], json.loads(os.environ["FAKE_PLAN"])
+LOADING = JOURNAL + r'''
+import re
+plan = json.loads(os.environ["FAKE_PLAN"])
 args = sys.argv[1:]
 named = dict(zip(args[2::2], args[3::2])) if args[:1] == ["session"] else dict(zip(args[1::2], args[2::2]))
-
-def events():
-    try:
-        with open(log, encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except FileNotFoundError:
-        return []
-
-def note(**event):
-    with open(log, "a", encoding="utf-8") as f:
-        f.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 def answer(value=None, code=None):
     print(json.dumps({"ok": code is None, "value": value, **({"error": {"code": code, "message": code}} if code else {})}))
@@ -370,7 +358,7 @@ class NotReadyYet(CommandCase):
 
     def setUp(self):
         super().setUp()
-        self.log = self.root / "sessions.jsonl"
+        self.log = self.root / "sessions"
         client = fake_client(self.root, "loading_editor", LOADING)
         for patch in (mock.patch.dict(os.environ, {"LCEDA_CLI": str(client), "FAKE_LOG": str(self.log)}), mock.patch.object(eda, "_asked", set()),
                       mock.patch.object(eda, "_open", {}), mock.patch.object(eda.Session.retry, "__defaults__", (*eda.Session.retry.__defaults__[:-1], 0.0))):
@@ -381,7 +369,7 @@ class NotReadyYet(CommandCase):
     def merge(self, name, *options, ready_after=0, settled_after=0):
         with mock.patch.dict(os.environ, {"FAKE_PLAN": json.dumps({"ready_after": ready_after, "settled_after": settled_after})}):
             code, text = self.run_case(name, *options)
-        self.did = [json.loads(line)["do"] for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.did = [event["do"] for event in journal(self.log)]
         self.assertEqual(self.did.count("open"), self.did.count("close"))
         return code, text, json.loads(self.report.read_text(encoding="utf-8"))
 
