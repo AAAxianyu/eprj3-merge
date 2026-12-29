@@ -444,13 +444,16 @@ class Tools(McpCase):
         client = self.merge_with_sessions_open()
         sessions, log = self.sessions, self.log
         client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "要取消的"}})
-        deadline = time.monotonic() + 60
-        while sessions()[1] and time.monotonic() < deadline:
+        # 等这次调用的临时目录删掉再看：那时做合并的进程已经退出，服务也收过尾。不能一看到都关了就算：手上的几份工程要重做时，
+        # 会再开一批会话，两批之间有几十毫秒一个都没开着。中断信号撞上标准库的锁时，过了 GRACE 秒才强行结束，要等得比它长
+        folders = {Path(path.split(os.sep + "copies" + os.sep)[0]) for path in sessions()[0].values()}
+        deadline = time.monotonic() + mcp.GRACE + 30
+        while any(f.exists() for f in folders) and time.monotonic() < deadline:
             time.sleep(0.5)
-        opened, alive = sessions()
-        if alive:                           # 服务在取消以后出的错不回给客户端，只能看它的标准错误
+        (opened, alive), left = sessions(), sorted(str(f) for f in folders if f.exists())
+        if alive or left:                   # 服务在取消以后出的错不回给客户端，只能看它的标准错误
             _, said = client.close()
-            self.fail(f"还开着 {sorted(alive)}\n服务的标准错误：\n{said[-3000:]}\n假客户端的日志：\n{str(journal(log))[-3000:]}")
+            self.fail(f"还开着 {sorted(alive)}，没有收尾的临时目录 {left}\n服务的标准错误：\n{said[-3000:]}\n假客户端的日志：\n{str(journal(log))[-3000:]}")
         for path in opened.values():
             self.assertIn(os.sep + "copies" + os.sep, path)
             self.assertIn("eprj3-merge-mcp-", path)

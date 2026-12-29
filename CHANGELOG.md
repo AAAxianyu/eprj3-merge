@@ -13,6 +13,8 @@
 
 已知还有一处没有改：在终端里直接按 Ctrl-C，也可能碰上同样的锁，见 [README](README.md#已知限制)。
 
+0.9.5 没有在 Windows 实机上补测，那里的结果最新到 0.9.4，见 [docs/windows.md](docs/windows.md)。
+
 ## 0.9.4
 
 ### 安全
