@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import __version__, eda
 from .output import check_report, left_open, reason
+from .programs import HOME
 from .records import FormatError
 
 MODERN = ("2026-07-28",)
@@ -144,6 +145,8 @@ class Call:
 
     def __init__(self):
         self.process: subprocess.Popen | None = None
+        self.thread: threading.Thread | None = None
+        self.folder: Path | None = None         # 这次调用的临时目录，用完就删
         self.cancelled = False
         self.lock = threading.Lock()
         self.copies: Path | None = None         # 要复验的调用把工程副本放在这里，收尾时按它找这次开的会话
@@ -225,6 +228,7 @@ class Server:
             deadline = time.monotonic() + max((call.limit for call in calls), default=0)
             for call in calls:
                 call.settle(deadline)
+                call.thread.join(10)        # 等它把临时目录删完，不然服务一退出就停在半路，留下没删完的目录
 
     def receive(self, line: bytes) -> None:
         try:
@@ -270,7 +274,8 @@ class Server:
             return self.error(rid, INVALID_PARAMS, f"没有这个工具：{name}")
         call = self.calls[rid] = Call()
         token = meta.get("progressToken")
-        threading.Thread(target=self.answer, args=(rid, call, name, params.get("arguments") or {}, token, reply), daemon=True).start()
+        call.thread = threading.Thread(target=self.answer, args=(rid, call, name, params.get("arguments") or {}, token, reply), daemon=True)
+        call.thread.start()
 
     def answer(self, rid, call: Call, name: str, given: dict, token, reply) -> None:
         try:
@@ -278,6 +283,8 @@ class Server:
         except Exception as exc:            # 服务自己的问题也要回一句，不能让对方一直等
             report = refused(f"MCP 服务出错：{type(exc).__name__}: {exc}")
         finally:
+            if call.folder and call.folder.exists():
+                print(f"收尾：临时目录 {call.folder} 没有删干净，可以自己删掉", file=sys.stderr, flush=True)
             self.calls.pop(rid, None)
         if not call.cancelled:
             reply({"content": [{"type": "text", "text": json.dumps(report, ensure_ascii=False)}], "structuredContent": report,
@@ -288,13 +295,16 @@ class Server:
         if wrong:
             return refused(wrong)
         with tempfile.TemporaryDirectory(prefix="eprj3-merge-mcp-", ignore_cleanup_errors=True) as tmp:
-            file = Path(tmp) / "report.json"
+            call.folder = Path(tmp)
+            file = call.folder / "report.json"
             argv = command(name, given)
-            where = given.get("repo") or given.get("copy") or tmp
+            where = given.get("repo") or given.get("copy") or str(HOME)
             if not Path(where).exists():
                 return refused(f"找不到 {where}")
-            env = {**os.environ, "PYTHONIOENCODING": "utf-8",
-                   "PYTHONPATH": os.pathsep.join(filter(None, (str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH"))))}
+            # 工作目录是用户的仓库，里面可能有别人写的 json.py 之类的同名文件。-P 不让 Python 从工作目录找模块；
+            # PYTHONPATH 里空的一项也等于工作目录，-P 不管它，所以只留绝对路径
+            paths = [str(HOME), *(p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if os.path.isabs(p))]
+            env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": os.pathsep.join(paths)}
             uses_editor = name in ("merge_projects", "git_merge") and given.get("verify", True)
             copies = Path(tmp) / "copies"           # 这次调用的工程副本都放这里，事后靠它认出这次开的会话
             copies.mkdir()
@@ -302,7 +312,7 @@ class Server:
             call.copies = copies if uses_editor else None
             call.limit = float(given.get("timeout") or eda.timeout) + 60
             with self.editor if uses_editor else threading.Lock():
-                process = call.start([sys.executable, "-m", "eprj3_merge", argv[0], "--json", str(file), *argv[1:]], env=env,
+                process = call.start([sys.executable, "-P", "-m", "eprj3_merge", argv[0], "--json", str(file), *argv[1:]], env=env,
                                      cwd=where if Path(where).is_dir() else Path(where).parent,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
                 if process is None:

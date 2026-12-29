@@ -213,9 +213,6 @@ def as_dict(result: Result, verification: Verification | None, status: str, exit
     }
 
 
-SLOW_WINDOWS = "Windows 上实测一步常要等 120 秒以上，先用 --timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600"
-
-
 def left_open(ids: list[str]) -> str:
     """没能关掉的无界面会话：写明会话 id 和关掉它们的命令。"""
     try:

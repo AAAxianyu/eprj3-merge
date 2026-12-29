@@ -40,6 +40,16 @@ class Hosts(unittest.TestCase):
                 self.assertEqual(Path(server["command"]).name, "eprj3-merge")
                 self.assertEqual(server["args"], ["mcp"])
 
+    def test_module_path_comes_with_the_safe_path(self):
+        """凡是教人设 PYTHONPATH 的地方，同一段里都要设 PYTHONSAFEPATH，不然当前目录里的文件会被当成程序执行。"""
+        found = 0
+        for file in (ROOT / "README.md", *(ROOT / "docs").glob("*.md"), *(ROOT / "skills").rglob("*.md"), *(ROOT / "trials").glob("*.md")):
+            for block in file.read_text(encoding="utf-8").split("\n\n"):
+                if re.search(r"PYTHONPATH\W*[=:]|环境变量.*`PYTHONPATH`", block):
+                    found += 1
+                    self.assertIn("PYTHONSAFEPATH", block, file.name)
+        self.assertGreaterEqual(found, 3)
+
     def test_skill_folder_matches_its_name(self):
         """多数宿主要求目录名和 SKILL.md 里的 name 一样；表里写的目录也都以这个名字结尾。"""
         folder, = (ROOT / "skills").iterdir()

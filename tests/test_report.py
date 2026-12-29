@@ -436,7 +436,7 @@ class WaitingInAMerge(CommandCase):
             with mock.patch.object(contextlib, "redirect_stderr", lambda stream: contextlib.nullcontext()):
                 code, text = self.run_case("separate")
         self.assertEqual(code, 0)
-        self.assertRegex(said.getvalue(), r"秒\] 还在等客户端，已等 0\.2 秒。客户端偶尔会停住，每一步最多等 120 秒")
+        self.assertRegex(said.getvalue(), r"秒\] 还在等客户端，已等 0\.2 秒。每一步最多等 120 秒，还没有回应就自动重做一次")
         self.assertNotIn("还在等", text)
 
 

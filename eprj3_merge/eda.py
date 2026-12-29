@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,11 +15,15 @@ import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from .programs import HOME, on_path
+
 MAC_CLI = "/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro"
 
 
-# 这几个代码是我们自己定的：找不到客户端；输出不是完整的 JSON；读取类调用重试了几次还是空的
+# 这几个代码是我们自己定的：找不到客户端；输出不是完整的 JSON；读取类调用重试了几次还是空的；
+# 等满时限工程还没有就绪；等满时限原理图的各份文档还没有一致
 NOT_FOUND, BROKEN_REPLY, EMPTY_READ = "NOT_FOUND", "BROKEN_REPLY", "EMPTY_READ"
+NOT_READY, UNSETTLED = "NOT_READY", "UNSETTLED"
 TIMEOUT_VARIABLE = "EPRJ3_MERGE_TIMEOUT"
 SCRATCH_VARIABLE = "EPRJ3_MERGE_SCRATCH"     # 工程副本建在这个目录下；MCP 服务和验收脚本靠它认出一次运行开的会话
 DEFAULT_TIMEOUT = 120.0
@@ -41,7 +44,8 @@ QUIET = 15.0                        # 等客户端时这么久没有新的进度
 # 读回来一直是空的：机器很忙时，同时开着的几个会话有时一起读不到工程里的文档，换新会话重做时实测都读到了（4.1.128）
 RETRY = {"SESSION_DEAD": "客户端会话崩溃", "REQUEST_TIMEOUT": "客户端没有响应", BROKEN_REPLY: "客户端的输出不完整",
          "BRIDGE_NOT_READY": "客户端的脚本环境没有准备好",        # 会话里的页面 20 秒内没有就绪
-         EMPTY_READ: "客户端读回来一直是空的"}
+         EMPTY_READ: "客户端读回来一直是空的",
+         NOT_READY: "工程一直没有就绪", UNSETTLED: "原理图的各份文档一直没有一致"}
 
 
 class EdaError(RuntimeError):
@@ -51,10 +55,15 @@ class EdaError(RuntimeError):
 
 
 def locate() -> str:
-    """客户端可执行文件：环境变量 LCEDA_CLI > PATH > macOS 默认安装位置。"""
-    for cand in (os.environ.get("LCEDA_CLI"), shutil.which("lceda-pro"), shutil.which("easyeda-pro")):
-        if cand:
-            return cand
+    """客户端可执行文件的完整路径：环境变量 LCEDA_CLI > PATH > macOS 默认安装位置。"""
+    given = os.environ.get("LCEDA_CLI")
+    if given and os.path.dirname(given):
+        return os.path.abspath(given)
+    if given and not on_path(given):
+        raise EdaError(f"环境变量 LCEDA_CLI 写的是 {given}，PATH 里没有它，请写完整路径", NOT_FOUND)
+    for name in (given, "lceda-pro", "easyeda-pro"):
+        if name and (found := on_path(name)):
+            return found
     if sys.platform == "darwin" and Path(MAC_CLI).exists():
         return MAC_CLI
     raise EdaError("找不到嘉立创EDA专业版客户端，请用环境变量 LCEDA_CLI 指定可执行文件", NOT_FOUND)
@@ -72,11 +81,12 @@ def environment() -> dict[str, str]:
 
 def call(*args: str, stdin: str | None = None):
     """执行一条 CLI 命令，返回 value；ok 不为真时抛 EdaError。
+    CLI 不在用户的目录里起，所以参数里的路径都要是绝对路径。
     没有要给的输入时，CLI 的标准输入接空设备，不接这边的：MCP 服务的标准输入是协议管道，主线程一直在上面读，
     Windows 上子进程接了同一根管道，启动时就会卡住，直到管道里来了下一行。"""
     given = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:                # 多等一会儿：客户端自己先报超时，能说清是哪一步
-        proc = subprocess.run([locate(), *args], **given, capture_output=True, encoding="utf-8", timeout=timeout + 60, env=environment())
+        proc = subprocess.run([locate(), *args], **given, capture_output=True, encoding="utf-8", timeout=timeout + 60, env=environment(), cwd=HOME)
     except FileNotFoundError:
         raise EdaError(f"找不到客户端 {locate()}，请检查环境变量 LCEDA_CLI", NOT_FOUND) from None
     except subprocess.TimeoutExpired:
@@ -94,7 +104,7 @@ def call(*args: str, stdin: str | None = None):
 
 
 def validate(path: str | Path, lenient: bool = False, max_problems: int = 100000) -> dict:
-    args = ["format", "validate", "--file", str(path), "--max-problems", str(max_problems)]
+    args = ["format", "validate", "--file", os.path.abspath(path), "--max-problems", str(max_problems)]
     if lenient:
         args += ["--lenient", "true"]
     return call(*args)
@@ -153,11 +163,19 @@ class Session:
         return call(*cmd, stdin=script)
 
     def retry(self, code: str, args: dict | None = None, tries: int = 10, wait: float = 1.0):
-        """读取类调用：结果为空就重试（打开工程后的第一次读取可能返回空）。"""
-        for _ in range(tries):
+        """读取类调用：读回空的就隔一会儿再问，最多 tries 次（文档刚打开时第一次读取可能返回空）。
+        脚本返回 {again: 代码} 时没有去读，是还没到能读的时候：这种不占次数，从第一次问起，一直问到每一步的时限。"""
+        start, asked = time.monotonic(), 0
+        while tries > 0:
             value = self.run(code, args)
-            if value:
+            asked += 1
+            if again := value.get("again") if isinstance(value, dict) else None:
+                if (waited := time.monotonic() - start) >= timeout:
+                    raise EdaError(f"{RETRY[again]}，等了 {waited:.0f} 秒、问了 {asked} 次，没有去读", again)
+            elif value:
                 return value
+            else:
+                tries -= 1
             time.sleep(wait)
         raise EdaError("读取一直为空", EMPTY_READ)
 
@@ -170,6 +188,16 @@ _asked: set[str] = set()            # 本进程让客户端打开过的工程索
 def scratch() -> tempfile.TemporaryDirectory:
     """放工程副本的临时目录。设了 EPRJ3_MERGE_SCRATCH 就建在那个目录下面。"""
     return tempfile.TemporaryDirectory(prefix="eprj3-merge-", dir=os.environ.get(SCRATCH_VARIABLE) or None)
+
+
+def slow_place() -> str:
+    """工程副本会不会建在实测偏慢的位置：macOS 的 /private/tmp 下面，TMPDIR 没有设或者设成 /tmp 时就在那里。是就返回一句提示。只提示，不替人换。
+    不提 EPRJ3_MERGE_SCRATCH：经 MCP 调用时它由服务自己设，TMPDIR 两边都管用。"""
+    where = os.path.realpath(os.environ.get(SCRATCH_VARIABLE) or tempfile.gettempdir())
+    if sys.platform != "darwin" or not f"{where}/".startswith("/private/tmp/"):
+        return ""
+    return (f"工程副本现在建在 {where} 下面，macOS 上实测在 /private/tmp 下从打开工程到读出文档列表约 28 秒，放在别处约 13 秒；"
+            "把环境变量 TMPDIR 设回 getconf DARWIN_USER_TEMP_DIR 给出的目录会快一些")
 
 
 @contextmanager

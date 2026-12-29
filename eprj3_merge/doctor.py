@@ -13,14 +13,17 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import eda
+from . import eda, gitrepo
 from .observe import observe
-from .output import SLOW_WINDOWS
+from .programs import HOME
 from .project import Project
 
 PYTHON = (3, 12)                    # 自动测试覆盖的最低版本
 OLDEST, TESTED = (4, 1, 70), (4, 1, 128)        # 官方文档写明带命令行的最低版本；带客户端实测过的版本
 OK, BAD, NOTE, SKIPPED = "可用", "要修", "提醒", "没查"
+# 客户端没开着时，带复验的合并照样能做：第一次开会话就会把客户端带起来，合并完留在后台，没有窗口（macOS、Windows 11 各试过一次，4.1.128）
+NOT_OPEN = "没有连上，客户端多半没有开着"
+STARTS_ITSELF = "带复验的合并会自己在后台把客户端带起来；合并完它留在后台，没有窗口，工具不替你结束它"
 MODES = {"HALF_OFFLINE": "半离线", "OFFLINE": "全离线", "ONLINE": "全在线"}
 INSTALL = "到 lceda.cn 下载安装专业版客户端"
 WHERE = {
@@ -29,7 +32,7 @@ WHERE = {
 }
 ELSEWHERE = f"没有装就{INSTALL}；已经装了，用 export LCEDA_CLI=… 写明可执行文件（要有执行权限）"
 # 打开自带案例的无界面会话要多久，拿来和这台机器比。参考值：2026-12-24 在 macOS arm64（Apple 芯片）、客户端 4.1.128 上实测 19 秒。
-# 2026-12-25 在一台 Windows 11（16 GB，无桌面的 SSH 会话）上是 55 秒，那台机器上复验一步常常超过默认的 120 秒，放到 600 秒才都做完。
+# 在一台 Windows 11（16 GB，无桌面的 SSH 会话，电源模式「最佳能效」）上是 51 到 55 秒，主要慢在每起一次客户端命令行约 3 秒，macOS 上约 0.7 秒。
 REFERENCE_SECONDS, SLOWER = 19, 2
 
 
@@ -55,9 +58,11 @@ def check_python() -> Item:
 
 def check_git() -> Item:
     fix = "只用 merge 时不需要。要用 git-merge，就装上 Git，并让 git 命令在 PATH 里"
-    if not shutil.which("git"):
+    try:
+        git = gitrepo.program()
+    except gitrepo.GitError:
         return Item("Git", NOTE, "没有找到", fix)
-    said = subprocess.run(["git", "--version"], capture_output=True, encoding="utf-8", errors="replace")
+    said = subprocess.run([git, "--version"], capture_output=True, encoding="utf-8", errors="replace")
     return Item("Git", OK, said.stdout.strip().removeprefix("git version ")) if not said.returncode else Item("Git", NOTE, said.stderr.strip()[:200], fix)
 
 
@@ -75,7 +80,7 @@ def check_version() -> Item:
     """帮助的第一行是产品名和版本，例如 JLCEDA Pro 4.1.128.eafc08c8。这条命令不需要客户端开着。"""
     try:
         said = subprocess.run([eda.locate(), "--help"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
-                              env=eda.environment())
+                              env=eda.environment(), cwd=HOME)
         lines = (said.stdout or said.stderr).strip().splitlines()
     except (OSError, subprocess.TimeoutExpired) as exc:
         lines = [str(exc)]
@@ -96,7 +101,7 @@ def check_connection() -> Item:
     except (eda.EdaError, OSError) as exc:
         return Item("正开着的客户端", BAD, f"没有回应：{exc}", "打开客户端，等主窗口出来以后再运行一次")
     if not reply.get("connected"):
-        return Item("正开着的客户端", BAD, "没有连上", "打开客户端，等主窗口出来以后再运行一次")
+        return Item("正开着的客户端", BAD, NOT_OPEN, f"想接着查下面两项，就打开客户端，等主窗口出来以后再运行一次。不打开也可以直接合并：{STARTS_ITSELF}")
     if reply.get("versionMatch") is False:
         return Item("正开着的客户端", BAD, f"正开着的是 {reply.get('bridgeVersion')}，和可执行文件的版本不同", "退出客户端再重新打开；还不行就升级客户端")
     return Item("正开着的客户端", OK, "已连上")
@@ -124,14 +129,13 @@ def check_session() -> Item:
         seen = observe(Project.load(sample()))
     except (eda.EdaError, OSError) as exc:
         return Item("无界面会话", BAD, f"没有做成：{exc}",
-                    "原样再运行一次；反复不行，就退出客户端重新打开，关掉一些占资源的程序，或者用 --timeout 加大等待时间"
-                    + (f"。{SLOW_WINDOWS}" if sys.platform == "win32" else ""))
+                    "；".join(filter(None, ("原样再运行一次；反复不行，就退出客户端重新打开，关掉一些占资源的程序，或者用 --timeout 多等一会儿", eda.slow_place()))))
     seconds = time.monotonic() - start
     pins = sum(len(p) for nets in (seen.schematics, seen.pcbs) for net in nets.values() for p in net.values())
     found = f"打开自带的案例工程，读到 {pins} 个引脚的网表和 DRC，用了 {seconds:.0f} 秒，会话已关闭"
-    if seconds > REFERENCE_SECONDS * SLOWER and eda.timeout < 600:
-        return Item("无界面会话", NOTE, f"{found}；比参考的 {REFERENCE_SECONDS} 秒（macOS arm64）慢 {seconds / REFERENCE_SECONDS:.1f} 倍",
-                    f"复验时一步可能超过现在的 {eda.timeout:g} 秒：用 --timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600")
+    if seconds > REFERENCE_SECONDS * SLOWER:
+        return Item("无界面会话", NOTE, f"{found}；是参考的 {REFERENCE_SECONDS} 秒（macOS arm64）的 {seconds / REFERENCE_SECONDS:.1f} 倍",
+                    "；".join(filter(None, ("能用，带复验的合并也会相应地慢。关掉一些占资源的程序会快一些", eda.slow_place()))))
     return Item("无界面会话", OK, found)
 
 
@@ -158,7 +162,8 @@ def about() -> list[str]:
     if sys.platform == "darwin" and platform.machine() == "arm64":
         return []
     if sys.platform == "win32":
-        return ["Windows 11 上带复验实测过（SSH 无桌面会话、16 GB 机器、客户端 4.1.128）：doctor 通过，客户端不锁工程文件，"
-                "工程开着时就地合并与带复验合并通过；doctor 的会话检查每次是 macOS 的 2.7 到 2.9 倍，带复验的一次合并用过 53 到 865 秒、随用例不同（macOS 上 32 到 73 秒），原因没有查明；先把超时放大到 600 秒（--timeout 600 或设 EPRJ3_MERGE_TIMEOUT=600）；"
-                "完整档没有入库结果。工具和客户端要在同一个登录会话里，不然无界面会话读回为空"]
+        return ["Windows 11 上带复验在一台机器上实测过（SSH 无桌面会话、16 GB、电源模式「最佳能效」、客户端 4.1.128）：doctor 通过，客户端不锁工程文件，"
+                "工程开着时就地合并与带复验合并通过。0.9.3 常常等满时限也没有回应：工程没有就绪时就去读，后面的读取可能不再返回；0.9.4 改成就绪了才读，"
+                "那台机器上试过 26 次合并，都做完了，一次 83 到 208 秒、随用例不同。完整档没有入库结果。"
+                "工具和客户端要在同一个登录会话里，不然无界面会话读回为空"]
     return ["带复验的流程只在 macOS arm64 和一台 Windows 11 上实测过；这个系统只自动测试了不带客户端的部分。上面都可用时应当能用，但没有验证过"]

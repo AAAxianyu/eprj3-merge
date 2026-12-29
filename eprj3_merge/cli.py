@@ -75,7 +75,10 @@ def cmd_doctor(args) -> int:
         left = eda.tidy()
     bad = [item.name for item in items if item.state == doctor.BAD]
     notes = doctor.about() + ([output.left_open(left)] if left else [])
-    status = ("要先修：" + "、".join(bad) + "。不带复验的合并（--no-verify）不需要客户端") if bad else "合并和复验都可以用。"
+    if [item.found for item in items if item.state == doctor.BAD] == [doctor.NOT_OPEN]:
+        status = f"没有查完：客户端没有开着。{doctor.STARTS_ITSELF}。不带复验的合并（--no-verify）不需要客户端"
+    else:
+        status = ("要先修：" + "、".join(bad) + "。不带复验的合并（--no-verify）不需要客户端") if bad else "合并和复验都可以用。"
     for note in notes:
         print(f"提示：{note}")
     print(status)
@@ -168,9 +171,8 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
     verification, retries, start = None, [], time.monotonic()
     speak = lambda text: print(f"[{time.monotonic() - start:5.1f} 秒] {text}", file=sys.stderr, flush=True)
     eda.timeout = args.timeout
-    slow = f"。{output.SLOW_WINDOWS}" if output.WINDOWS and args.timeout < 600 else ""
     try:
-        with eda.waiting(speak, f"。客户端偶尔会停住，每一步最多等 {args.timeout:g} 秒，还没有回应就自动重做一次{slow}") as say:
+        with eda.waiting(speak, f"。每一步最多等 {args.timeout:g} 秒，还没有回应就自动重做一次") as say:
             if result.stale_pours:
                 say("两边都动过铜，先用编辑器重铺：" + "、".join(result.stale_pours))
                 eda.retry_crashed(lambda: repour(result.project, result.stale_pours), "重铺铜", retries, say)
@@ -190,9 +192,14 @@ def combine(base: Project, ours: Project, theirs: Project, args, extra=(), as_is
     except (eda.EdaError, OSError) as exc:
         if getattr(exc, "code", None) == eda.NOT_FOUND:
             result.notes.append("运行 eprj3-merge doctor，会逐项检查缺什么、怎么修")
+        elif getattr(exc, "code", None) in (eda.NOT_READY, eda.UNSETTLED):
+            result.notes.append("这不是冲突，也不是合并结果有问题，是客户端到时限还没有把工程准备好。没有准备好就不去读，所以没有结论。"
+                                f"关掉一些占资源的程序，再运行一次这条命令；工程很大时可以用 --timeout 多等一会儿（这次每一步最多等 {args.timeout:g} 秒）")
         else:
             result.notes.append("这不是冲突，也不是合并结果有问题，是客户端中途出了状况。原样再运行一次这条命令就行；"
-                                f"反复超时，就关掉一些占资源的程序，或者用 --timeout 加大等待时间（这次每一步最多等 {args.timeout:g} 秒）{slow}")
+                                f"反复这样，就关掉一些占资源的程序，或者退出客户端重新打开；工程很大时也可以用 --timeout 多等一会儿（这次每一步最多等 {args.timeout:g} 秒）")
+        if getattr(exc, "code", None) != eda.NOT_FOUND and (place := eda.slow_place()):
+            result.notes.append(place)
         return NO_CLIENT, f"无法完成复验：{exc}", result, verification
     finally:                # 不管怎样结束，都关掉自己开的无界面会话；关不掉的写进报告
         if left := eda.tidy():

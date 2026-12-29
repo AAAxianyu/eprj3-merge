@@ -78,12 +78,27 @@ class Doctor(unittest.TestCase):
                 ({"--help": "bash 5.2"}, "客户端版本", "4.1.128"),
                 ({"--help": "JLCEDA Pro 4.1.60.aaaa"}, "客户端版本", "升级"),
                 ({"--help": "JLCEDA Pro 4.1.127.aaaa"}, "客户端版本", "升级"),
-                ({"doctor": fine(NOT_RUNNING)}, "正开着的客户端", "打开客户端"),
                 ({"doctor": gone}, "正开着的客户端", "打开客户端"),
                 ({"doctor": fine({**CONNECTED, "versionMatch": False})}, "正开着的客户端", "重新打开")):
             with self.subTest(changes):
                 self.check_broken(self.client(**changes), broken, words)
         self.check_broken(str(self.root / "没有这个文件"), "客户端", "LCEDA_CLI")
+
+    def test_a_closed_client_is_no_reason_not_to_merge(self):
+        """客户端没开着时后面两项查不了，可带复验的合并会自己把它带起来，所以不说「要先修」；也说清它会留在后台。"""
+        def never(project):
+            raise AssertionError("不该替人把客户端带起来")
+        code, text, items = self.run_doctor(self.client(doctor=fine(NOT_RUNNING)), observe=never)
+        self.assertEqual((code, items["正开着的客户端"]["state"]), (4, doctor.BAD))
+        self.assertEqual({items[n]["state"] for n in ("运行模式", "无界面会话")}, {doctor.SKIPPED})
+        self.assertIn("打开客户端", items["正开着的客户端"]["fix"])
+        for said in (items["正开着的客户端"]["fix"], self.report["status"]):
+            for words in ("自己在后台把客户端带起来", "没有窗口", "工具不替你结束它"):
+                self.assertIn(words, said)
+        self.assertNotIn("要先修", text)
+        with mock.patch.object(doctor, "PYTHON", (99, 0)):
+            _, text, _ = self.run_doctor(self.client(doctor=fine(NOT_RUNNING)), observe=never)
+        self.assertIn("要先修：Python、正开着的客户端", text, "还有别的要修时照常列出来")
 
     def check_broken(self, client, broken, words):
         def never(project):
@@ -104,9 +119,29 @@ class Doctor(unittest.TestCase):
         self.assertIn("render-process-gone", items["无界面会话"]["found"])
         self.assertIn("--timeout", items["无界面会话"]["fix"])
 
+    def test_a_slow_session_is_a_reminder_and_does_not_ask_for_a_longer_timeout(self):
+        """等不到回应的那一步等多久都不会回来，所以慢的时候不劝人把时限放大。"""
+        clock = iter((0.0, 55.0))
+        with mock.patch.object(doctor.time, "monotonic", lambda: next(clock, 55.0)):
+            item = self.check_session()
+        self.assertEqual(item.state, doctor.NOTE)
+        self.assertIn("2.9 倍", item.found)
+        self.assertNotIn("--timeout", item.fix)
+
+    def test_a_slow_place_for_the_copies_is_pointed_out(self):
+        clock = iter((0.0, 55.0))
+        with mock.patch.object(doctor.time, "monotonic", lambda: next(clock, 55.0)), mock.patch.object(eda, "slow_place", lambda: "副本的位置偏慢"):
+            self.assertIn("副本的位置偏慢", self.check_session().fix)
+        with mock.patch.object(eda, "slow_place", lambda: "副本的位置偏慢"):
+            self.assertEqual(self.check_session().fix, "", "不慢就不说")
+
+    def check_session(self):
+        with mock.patch.object(doctor, "observe", lambda project: Observation()):
+            return doctor.check_session()
+
     def test_reminders_do_not_count_as_broken(self):
         """没有 Git 只影响 git-merge；别的运行模式只是没有实测过。"""
-        with mock.patch.object(doctor.shutil, "which", lambda name: None if name == "git" else name):
+        with mock.patch.object(doctor.gitrepo, "on_path", lambda name: None):
             code, _, items = self.run_doctor(self.client(**{"mode query": fine({"mode": "ONLINE"})}))
         self.assertEqual((code, items["Git"]["state"], items["运行模式"]["state"]), (0, doctor.NOTE, doctor.NOTE))
         self.assertIn("半离线", items["运行模式"]["fix"])
@@ -121,6 +156,7 @@ class Doctor(unittest.TestCase):
         for system, machine, told in (("darwin", "arm64", False), ("darwin", "x86_64", True), ("win32", "AMD64", True), ("linux", "x86_64", True)):
             with self.subTest(system), mock.patch.object(doctor.sys, "platform", system), mock.patch.object(doctor.platform, "machine", lambda: machine):
                 self.assertEqual(bool(doctor.about()), told)
+                self.assertNotIn("600", "".join(doctor.about()))
 
     def test_the_sample_is_the_example_project(self):
         self.assertEqual(snapshot(doctor.sample()), snapshot(cases.BASE))

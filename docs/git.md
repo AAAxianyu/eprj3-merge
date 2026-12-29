@@ -6,7 +6,7 @@
 eprj3-merge git-merge 对方分支
 ```
 
-没有装成命令时，写成 `python3 -m eprj3_merge git-merge 对方分支`。当前分支是 ours，对方是 theirs。选项和 `merge` 相同，另有 `-m` 写提交说明、`--base` 指定共同基线。
+没有装成命令时，先设好 `PYTHONPATH` 和 `PYTHONSAFEPATH`（见 [README](../README.md#用你自己的工程)），再写成 `python3 -m eprj3_merge git-merge 对方分支`。当前分支是 ours，对方是 theirs。选项和 `merge` 相同，另有 `-m` 写提交说明、`--base` 指定共同基线。
 
 ## 先加上 `.gitattributes`
 
@@ -72,6 +72,20 @@ git merge -s eprj3 -X resolve=resolve.json -X renumber 对方分支
 当前分支没有新提交时，Git 会直接快进，不调用策略，也就不检查认领范围；加上 `--no-ff` 就会检查。
 
 不需要也不建议把它设成默认策略；本工具不改任何 Git 配置。
+
+## 仓库自己的钩子和配置
+
+合并要更新工作区和分支，这几步由 Git 做，所以和自己敲 `git merge` 一样，会运行这个仓库 `.git` 里的东西：`post-merge`、`reference-transaction`、`post-index-change` 这些钩子，`.gitattributes` 指到的过滤器（Git LFS 就是这样工作的），还有 `core.fsmonitor`。工具不替你关掉它们。越界自查（`scope`）只读提交里的内容，实测一个都不触发。
+
+普通的 `git clone` 不会带来这些：钩子和配置在 `.git` 里，不在提交里。但是别人直接给的、带 `.git` 的文件夹或压缩包会带来。这种仓库先重新克隆一份再合并：
+
+```bash
+git clone 别人给的文件夹 干净的副本
+```
+
+也可以不用 Git，把几份工程目录交给 `merge`。
+
+另有一种是普通克隆也能带来的：仓库的某个目录本身就是一个裸仓库，在那里运行 Git，会执行它配置里写的命令。0.9.4 起，工具调用 Git 时不认这种仓库（`safe.bareRepository=explicit`，Git 2.38 起才有），`git merge -s eprj3` 是你自己运行的 Git，管不到。
 
 ## 没有测过的和做不到的
 

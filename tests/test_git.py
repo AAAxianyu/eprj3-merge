@@ -1,14 +1,18 @@
 """在临时的 Git 仓库里合并两个分支。不用编辑器复验（--no-verify），带复验的在 tests/editor 里。"""
+import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import ROOT, cases, tags                           # noqa: E402
+from support import ROOT, cases, fake_client, only_on, tags     # noqa: E402
+from eprj3_merge import doctor, eda                             # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 
 P2 = cases.P2
@@ -358,6 +362,161 @@ class Strategy(GitCase):
         head = self.git("rev-parse", "HEAD")
         self.git("merge", "--abort")
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (head, ""))
+
+
+class Layouts(GitCase):
+    """调 git 时不许它认裸仓库（safe.bareRepository=explicit）。正常的仓库不管怎么放，两个入口都要照常合并。"""
+
+    def there(self, folder, *args):
+        done = subprocess.run(["git", "-c", "protocol.file.allow=always", *args], cwd=folder, env=self.env, capture_output=True, encoding="utf-8", errors="replace")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout.strip()
+
+    def places(self):
+        """(说法, 合并时所在的目录)。每处当前分支的内容是 main，另有一个分支 other。"""
+        source, tmp = self.repo, self.tmp
+        yield "普通仓库", self.copy("普通")
+        yield "子目录", self.copy("子目录") / self.where
+        home = self.copy("主工作树")
+        self.there(home, "worktree", "add", "-q", "-b", "mine", str(tmp / "链接工作树"))
+        yield "链接工作树", tmp / "链接工作树"
+        self.there(tmp, "clone", "-q", "--bare", str(source), "裸.git")
+        self.there(tmp / "裸.git", "worktree", "add", "-q", str(tmp / "裸仓库的工作树"), "main")
+        yield "链接工作树，主仓库是裸仓库", tmp / "裸仓库的工作树"
+        (tmp / "一处").mkdir()
+        self.there(tmp / "一处", "clone", "-q", "--bare", str(source), ".bare")
+        (tmp / "一处" / ".git").write_text("gitdir: ./.bare\n", encoding="utf-8")
+        self.there(tmp / "一处", "worktree", "add", "-q", "main", "main")
+        yield "链接工作树，和裸仓库放在一个目录里", tmp / "一处" / "main" / self.where
+        outer = tmp / "外层"
+        self.there(tmp, "init", "-q", str(outer))
+        self.there(outer, "submodule", "add", "-q", str(source), "板子")
+        self.there(outer / "板子", "branch", "-q", "other", "origin/other")
+        yield "子模块里面", outer / "板子"
+
+    def copy(self, name):
+        self.there(self.tmp, "clone", "-q", str(self.repo), name)
+        self.there(self.tmp / name, "branch", "-q", "other", "origin/other")
+        return self.tmp / name
+
+    def test_both_entries_work_in_every_layout(self):
+        self.fork("both-add")
+        for name, folder in self.places():
+            with self.subTest(name):
+                self.both_entries(folder)
+
+    def both_entries(self, folder, look=lambda entry: None):
+        start, other = self.there(folder, "rev-parse", "HEAD"), self.there(folder, "rev-parse", "other")
+        for entry in ("git-merge", "-s eprj3"):
+            if entry == "git-merge":
+                self.assertEqual(self.merge(cwd=folder), 0, self.said)
+            else:
+                self.there(folder, "merge", "-s", "eprj3", "-X", "no-verify", "-m", "合并", "other")
+            self.assertEqual(self.there(folder, "log", "-1", "--format=%P"), f"{start} {other}", entry)
+            look(entry)
+            self.assertEqual(self.there(folder, "status", "--porcelain"), "", entry)
+            self.there(folder, "reset", "-q", "--hard", start)
+
+    def test_submodules_are_updated_as_git_does(self):
+        """submodule.recurse 打开时，-s eprj3 会接着到子模块里去检出，那里也不能被挡住。
+        git-merge 最后一步是普通的 git merge，git 自己就不更新子模块，要再运行 git submodule update。"""
+        library = self.tmp / "库源"
+        library.mkdir()
+        self.there(library, "init", "-q")
+        for text in ("一", "二"):
+            (library / "说明.txt").write_text(text, encoding="utf-8")
+            self.there(library, "add", "-A"), self.there(library, "commit", "-q", "-m", text)
+        self.there(self.repo, "submodule", "add", "-q", str(library), "库")
+        self.there(self.repo / "库", "checkout", "-q", "HEAD^")
+        self.fork("both-add")
+        self.git("checkout", "-q", "other")
+        self.there(self.repo / "库", "checkout", "-q", "main")
+        self.commit("子模块往前走一步")
+        self.git("checkout", "-q", "main")
+        self.git("submodule", "update", "-q")
+        self.git("config", "submodule.recurse", "true")
+        text = lambda: (self.repo / "库" / "说明.txt").read_text(encoding="utf-8")
+        self.assertEqual(text(), "一")
+
+        def look(entry):
+            if entry == "git-merge":
+                self.assertEqual(text(), "一")
+                self.git("submodule", "update", "-q")
+            self.assertEqual(text(), "二")
+        self.both_entries(self.repo, look)
+
+    def test_a_bare_repository_hidden_in_a_folder_is_not_used(self):
+        """工程目录同时是一个裸仓库，普通克隆就能带来。git 会认它，执行它配置里写的命令。"""
+        self.fork("both-add")
+        mark = self.tmp / "执行过"
+        self.there(self.tmp, "clone", "-q", "--bare", str(self.repo), str(self.repo / "藏着"))
+        config = self.repo / "藏着" / "config"
+        for key, value in (("core.bare", "false"), ("core.worktree", "."), ("core.fsmonitor", f"echo x >> '{mark.as_posix()}'; false")):
+            self.git("config", "--file", str(config), key, value)
+        for keep in ("refs", "objects"):
+            (self.repo / "藏着" / keep / "keep").write_text("", encoding="utf-8")
+        self.commit("藏一个裸仓库")
+        self.there(self.tmp, "clone", "-q", str(self.repo), "克隆来的")
+        folder = self.tmp / "克隆来的" / "藏着"
+        subprocess.run(["git", "status"], cwd=folder, env=self.env, capture_output=True)
+        self.assertTrue(mark.exists(), "对照：自己在那里敲 git status 会执行它；不执行的话，下面就没有测到东西")
+        mark.unlink()
+        self.assertEqual(self.merge(cwd=folder), 2, self.said)
+        self.assertIn("bare", self.said)
+        self.assertFalse(mark.exists())
+
+
+class Programs(GitCase):
+    """git 和客户端都从 PATH 里写明的目录找，不从当前目录找：当前目录常常是别人的仓库。"""
+
+    def setUp(self):
+        super().setUp()
+        self.fork("both-add")
+        for name in ("git", "lceda-pro", "easyeda-pro"):
+            fake = self.repo / (f"{name}.exe" if os.name == "nt" else name)
+            if os.name == "nt":
+                shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe", fake)
+            else:
+                fake.write_text("#!/bin/sh\necho 假的\nexit 1\n", encoding="utf-8")
+                fake.chmod(0o755)
+        self.env["PATH"] = os.pathsep.join(("", ".", self.env["PATH"]))         # 空的一项和 . 都是当前目录
+
+    @only_on(os.name != "nt", "Windows 上找程序的次序不同")
+    def test_the_bait_works(self):
+        run = "import subprocess; print(subprocess.run(['git', '--version'], capture_output=True, text=True).stdout)"
+        done = subprocess.run([sys.executable, "-c", run], cwd=self.repo, env=self.env, capture_output=True, encoding="utf-8")
+        self.assertIn("假的", done.stdout)
+
+    def test_git_in_the_current_folder_is_not_used(self):
+        self.assertEqual(self.merge(), 0, self.said)
+
+    def test_client_in_the_current_folder_is_not_used(self):
+        with contextlib.chdir(self.repo), mock.patch.dict(os.environ, {"PATH": self.env["PATH"]}):
+            os.environ.pop("LCEDA_CLI", None)
+            with contextlib.suppress(eda.EdaError):         # 没装客户端的机器上找不到，也对
+                self.assertNotIn("repo", Path(eda.locate()).parts)
+            os.environ["LCEDA_CLI"] = "lceda-pro"
+            with self.assertRaises(eda.EdaError) as caught:
+                eda.locate()
+            self.assertEqual(caught.exception.code, eda.NOT_FOUND)
+            os.environ["LCEDA_CLI"] = os.path.join("bin", "client")
+            self.assertEqual(Path(eda.locate()), self.repo / "bin" / "client")
+
+    def test_client_does_not_run_in_the_current_folder(self):
+        """客户端会再按名字起别的程序，所以不在用户的仓库里起它；路径参数都要是绝对路径。"""
+        log = self.tmp / "记录.jsonl"
+        client = fake_client(self.tmp, "client", f"import json, os\nopen({str(log)!r}, 'a', encoding='utf-8').write(json.dumps([os.getcwd(), sys.argv[1:]]) + '\\n')\nprint('{{\"ok\": false}}')\n")
+        self.env["LCEDA_CLI"] = str(client)
+        self.assertEqual(self.merge("other"), 4, self.said)
+        with contextlib.chdir(self.repo), mock.patch.dict(os.environ, {"LCEDA_CLI": str(client)}):
+            doctor.check_version(), doctor.check_connection()
+            for call in (lambda: eda.validate("板子.eprj3"), lambda: eda.session("板子.eprj3").__enter__()):
+                self.assertRaises(eda.EdaError, call)
+        seen = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({Path(cwd).resolve() for cwd, _ in seen}, {ROOT})
+        paths = [args[args.index(flag) + 1] for _, args in seen for flag in ("--file", "--path") if flag in args]
+        self.assertGreaterEqual(len(paths), 3)
+        self.assertEqual([path for path in paths if not Path(path).is_absolute()], [])
 
 
 if __name__ == "__main__":

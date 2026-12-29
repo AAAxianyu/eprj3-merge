@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .merge import Conflict
+from .programs import on_path
 from .project import Project
 from .records import FormatError
 
@@ -33,6 +34,12 @@ class Entry:
 Tree = dict[str, Entry]
 
 
+def program() -> str:
+    if found := on_path("git.exe" if os.name == "nt" else "git"):
+        return found
+    raise GitError("找不到 git，请装上 Git，并让它所在的目录在 PATH 里")
+
+
 class Repo:
     def __init__(self, where: str | Path = "."):
         self.where = str(where)
@@ -40,8 +47,11 @@ class Repo:
         self.where = str(self.root)
 
     def run(self, *args: str, stdin: bytes | None = None, env: dict | None = None, ok=(0,)) -> subprocess.CompletedProcess:
+        # 工程目录本身可以同时是一个裸仓库，普通克隆就能带来，git 会认它，并执行它的配置里写的命令。
+        # 这里只在有工作区的仓库里合并，用不着裸仓库；git 2.38 才有这一项，更早的会当作没看见
+        command = [program(), "-c", "safe.bareRepository=explicit", "-C", self.where, *args]
         try:
-            done = subprocess.run(["git", "-C", self.where, *args], input=stdin, capture_output=True, env={**os.environ, **(env or {})})
+            done = subprocess.run(command, input=stdin, capture_output=True, env={**os.environ, **(env or {})})
         except OSError as exc:
             raise GitError(f"运行 git 失败：{exc}") from None
         if done.returncode not in ok:

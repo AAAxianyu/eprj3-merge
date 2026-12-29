@@ -4,6 +4,7 @@ import io
 import json
 import os
 import queue
+import re
 import signal
 import shutil
 import stat
@@ -56,8 +57,8 @@ cli.verify = functools.partial(verify.verify, observer=look)
 class Client:
     """测试用的最小客户端。"""
 
-    def __init__(self, env=None, cwd=ROOT, before=None):
-        self.process = subprocess.Popen([sys.executable, "-m", "eprj3_merge", "mcp"], cwd=cwd, env={**os.environ, **(env or {})},
+    def __init__(self, env=None, cwd=ROOT, before=None, argv=("-m", "eprj3_merge")):
+        self.process = subprocess.Popen([sys.executable, *argv, "mcp"], cwd=cwd, env={**os.environ, **(env or {})},
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=before)
         self.lines, self.last, self.notices = queue.Queue(), 0, []
         threading.Thread(target=self._read, daemon=True).start()
@@ -402,6 +403,26 @@ class Tools(McpCase):
         for path in opened.values():
             self.assertIn(os.sep + "copies" + os.sep, path)
 
+    def test_closing_the_input_leaves_no_temporary_folder(self):
+        """服务退出以前要等临时目录删完。删得慢的时候（这里每次多花 1 秒），以前服务先退出，留下删到一半的目录。"""
+        hook, tmp = self.root / "hook", self.root / "tmp"
+        hook.mkdir(), tmp.mkdir()
+        (hook / "sitecustomize.py").write_text("import tempfile, time\nremove = tempfile.TemporaryDirectory._rmtree.__func__\n"
+                                               "tempfile.TemporaryDirectory._rmtree = classmethod(lambda *a, **k: (time.sleep(1), remove(*a, **k)))\n", encoding="utf-8")
+        env = {**dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(tmp)), "PYTHONPATH": os.pathsep.join((str(hook), str(ROOT)))}
+        client = self.merge_with_sessions_open(env=env)
+        self.assertEqual(len(list(tmp.glob("eprj3-merge-mcp-*"))), 1)
+        code, said = client.close()
+        self.assertEqual((code, list(tmp.glob("eprj3-merge-mcp-*"))), (0, []), said[-3000:])
+
+    def test_a_folder_that_cannot_be_removed_is_named(self):
+        hook = self.root / "hook"
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text("import tempfile\ntempfile.TemporaryDirectory._rmtree = classmethod(lambda *a, **k: None)\n", encoding="utf-8")
+        env = {**dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(self.root)), "PYTHONPATH": os.pathsep.join((str(hook), str(ROOT)))}
+        client = self.start(env=env)
+        client.call("merge_projects", **self.demo("both-add"), verify=False)
+        self.assertRegex(client.close()[1], r"收尾：临时目录 .*eprj3-merge-mcp-\w+ 没有删干净")
 
     def test_the_service_writes_its_log_in_utf8(self):
         """服务的标准错误是宿主读的日志，按 UTF-8 写。中文 Windows 上 Python 的标准错误默认跟系统区域走，是 GBK，
@@ -432,6 +453,112 @@ class InGit(GitCase):
         report = client.call("git_merge", repo=str(self.repo), branch="other", verify=False)["structuredContent"]
         self.assertEqual((report["exit_code"], report["conflicts"][0]["kind"]), (1, "field"))
         self.assertEqual(self.state(), before)
+
+
+class FilesInTheRepository(GitCase):
+    """在别人的仓库里工作时，里面的 Python 文件一个都不许执行：它们可能只是重名，也可能是故意放的。"""
+    where = "board"
+    BAITS = ("json.py", "eprj3_merge/__init__.py", "sitecustomize.py")
+
+    def setUp(self):
+        super().setUp()
+        self.fork("both-add")
+        self.mark = self.tmp / "执行过的"
+        self.env.pop("PYTHONSAFEPATH", None)            # 外面设过的话，去掉 -P 也看不出来
+        claims = self.tmp / "claims.json"
+        claims.write_text(json.dumps({"甲": {"parts": ["R1"]}, "乙": {"settings": True}}), encoding="utf-8")
+        self.calls = {"git_merge": {"repo": str(self.repo), "branch": "other", "verify": False},
+                      "check_scope": {"copy": str(self.repo / self.where), "base": "other", "person": "甲", "claims": str(claims)}}
+
+    def plant(self, name):
+        for folder in (self.repo, self.repo / self.where):
+            for old in self.BAITS:
+                (folder / old).unlink(missing_ok=True)
+            shutil.rmtree(folder / "eprj3_merge", ignore_errors=True)
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text(f"open({str(self.mark)!r}, 'a').write({name!r})\n", encoding="utf-8")
+
+    def ran(self):
+        """执行过哪一个；看完就清掉。"""
+        said = self.mark.read_text() if self.mark.exists() else ""
+        self.mark.unlink(missing_ok=True)
+        return said
+
+    def run_there(self, *argv, **env):
+        return subprocess.run([sys.executable, *argv], cwd=self.repo, env={**self.env, **env}, capture_output=True, encoding="utf-8")
+
+    def serve_and_call(self, name, argv=("-m", "eprj3_merge"), cwd=None, **env):
+        client = Client(env={"PYTHONSAFEPATH": "", **{k: v for k, v in self.env.items() if k.startswith(("GIT_", "PYTHON"))}, **env}, cwd=cwd or ROOT, argv=argv)
+        try:
+            return client.call(name, **self.calls[name])["structuredContent"]
+        finally:
+            client.close()
+
+    def test_the_baits_work(self):
+        """对照：不加防护时它们真的会被执行。不然下面几项是绿的也说明不了什么。"""
+        for name, env in ((self.BAITS[0], {}), (self.BAITS[1], {}), (self.BAITS[2], {"PYTHONPATH": str(ROOT) + os.pathsep, "PYTHONSAFEPATH": "1"})):
+            with self.subTest(name):
+                self.plant(name)
+                self.run_there("-m", "eprj3_merge", "--version", **env)
+                self.assertIn(name, self.ran())
+
+    def test_tools_that_work_in_a_repository(self):
+        """PYTHONPATH 里空的一项等于工作目录，-P 不管它，也要挡住。"""
+        self.assertEqual(set(self.calls), {name for name, spec in mcp.TOOLS.items() if {"repo", "copy"} & set(spec[3])})
+        for bait in self.BAITS:
+            self.plant(bait)
+            for name in self.calls:
+                for paths in (str(ROOT), str(ROOT) + os.pathsep):
+                    with self.subTest(bait, tool=name, paths=paths):
+                        report = self.serve_and_call(name, PYTHONPATH=paths)
+                        self.assertEqual(self.ran(), "", report["status"])
+                        self.assertIn(report["exit_code"], (0, 1), report["status"])
+
+    def test_installed_commands(self):
+        """pip 装出来的命令是一个脚本，Python 从脚本所在的目录找模块，不从当前目录找。宿主在仓库里启动服务也一样。"""
+        for command, func in (("eprj3-merge", "main"), ("git-merge-eprj3", "strategy")):
+            (self.tmp / "bin" / f"{command}.py").write_text(f"import sys\nfrom eprj3_merge.cli import {func}\nif __name__ == '__main__':\n    sys.exit({func}())\n", encoding="utf-8")
+        main, strategy = (str(self.tmp / "bin" / f"{c}.py") for c in ("eprj3-merge", "git-merge-eprj3"))
+        for bait in self.BAITS:
+            self.plant(bait)
+            with self.subTest(bait):
+                done = self.run_there(main, "git-merge", "other", "--no-verify")
+                self.assertEqual((done.returncode, self.ran()), (0, ""), done.stderr)
+                self.assertEqual((self.run_there(strategy).returncode, self.ran()), (2, ""))
+                for name in self.calls:
+                    self.assertIn(self.serve_and_call(name, argv=(main,), cwd=self.repo)["exit_code"], (0, 1))
+                    self.assertEqual(self.ran(), "")
+
+    def test_documented_use_without_installing(self):
+        """照 README 和 docs/agents.md 写的环境变量，在仓库里直接用 python -m。"""
+        shell = dict(re.findall(r"^export (PYTHON\w+)=(\S+)$", (ROOT / "README.md").read_text(encoding="utf-8"), re.M))
+        sample = re.search(r"^```json\n(.*?\"PYTHONPATH\".*?)```", (ROOT / "docs" / "agents.md").read_text(encoding="utf-8"), re.M | re.S).group(1)
+        server = json.loads(sample)["mcpServers"]["eprj3-merge"]
+        self.assertEqual(server["args"][-1], "mcp")
+        for env in (shell, server["env"]):
+            self.assertIn("PYTHONPATH", env)
+            env["PYTHONPATH"] = str(ROOT)
+        for bait in self.BAITS:
+            self.plant(bait)
+            with self.subTest(bait):
+                done = self.run_there("-m", "eprj3_merge", "git-merge", "other", "--no-verify", **shell)
+                self.assertEqual((done.returncode, self.ran()), (0, ""), done.stderr)
+                for name in self.calls:
+                    self.assertIn(self.serve_and_call(name, argv=server["args"][:-1], cwd=self.repo, **server["env"])["exit_code"], (0, 1))
+                    self.assertEqual(self.ran(), "")
+
+
+class WorkingFolder(McpCase):
+    def test_work_does_not_sit_in_the_temporary_folder(self):
+        """Windows 上客户端带出来的辅助进程继承工作目录，占着临时目录几秒，用完就删不掉。"""
+        hook = self.root / "hook"
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text(f"import os, sys\nif 'mcp' not in sys.orig_argv:\n    open({str(self.root / '在哪')!r}, 'a', encoding='utf-8').write(os.getcwd() + '\\n')\n", encoding="utf-8")
+        client = self.start(env={"PYTHONPATH": os.pathsep.join((str(hook), str(ROOT)))})
+        given = self.demo("both-add")
+        client.call("merge_projects", **given, verify=False)
+        client.call("inspect_project", project=given["base"])
+        self.assertEqual((self.root / "在哪").read_text(encoding="utf-8").splitlines(), [str(ROOT)] * 2)
 
 
 if __name__ == "__main__":

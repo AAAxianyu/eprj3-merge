@@ -14,8 +14,10 @@ from .project import SOURCE_SUFFIXES, Project
 from .records import Record, SourceFile
 
 STAMPS = "时间戳"
+# 脚本返回 {again: 代码} 是说还没到能读的时候，它没有去读，eda.Session.retry 会一直问到时限。
+# 工程没有就绪时就去读文档列表，这个会话里后面再读就可能不再返回，直到超时（4.1.128，macOS 和 Windows 上都量到），所以就绪了才读
 LIST = """
-await eda.dmt_Project.waitForReady();
+if (await eda.dmt_Project.waitForReady() !== true) return {again: 'NOT_READY'};
 const pcbs = await eda.dmt_Pcb.getAllPcbsInfo(), schs = await eda.dmt_Schematic.getAllSchematicsInfo();
 if (!(pcbs && pcbs.length) && !(schs && schs.length)) return null;
 return {pcbs: (pcbs || []).map(p => p.uuid),
@@ -26,7 +28,8 @@ const tab = await eda.dmt_EditorControl.openDocument(__CLI__.args.uuid);
 return tab && await eda.dmt_EditorControl.waitForDocumentReady(tab, 60000) ? tab : null;
 """
 SCHEMATIC = """
-await eda.sch_Document.waitForAllDocsConsistent({timeoutMs: 30000});
+const settled = await eda.sch_Document.waitForAllDocsConsistent({timeoutMs: 30000});
+if (!settled || settled.ok !== true) return {again: 'UNSETTLED'};     // 官方文档：ok 为 true 才可以安全读取
 const file = await eda.sch_ManufactureData.getNetlistFile('netlist', 'JLCEDA');
 const text = file ? await file.text() : '';
 if (!text) return null;
