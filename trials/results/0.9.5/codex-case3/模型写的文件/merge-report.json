@@ -1,0 +1,59 @@
+{
+ "tool_version": "0.9.5",
+ "status": "有 1 处冲突。没有写出任何文件。",
+ "exit_code": 1,
+ "inputs": {
+  "base": "<工作区>/runs/codex-case3/work/base",
+  "ours": "<工作区>/runs/codex-case3/work/ours",
+  "theirs": "<工作区>/runs/codex-case3/work/theirs",
+  "out": "<工作区>/runs/codex-case3/work/out",
+  "resolve": null,
+  "ours_as": null,
+  "theirs_as": null,
+  "resolve_template": null
+ },
+ "conflicts": [
+  {
+   "id": "field-74c3527922",
+   "kind": "field",
+   "where": "sch/Schematic1/02_指示与输出.esch2",
+   "what": "R3 的 Name",
+   "detail": "两边改成了不同的值",
+   "base": "1k",
+   "ours": "10k",
+   "theirs": "4.7k",
+   "record": "b25f995bf3af2f2c",
+   "field": "value",
+   "choices": [
+    "ours",
+    "theirs",
+    "base"
+   ]
+  }
+ ],
+ "resolve_template": {
+  "field-74c3527922": ""
+ },
+ "renumber_command": null,
+ "next_command": "python3 -m eprj3_merge merge --json <临时目录>/eprj3-merge-mcp-3_h_mz9u/report.json --base <工作区>/runs/codex-case3/work/base --ours <工作区>/runs/codex-case3/work/ours --theirs <工作区>/runs/codex-case3/work/theirs --out <工作区>/runs/codex-case3/work/out --resolve-template resolve.json",
+ "drawings": [],
+ "verification": null,
+ "resolved": [],
+ "renames": [],
+ "confirm": [],
+ "notes": [],
+ "part_changes": [],
+ "repoured": [],
+ "sessions_left_open": [],
+ "stale_pours": [],
+ "changes": {
+  "sch/Schematic1/02_指示与输出.esch2": {
+   "ours": 0,
+   "theirs": 0,
+   "both": 1,
+   "字段级合并": 1
+  }
+ },
+ "normalized": {},
+ "swept": {}
+}
