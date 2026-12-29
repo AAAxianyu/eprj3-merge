@@ -133,6 +133,8 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
     输出目录和原来一样，不会一半是新的一半是旧的。"""
     files = project.files()
     staged, moved, placed = [], [], []
+    for rel in current:         # 以前没删掉的旧文件先删干净，不然回滚时、或者用户照提示恢复时，会把它当成这次挪开的放回去
+        _quietly((out / (rel + ASIDE)).unlink, missing_ok=True)
     try:
         for rel, data in files.items():
             if current.get(rel) == data:
@@ -147,7 +149,6 @@ def write(project: Project, out: Path, current: dict[str, bytes]) -> None:
                 raise NotWritten(f"没有写出：在 {target.parent} 里写不了文件（{exc.strerror or exc}）。输出目录里的文件都没有动过。") from exc
         for target in [t for _, t in staged if t.exists()] + [out / rel for rel in current.keys() - files.keys()]:
             old = target.with_name(target.name + ASIDE)
-            _quietly(old.unlink, missing_ok=True)       # 以前留下的；不删掉的话，挪不动时会把它当成这次挪开的放回去
             moved.append((old, target))         # 先记下再动手：正好在两步之间被中断，也放得回去
             try:
                 os.replace(target, old)

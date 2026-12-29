@@ -1,5 +1,6 @@
 """在临时的 Git 仓库里合并两个分支。不用编辑器复验（--no-verify），带复验的在 tests/editor 里。"""
 import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import JOURNAL, ROOT, cases, fake_client, journal, only_on, tags  # noqa: E402
+from support import JOURNAL, ROOT, cases, fake_client, follow_the_hint, journal, killed_while_writing, only_on, tags  # noqa: E402
 from eprj3_merge import doctor, eda                             # noqa: E402
 from eprj3_merge.project import Project                         # noqa: E402
 
@@ -277,6 +278,44 @@ class OneCommand(GitCase):
         self.git("checkout", "-q", "main")
         self.assertEqual(self.merge(), 2)
         self.assertIn("Git LFS", self.said)
+
+    def test_half_written_project_in_a_commit(self):
+        """写出到一半被强行结束的目录提交进了分支：拒绝，说清是哪一边的提交，照提示恢复、重新提交以后合得成。
+        只剩旧文件没删完的照常合并，旧文件不带进结果。"""
+        from eprj3_merge.resolve import settle
+        copies = self.fork("new-pages")
+        whole, theirs, root, seen = settle(*copies)[0].project, copies[2].files(), self.repo / self.where, set()
+        start = self.git("rev-parse", "main")
+        for steps in itertools.count(1):
+            self.git("checkout", "-q", "-B", "half", "other")
+            if not killed_while_writing(whole, root, theirs, steps):
+                break
+            if self.git("status", "--porcelain") == "":
+                continue        # 还没动到文件
+            self.commit("写到一半的")
+            left = "\n".join(p.name for p in root.rglob("*.eprj3-merge.*"))
+            self.git("checkout", "-q", "main")
+            with self.subTest(steps=steps):
+                before = self.state()
+                code = self.merge("half", "--no-verify")
+                if code:
+                    self.assertIn(f"half 的 {self.where}：工程目录里有写到一半留下的文件", self.said)
+                    self.assertIn("要重新提交，再合并", self.said)
+                    self.assertEqual(self.state(), before)
+                    self.git("checkout", "-q", "half")
+                    follow_the_hint(self.said, root, whole.files().keys() - theirs.keys(), theirs.keys() - whole.files().keys())
+                    self.commit("恢复了")
+                    self.git("checkout", "-q", "main")
+                    code = self.merge("half", "--no-verify")
+                    seen.add("索引挪开了" if ".eprj3.eprj3-merge.old" in left else "拒绝")
+                else:
+                    self.assertIn(".eprj3-merge.old", left)
+                    seen.add("只剩旧文件")
+                self.assertEqual(code, 0, self.said)
+                self.assertEqual({p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}, whole.files())
+            self.git("checkout", "-q", "main")
+            self.git("reset", "-q", "--hard", start)
+        self.assertEqual(seen, {"索引挪开了", "拒绝", "只剩旧文件"})
 
     def test_not_a_repository(self):
         self.assertEqual(self.merge("other", cwd=self.tmp), 2)

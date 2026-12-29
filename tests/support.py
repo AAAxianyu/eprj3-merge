@@ -7,12 +7,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "examples")]
 import cases                                                    # noqa: E402
-from eprj3_merge import cli                                     # noqa: E402
+from eprj3_merge import cli, output                             # noqa: E402
 from eprj3_merge.merge import attributes                        # noqa: E402
+from eprj3_merge.project import ASIDE, STAGED                   # noqa: E402
 
 # 只在别的系统上有意义的测试，跳过的理由以它开头。一键验收认这个开头，记成「不适用」，不算没跑成；要和 scripts/acceptance.py 里的一样
 ELSEWHERE = "这个系统上不适用："
@@ -96,3 +98,46 @@ class CommandCase(unittest.TestCase):
         with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
             code = cli.main(args)
         return code, text.getvalue()
+
+
+class Killed(BaseException):
+    """代替进程被强行结束。"""
+
+
+def killed_while_writing(project, out: Path, current: dict[str, bytes], steps: int) -> bool:
+    """往 out 里写出，做完 steps 步就像进程被强行结束那样停下，什么都不收拾；停在写临时文件时，那个文件只写了一半。
+    一步是写一个文件、改一次名或者删一个文件。步数以内就写完了的，返回假。"""
+    left = [steps]
+
+    def counted(action):
+        def step(*args, **options):
+            if not left[0]:
+                if action is write_bytes:
+                    action(args[0], args[1][:len(args[1]) // 2])
+                raise Killed
+            left[0] -= 1
+            return action(*args, **options)
+        return step
+    write_bytes = Path.write_bytes
+    with mock.patch.object(os, "replace", counted(os.replace)), mock.patch.object(Path, "unlink", counted(Path.unlink)), \
+            mock.patch.object(Path, "write_bytes", counted(write_bytes)):
+        try:
+            output.write(project, out, current)
+        except Killed:
+            return True
+    return False
+
+
+def follow_the_hint(said: str, out: Path, added: set[str], gone: set[str]) -> None:
+    """照拒绝时的提示恢复。added、gone 是上次写出要新加、要删掉的文件，提示里让用户自己看的就是这两样。"""
+    if "说明新文件已经放齐" in said:
+        back = "例外是上次只删文件" in said and any((out / rel).exists() for rel in gone)
+    else:
+        back = True
+        for rel in added if "旁边没有" in said else ():
+            (out / rel).unlink(missing_ok=True)
+    for rel in snapshot(out):
+        if rel.endswith(ASIDE) and back:
+            os.replace(out / rel, out / rel.removesuffix(ASIDE))
+        elif rel.endswith((ASIDE, STAGED)):
+            (out / rel).unlink()

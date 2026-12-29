@@ -51,13 +51,27 @@ def _open_error(file: Path) -> int:
     return 0
 
 
-def check_finished(files, root: Path) -> None:
+class HalfWritten(FormatError):
+    """工程目录里有写到一半留下的文件。"""
+
+
+def check_finished(files, where: str) -> None:
     """写出到一半被强行结束的目录，一半是新的一半是旧的，不能当成一份输入：缺的图页会被当成这一边删掉了。
-    新文件都放好了、只剩旧文件没删完的不算，旧文件不读就是。"""
+    新文件都放好了、只剩旧文件没删完的不算，旧文件不读就是；其中有删掉的图页时，看着和没放完的一样，还是拒绝。
+
+    怎么恢复看有没有临时文件：写出时先把临时文件写齐，再挪旧文件，再逐个放进去，所以一个都不剩就是放完了。
+    只删文件、不换文件的写出从头到尾没有临时文件，分不出删完没有，要用户自己看。"""
     left = sorted(rel for rel in files if rel.endswith(STAGED) or rel.endswith(ASIDE) and rel.removesuffix(ASIDE) not in files)
-    if left:
-        raise FormatError(f"{root} 里有写到一半留下的文件：{'、'.join(left[:5])}{f' 等 {len(left)} 个' if len(left) > 5 else ''}。上次往这里写出时，进程被强行结束了，"
-                          f"现在可能一半是新的一半是旧的。先用 Git 或备份恢复这个目录；没有的话，把 {ASIDE} 结尾的改回原来的名字（盖掉新的），再删掉 {STAGED} 结尾的")
+    if not left:
+        return
+    if any(rel.endswith(STAGED) for rel in left):
+        how = (f"把 {ASIDE} 结尾的改回原来的名字（盖掉新的），删掉 {STAGED} 结尾的；上次新加、已经放好的文件旁边没有 {ASIDE}，"
+               f"也要删掉，它们的修改时间和 {STAGED} 结尾的差不多")
+    else:
+        how = (f"没有 {STAGED} 结尾的，说明新文件已经放齐，删掉 {ASIDE} 结尾的，就是上次的合并结果。例外是上次只删文件、没有换过文件："
+               f"先看该删的是不是都不在了，还有没删的，就把 {ASIDE} 结尾的改回原来的名字，再合并一次")
+    raise HalfWritten(f"{where}：工程目录里有写到一半留下的文件：{'、'.join(left[:5])}{f' 等 {len(left)} 个' if len(left) > 5 else ''}。"
+                      f"上次往这里写出时，进程被强行结束了。先用 Git 或备份把这个目录恢复原样，多出来的文件也删掉；没有的话，{how}")
 
 
 @dataclass
@@ -121,12 +135,13 @@ class Project:
                 raise FormatError(f"工程目录里有符号链接，不处理：{rel}")
             if file.is_file():
                 files[rel.as_posix()] = _read(file)
-        check_finished(files, root)
-        return cls.from_files({rel: data for rel, data in files.items() if not rel.endswith(ASIDE)}, None if path.is_dir() else path.name, str(path))
+        return cls.from_files(files, None if path.is_dir() else path.name, str(path))
 
     @classmethod
     def from_files(cls, files: dict[str, bytes], index_name: str | None = None, where: str = "工程") -> "Project":
-        """files 是相对路径 -> 内容。没有指明索引时，顶层应有且只有一个 .eprj3。"""
+        """files 是相对路径 -> 内容，来自目录或者 Git 提交。没有指明索引时，顶层应有且只有一个 .eprj3。"""
+        check_finished(files, where)
+        files = {rel: data for rel, data in files.items() if not rel.endswith(ASIDE)}
         if index_name is None:
             found = [rel for rel in files if rel.endswith(".eprj3") and "/" not in rel]
             if not found:

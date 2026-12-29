@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .merge import Conflict
 from .programs import on_path
-from .project import Project
+from .project import ASIDE, HalfWritten, Project
 from .records import FormatError
 
 FILES = ("100644", "100755")        # 普通文件；符号链接和子模块不进工程，按整份取舍
@@ -123,7 +123,10 @@ class Repo:
             if data.startswith(b"version https://git-lfs.github.com/spec/"):
                 raise GitError(f"{where} 的 {name} 存在 Git LFS 里，提交里只有指针，读不到内容")
         cut = len(root) + 1 if root else 0
-        return Project.from_files({name[cut:]: data for name, data in zip(files, blobs)}, None, f"{where} 的 {root or '仓库根目录'}")
+        try:
+            return Project.from_files({name[cut:]: data for name, data in zip(files, blobs)}, None, f"{where} 的 {root or '仓库根目录'}")
+        except HalfWritten as exc:
+            raise HalfWritten(f"{exc}。这是提交里的内容，恢复以后要重新提交，再合并；有问题的是共同基线时，用 --base 换一个更早的共同祖先") from None
 
     def check_clean(self) -> None:
         """没有做到一半的合并，也没有未提交的改动。没有纳入版本库的文件不管。"""
@@ -138,7 +141,8 @@ class Repo:
 
 
 def _roots(tree: Tree) -> set[str]:
-    return {name.rpartition("/")[0] for name, e in tree.items() if name.endswith(".eprj3") and e.mode in FILES}
+    """有工程的目录。索引被挪到一边、还没放回来的也算，不然写到一半的工程会被当成删掉了。"""
+    return {name.rpartition("/")[0] for name, e in tree.items() if name.endswith((".eprj3", ".eprj3" + ASIDE)) and e.mode in FILES}
 
 
 def _inside(tree: Tree, root: str) -> list[str]:
