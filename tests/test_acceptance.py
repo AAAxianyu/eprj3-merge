@@ -197,6 +197,20 @@ class Judging(unittest.TestCase):
         kept = json.loads(detail.read_text(encoding="utf-8"))["cases"]
         self.assertEqual([n for n, c in kept.items() if c["retries"]], ["both-add（复验）"])
 
+    def test_a_retry_in_the_replay_is_not_hidden(self):
+        """重放里重做过的步，明细里也写出是哪一步、因为什么，不只写个数。"""
+        step = {"project": "p", "before": "aaaaaaa", "mode": "file", "status": "自动合并", "changed_records": 1, "equal_records": 1,
+                "editor_differences": [], "verified": True, "reasons": [], "footprints": [], "different_because": None}
+        why = ["打开乙的工程时客户端没有响应，已重试一次"]
+        done = acceptance.Run(False, ["G7.2"])
+        self.addCleanup(done.tmp.cleanup)
+        done.verify = (0, [{**step, "after": "bbbbbbb", "retries": []}, {**step, "after": "ccccccc", "retries": why}])
+        _, said = acceptance.replayed(True)(done)
+        self.assertIn("重做过一次的有 1 步", said)
+        detail, _ = acceptance.save(done, [{"id": "G7.2", "what": "x", "state": PASS, "seen": said, "seconds": 1.0}], self.root / "saved")
+        self.assertEqual(json.loads(detail.read_text(encoding="utf-8"))["replay_retries"],
+                         [{"project": "p", "before": "aaaaaaa", "after": "ccccccc", "mode": "file", "retries": why}])
+
     def test_trials_are_counted_not_called_a_pass(self):
         """两个宿主的实测写几比几；单独重跑的另列，不替换原来的结果；日志少了或版本混了算没过。"""
         done = acceptance.Run(False, ["G8.2"])

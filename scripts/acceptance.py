@@ -570,7 +570,10 @@ def save(run: Run, rows: list[dict], folder: Path) -> list[Path]:
                         "conflicts": [{k: c.get(k) for k in ("id", "kind", "where", "what", "detail")} for c in r["conflicts"]],
                         "checks": [{k: c[k] for k in ("name", "ok", "summary", "problems")} for c in (r["verification"] or {}).get("checks", [])],
                         "retries": (r["verification"] or {}).get("retries", [])}
-                        for (name, v), r in run.cases.items()}}
+                        for (name, v), r in run.cases.items()},
+              # 重放里重做过的步，写明是哪一步、因为什么；复验结果取自缓存的步没有重新读，不会出现在这里
+              "replay_retries": [{k: r[k] for k in ("project", "before", "after", "mode", "retries")}
+                                 for r in getattr(run, "verify", (0, []))[1] if r.get("retries")]}
     dirty = "，有未提交的改动" if head["uncommitted_changes"] else ""
     left = detail["sessions_left"]
     sessions = (f"\n- 会话核对：要客户端的 {len(run.left)} 次运行，每次跑完都核对了客户端里本工具开的无界面会话，"
