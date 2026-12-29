@@ -5,7 +5,7 @@
 ```bash
 python3 scripts/fetch_projects.py --history     # 先拉取公开工程和提交历史，约 340 MB
 python3 scripts/acceptance.py                   # 离线档，不需要客户端，macOS 上约 10 分钟
-python3 scripts/acceptance.py --full            # 完整档，再加上要客户端的，第一次约 3 小时
+python3 scripts/acceptance.py --full            # 完整档，再加上要客户端的，第一次约 1.5 到 3 小时
 python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以写到某一行，例如 G3.1
 ```
 
@@ -20,9 +20,9 @@ python3 scripts/acceptance.py --only G3         # 只查一个目标，也可以
 
 跳过的测试算「没跑成」，不算通过。只在别的系统上有意义的测试除外，例如只有 Windows 上才有的文件占用：它们在这个系统上跳过，记成「不适用」，结果里写出个数；一行里的测试在这个系统上都不适用时，这一行仍算没跑成。离线档里，要客户端的行写「要客户端」，不影响退出码。
 
-**跑过的记录：**离线档见 [offline.md](acceptance/offline.md)，逐项明细在 [offline.json](acceptance/offline.json)；完整档见 [full.md](acceptance/full.md)，明细在 [full.json](acceptance/full.json)，客户端没有响应或崩溃、重做过的步写在用例的 `retries` 里。记录里写明日期、提交、版本和环境，去掉了本机路径和用户名。
+**跑过的记录：**离线档见 [offline.md](acceptance/offline.md)，逐项明细在 [offline.json](acceptance/offline.json)；完整档见 [full.md](acceptance/full.md)，明细在 [full.json](acceptance/full.json)，客户端没有响应或崩溃、重做过的步写在用例的 `retries` 里；重放真实提交历史时重做过的，写在 `replay_retries` 里，写明是哪一步、什么原因。记录里写明日期、提交、版本和环境，去掉了本机路径和用户名。
 
-**0.8.0 没有入库的那次离线档。** 在 0.8.0 的代码上跑离线档时，433 项离线测试里 `test_report.Waiting.test_says_so_only_while_nothing_happens` 没过一次：等完以后又多了一行「还在等客户端」。同一份代码之前跑过两次都过了，那一次机器很忙。原因是等待提示的线程醒来以后、轮到它跑以前，没有再看是不是已经等完了；机器忙时这段空当变长，复验结束以后就可能多说一句。只多一行提示，复验的结果和退出码不受影响。0.8.1 修了这两处，加了一项测试，用一道闸门把这段空当固定下来，不靠机器忙也能复现：修之前每次都没过，修之后都过。0.8.0 没有做两档验收。现在入库的记录都是 0.9.1 的；0.9.0 和 0.8.1 的记录分别在标签 `v0.9.0`、`v0.8.1` 里。
+**0.8.0 没有入库的那次离线档。** 在 0.8.0 的代码上跑离线档时，433 项离线测试里 `test_report.Waiting.test_says_so_only_while_nothing_happens` 没过一次：等完以后又多了一行「还在等客户端」。同一份代码之前跑过两次都过了，那一次机器很忙。原因是等待提示的线程醒来以后、轮到它跑以前，没有再看是不是已经等完了；机器忙时这段空当变长，复验结束以后就可能多说一句。只多一行提示，复验的结果和退出码不受影响。0.8.1 修了这两处，加了一项测试，用一道闸门把这段空当固定下来，不靠机器忙也能复现：修之前每次都没过，修之后都过。0.8.0 没有做两档验收。现在入库的记录都是 0.9.4 的；以前的在各自的标签里，例如 `v0.9.3`。0.9.4 的完整档跑了两次，两次都是 35 行全部通过，入库的是第二次，原因见 [verification.md](verification.md#历次完整档里重做过几次)。
 
 工程要分清：`examples/` 里的用例都是**构造的**；G1、G7 用的是公开的真实工程，其中 G7 的两边是从一次真实提交拆出来的，不是真实的分叉。
 
