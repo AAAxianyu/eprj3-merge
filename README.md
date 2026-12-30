@@ -6,6 +6,10 @@
 
 **一块板分给几个人、几个 Agent 同时改，改完合回一份。**
 
+<a href="https://www.bilibili.com/video/BV1bP2kzYENQ/"><img src="docs/images/video-cover.jpg" width="360" alt="演示视频封面：橙色和蓝色的线织成「织板」两个字，下面写着「两个人改，合成一块板」"></a>
+
+[演示视频（4 分钟，哔哩哔哩）](https://www.bilibili.com/video/BV1bP2kzYENQ/)：前 32 秒是示意动画；后面演示的命令都是真跑的，终端画面按录到的输出重画。
+
 ![同一对改动：git merge 合并成功，R4 却和改名后的网络断开了；织板报冲突，不写出文件](docs/images/renamed-label-vs-git.png)
 
 图里两边的文件是脚本写的。经编辑器保存的副本也会合错：两人在编辑器里往不同的图页各放一个电阻，编辑器都编成 R5，`git merge` 只报工程索引冲突，不提图页；按任一边解决索引以后，合并结果里有两个 R5，无界面打开时把其中一个改成 R6，原理图 DRC 不报（构造的用例，[实测记录](trials/README.md#经编辑器保存的改动交给普通-git-merge)）。
